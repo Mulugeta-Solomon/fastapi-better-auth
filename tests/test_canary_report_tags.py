@@ -168,11 +168,51 @@ def test_a_passing_beta_leg_closes_only_its_own_issues(
     assert "latest release" not in comments["53"]
 
 
-def test_a_failing_beta_leg_holds_its_lane_red_and_so_its_unrecorded_issue_open(
+# canary.yml gives the beta legs `continue-on-error`, so a failing beta should leave its lane's
+# job result `success`. GitHub's docs do not say what `needs.<job>.result` reports for a matrix
+# whose only failed leg has it, so the reporter is pinned under both results.
+
+
+def test_a_failing_beta_leg_files_its_issue_and_passes_the_report_when_its_lane_is_green(
     script: Report, tmp_path: pathlib.Path
 ) -> None:
-    """Today's rule, pinned: a failed lane never closes the lane's unrecorded issue, and a beta
-    failure fails the lane. The issue is neither closed nor commented; it waits for a green lane."""
+    """Every leg is covered, so the lane's unrecorded issue (#44) closes, and the report is green:
+    a red canary means a released version broke."""
+    record(script, tmp_path, lane="head", version="1.7.29", outcome="success", harness="1.7.29")
+    record(script, tmp_path, lane="head", version="beta", outcome="failure", harness=BETA)
+    gh = Gh(OTHER_LEGS)
+
+    assert report(script, tmp_path, gh, jobs={"head": "success"}) == 0
+
+    assert created_titles(gh) == [f"{PRE}conformance failure against better-auth@beta ({BETA})"]
+    assert gh.of("comment") == []
+    assert numbers(gh.of("close")) == ["44"]
+
+
+def test_an_earlier_pass_of_a_released_leg_still_closes_beside_a_failing_beta(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    """Attempt 2 re-ran only the beta leg, which failed again; 1.7.29 keeps attempt 1's pass.
+    With the lane green, that pass closes the 1.7.29 issue as it would with no beta leg."""
+    record(script, tmp_path, lane="head", version="1.7.29", outcome="success", harness="1.7.29",
+           attempt="1")  # fmt: skip
+    record(script, tmp_path, lane="head", version="beta", outcome="failure", harness=BETA,
+           attempt="2")  # fmt: skip
+    released = {60: "canary: conformance failure against better-auth@1.7.29"}
+    gh = Gh({**OTHER_LEGS, **released})
+
+    assert report(script, tmp_path, gh, jobs={"head": "success"}, attempt="2") == 0
+
+    assert sorted(numbers(gh.of("close"))) == ["44", "60"]
+    assert created_titles(gh) == [f"{PRE}conformance failure against better-auth@beta ({BETA})"]
+
+
+def test_if_github_reports_the_lane_failed_the_beta_issue_is_still_its_only_write(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    """The other reading of a matrix with one `continue-on-error` leg failed: a failed lane never
+    closes the lane's unrecorded issue, so it is neither closed nor commented and waits for a
+    green lane; the beta issue is filed all the same, and nothing else is touched."""
     record(script, tmp_path, lane="head", version="1.7.29", outcome="success", harness="1.7.29")
     record(script, tmp_path, lane="head", version="beta", outcome="failure", harness=BETA)
     gh = Gh(OTHER_LEGS)
