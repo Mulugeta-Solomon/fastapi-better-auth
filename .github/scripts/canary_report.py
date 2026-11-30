@@ -50,6 +50,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import NoReturn
 
+from canary_tags import is_tag
+
 GhRunner = Callable[[Sequence[str]], tuple[int, str]]
 Clock = Callable[[], dt.datetime]
 
@@ -72,7 +74,6 @@ STEP_VERDICTS = {
     "": "could-not-run",
 }
 JOB_RESULTS = frozenset({"success", "failure", "cancelled", "skipped"})
-DIST_TAGS = frozenset({"latest"})
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]{1,32})?")
 WHEEL_VERSION = re.compile(r"[0-9][0-9A-Za-z.+!-]{0,63}")
 ATTEMPT = re.compile(r"[1-9][0-9]{0,5}")
@@ -133,7 +134,7 @@ class LegResult:
         # Everything here ends up in an issue title, a comment, or the step summary.
         if self.lane not in LANES:
             raise Rejected(f"unknown lane {self.lane!r}")
-        if self.matrix_version not in DIST_TAGS and not VERSION.fullmatch(self.matrix_version):
+        if not is_tag(self.matrix_version) and not VERSION.fullmatch(self.matrix_version):
             raise Rejected(f"implausible matrix version {self.matrix_version!r}")
         if self.harness_version and not VERSION.fullmatch(self.harness_version):
             raise Rejected(f"implausible harness version {self.harness_version!r}")
@@ -156,7 +157,7 @@ class LegResult:
     @property
     def target(self) -> str:
         target = f"better-auth@{self.matrix_version}"
-        if self.matrix_version in DIST_TAGS:
+        if is_tag(self.matrix_version):
             target += f" ({self.harness_version or UNRESOLVED})"
         return target
 
@@ -602,7 +603,7 @@ def expected_versions(value: str) -> tuple[str, ...]:
         fail("--expected-versions must be a non-empty JSON list")
     versions: list[str] = []
     for entry in listed:  # pyright: ignore[reportUnknownVariableType]
-        if not isinstance(entry, str) or not (entry in DIST_TAGS or VERSION.fullmatch(entry)):
+        if not isinstance(entry, str) or not (is_tag(entry) or VERSION.fullmatch(entry)):
             fail(f"--expected-versions holds an implausible entry: {entry!r}")
         if entry in versions:
             fail(f"--expected-versions lists {entry} twice")

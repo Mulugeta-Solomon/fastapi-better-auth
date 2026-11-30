@@ -2,8 +2,8 @@
 
 A canary leg is named for its matrix entry; this reads what the leg actually runs. A concrete
 entry the servers do not match fails the leg, because a green leg under the wrong name claims a
-verified version that nothing verified. The `latest` dist-tag passes, and what it resolved to
-is published as the step output `version` so a failure issue can name it. A read that cannot be
+verified version that nothing verified. A dist-tag (`canary_tags.DIST_TAGS`) passes, and what
+it resolved to is published as the step output `version` so a failure issue can name it. A read that cannot be
 answered exits non-zero: an echo that fails quietly is a leg whose name nobody checked.
 """
 
@@ -16,6 +16,8 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from typing import NoReturn
+
+from canary_tags import DIST_TAGS
 
 COMPOSE = (
     "docker",
@@ -30,7 +32,6 @@ COMPOSE = (
     "throttled",
 )
 SERVICES = ("auth", "auth-redis", "auth-strict", "auth-throttled")
-DIST_TAGS = frozenset({"latest"})
 # `better-auth/package.json` is not in the package's `exports` map, so requiring it by name
 # throws; this absolute path is the file the server's own `import "better-auth"` resolves to.
 READ_VERSION = 'require("/app/node_modules/better-auth/package.json").version'

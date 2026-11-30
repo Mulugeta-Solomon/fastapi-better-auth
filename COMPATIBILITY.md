@@ -23,6 +23,8 @@ posture asserted in only one direction is not asserted at all.
 | 1.7.28 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-27 (run 45968237822) |
 | 1.7.29 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-28 (run 46204074780), as `latest` |
 | `latest` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-27 (run 45968237822), `latest` = 1.7.28 that day |
+| `release-1.6` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | — (a tag: the maintained 1.6 line; not yet run on the published wheel) |
+| `beta` | conformance, canary (HEAD + published wheel), information only | weekly, and when better-auth publishes | — (a tag: the pre-release line; not yet run on the published wheel) |
 
 That list is readable from a running application as `fastapi_better_auth.VERIFIED_BETTER_AUTH` — the
 canary matrix without its `latest` entry, which is a dist-tag rather than a version — and

@@ -3,8 +3,8 @@
 `.github/scripts/harness_better_auth_version.py` runs right after the harness starts. It reads
 the better-auth version every harness server really imports and fails the leg when a concrete
 matrix entry is not what is running - a green leg under the wrong name would put a version
-into `VERIFIED_BETTER_AUTH` that nothing verified. For `latest` it publishes what the tag
-resolved to, so a failure issue can say which release broke.
+into `VERIFIED_BETTER_AUTH` that nothing verified. For a dist-tag (`latest`, `release-1.6`,
+`beta`) it publishes what the tag resolved to, so a failure issue can say which release broke.
 
 The script talks to Docker, so its decisions are driven here through an injected reader and its
 subprocess edge through a stand-in command. That the real read works is the canary's own job:
@@ -25,7 +25,6 @@ import pytest
 from tests.script_loader import load_script_module
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / ".github" / "scripts" / "harness_better_auth_version.py"
 COMPOSE_FILE = ROOT / "harness" / "docker-compose.yml"
 CANARY = ROOT / ".github" / "workflows" / "canary.yml"
 
