@@ -423,23 +423,77 @@ def compose_calls(job: str) -> list[str]:
     ]
 
 
-def test_no_compose_call_in_a_leg_overrides_its_files() -> None:
-    """`-f` on the command line makes Compose ignore COMPOSE_FILE, so a leg would run the
-    base file's images under another line's name."""
-    calls = compose_calls(e2e_job())
+CHECK_COMMAND = 'python3 .github/scripts/harness_backend_versions.py --line "$BACKEND_LINE"'
 
-    assert len(calls) == 3, calls
+
+def leg_job_problems(job: str) -> list[str]:
+    """Every way a leg could pass without its backend check, its tests or its own files.
+
+    `-f` on the command line makes Compose ignore COMPOSE_FILE, so a leg would run the base
+    file's images under another line's name."""
+    problems: list[str] = []
+    calls = compose_calls(job)
+    if len(calls) != 3:
+        problems.append(f"expected up, logs and down through docker compose, found {calls}")
     for call in calls:
-        assert not re.search(r"(?<!\S)(-f|--file)(?!\S)", call), call
-        assert "--profile redis --profile strict --profile throttled" in call, call
+        if re.search(r"(?<!\S)(-f|--file)(?!\S)", call):
+            problems.append(f"overrides COMPOSE_FILE: {call}")
+        if "--profile redis --profile strict --profile throttled" not in call:
+            problems.append(f"leaves out a posture: {call}")
+    started = job.find("--profile throttled up --build -d --wait")
+    checked = job.find(CHECK_COMMAND)
+    if not 0 <= started < checked < job.find("pytest"):
+        problems.append("does not check its backend line between the start and the first test")
+    return problems
 
 
 def test_each_leg_checks_its_backend_line_after_the_harness_starts_and_before_any_test() -> None:
-    job = e2e_job()
-    check = 'python3 .github/scripts/harness_backend_versions.py --line "$BACKEND_LINE"'
+    assert leg_job_problems(e2e_job()) == []
 
-    started = job.index("--profile throttled up --build -d --wait")
-    assert started < job.index(check) < job.index("pytest")
+
+def insert_after(anchor: str, added: str) -> Edit:
+    """A planted edit that puts `added` right after the first `anchor`."""
+    return lambda text: text.replace(anchor, anchor + added, 1)
+
+
+CHECK_STEP = "      - name: Check the backend line\n"
+CONFORMANCE_STEP = "      - name: Conformance lane (gate on combined unit + e2e coverage)\n"
+LEG_EDITS: list[Edit] = [
+    lambda job: job.replace(CHECK_COMMAND, f"{CHECK_COMMAND} || true"),
+    lambda job: job.replace(f"run: {CHECK_COMMAND}", f"run: true\n        # {CHECK_COMMAND}"),
+    insert_after(CHECK_STEP, "        if: false\n"),
+    insert_after(CHECK_STEP, "        continue-on-error: true\n"),
+    insert_after(CONFORMANCE_STEP, "        continue-on-error: true\n"),
+    insert_after(CONFORMANCE_STEP, "        if: false\n"),
+    insert_after("    timeout-minutes: 25\n", "    continue-on-error: true\n"),
+    lambda job: job.replace("--cov-fail-under=80", "--cov-fail-under=80 || true"),
+    lambda job: job.replace(
+        "compose --profile redis", "compose -f harness/docker-compose.yml --profile redis", 1
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "edit",
+    LEG_EDITS,
+    ids=[
+        "check-or-true",
+        "check-commented-out",
+        "check-if-false",
+        "check-may-fail",
+        "conformance-may-fail",
+        "conformance-if-false",
+        "job-may-fail",
+        "conformance-or-true",
+        "up-with-f",
+    ],
+)
+def test_a_planted_leg_that_could_pass_without_its_check_or_tests_is_named(edit: Edit) -> None:
+    job = e2e_job()
+    edited = edit(job)
+    assert edited != job, "the planted edit did not apply"
+
+    assert leg_job_problems(edited) != []
 
 
 # --- the required check is a gate ---------------------------------------------------------------
@@ -537,13 +591,31 @@ GATE_EDITS: list[tuple[Edit, str]] = [
         ),
         "may fail without failing",
     ),
+    (insert_after("      - name: Every backend line passed\n", "        if: false\n"), "steps"),
+    (
+        insert_after(
+            '          echo "the e2e matrix job\'s result: $E2E_RESULT"\n',
+            "          E2E_RESULT=success\n",
+        ),
+        "steps",
+    ),
 ]
 
 
 @pytest.mark.parametrize(
     ("edit", "expected"),
     GATE_EDITS,
-    ids=["no-always", "success-only", "wrong-needs", "inverted", "exit-0", "wrong-result", "coe"],
+    ids=[
+        "no-always",
+        "success-only",
+        "wrong-needs",
+        "inverted",
+        "exit-0",
+        "wrong-result",
+        "coe",
+        "step-if-false",
+        "result-overwritten",
+    ],
 )
 def test_a_planted_gate_that_could_pass_a_red_leg_is_named(
     edit: Callable[[str], str], expected: str
