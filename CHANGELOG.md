@@ -21,13 +21,15 @@ notes". The full release notes for each version are on the
   against 1.7.1 before. 1.7.1 stays in the canary as the oldest 1.7 release tested.
 - The canary now also follows the maintained 1.6 line (the npm tag `release-1.6`) and Better
   Auth's pre-releases (the tag `beta`), beside `latest`. A failure on `beta` files an issue that
-  says it is a pre-release. It says nothing about the released versions, and the canary does
-  not gate pull requests.
+  says it is a pre-release. It says nothing about the released versions and does not turn the
+  canary run red, so a green run means every released-version leg passed. The canary does not
+  gate pull requests.
 - The daily canary check now looks at all three tags. It also no longer misses a release when
   GitHub starts the scheduled run late.
 - The canary's report fails when the published-wheel legs of one run installed different wheel
   versions. A run started by hand can name the wheel version its legs must install; a leg that
-  installed another one fails before its tests run.
+  installed another one fails before its tests run and files no issue, and the report fails with
+  one error naming them all.
 
 ## [0.8.0] - 2026-11-27
 

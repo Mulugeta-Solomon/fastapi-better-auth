@@ -228,7 +228,11 @@ jobs:
     # result and files, comments on, or closes issues - nothing else. A pass closes only issues
     # nothing has updated since it was recorded; a refused verdict, or a green lane missing an
     # expected leg, or published-wheel legs that installed different wheel versions, is an
-    # ::error:: that fails this job without blocking the others. Only main
+    # ::error:: that fails this job without blocking the others. A published-wheel leg that
+    # installed another wheel than a dispatch's wheel-version files nothing; one ::error:: names
+    # them all. A failing pre-release leg files its issue but, with continue-on-error on its
+    # leg, does not turn the run red, so a green run means every released-version leg passed.
+    # Only main
     # files issues: a branch dispatch's failures are its dispatcher's to read. A cancelled run
     # reports nothing. On a re-run, a failed lane warns (no issue) about legs covered only by
     # an earlier attempt's pass.

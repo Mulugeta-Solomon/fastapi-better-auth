@@ -21,7 +21,10 @@ issues with their last-update times, and then:
   an older resolution of a tag;
 - a leg on a pre-release tag (`canary_tags`) files under titles and a first line that say it is
   a pre-release of Better Auth and name what the tag resolved to; like every leg, it comments on
-  and closes only the issues its own leg filed;
+  and closes only the issues its own leg filed. canary.yml lets that leg fail without failing its
+  lane, so a failing pre-release leg files its issue and does not turn the run red: a green run
+  means every released-version leg passed. The plan is the same whichever result the lane's job
+  reports;
 - a lane whose job failed names, in one issue, every expected leg with no usable result, however
   many other legs recorded failures. A green lane closes that issue only when every expected leg
   is covered; a green lane with a gap keeps it open, names the gap and fails the job;
@@ -30,7 +33,11 @@ issues with their last-update times, and then:
   lane warns (no issue) about every leg covered only by an earlier pass, which on a full re-run
   may hide a leg that died before recording;
 - published-wheel legs that installed different wheel versions fail the job with an `::error::`
-  naming each version and its legs (no issue): one run is one claim about the published wheel.
+  naming each version and its legs (no issue): one run is one claim about the published wheel;
+- given `--expect-wheel-version` (a dispatch's `wheel-version` input), a published-wheel leg that
+  recorded another wheel plans nothing, no issue, comment or close, but still counts as recorded;
+  one `::error::` names every such leg and the job fails. A stale index right after a publish is
+  not a harness fault, and the required version never reaches an issue.
 
 The leg files were written by jobs that ran npm-installed upstream code and pytest, so they are
 untrusted. Every field is validated before it can reach an issue title, a file counts only for

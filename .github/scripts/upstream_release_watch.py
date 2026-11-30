@@ -11,6 +11,9 @@ reached (6 of those 91 gaps were over 26 hours). The window opens one day before
 recent tick, less an hour of slack, and ends now. So each run covers from before the previous
 tick to its own start, and two consecutive runs leave no gap as long as each starts within a day
 of its tick. A tick with no run at all is not covered; the weekly sweep is the backstop for that.
+Nor is a tag moved to a version that was published before the window (a promotion with no new
+publish, such as `latest` pointed at an older release): the watch reads publish times, not when
+a tag moved, so that is not seen until the weekly sweep.
 
 Any query that cannot be answered exits non-zero, because a watch that fails quietly reads as
 "upstream is stable" forever.

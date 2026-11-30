@@ -50,14 +50,17 @@ of npm's registry finds that one of those three tags points at a new version. A 
 it was published after an hour before the previous day's scheduled time. That holds however late
 GitHub starts the run, so a late run still sees a release published just after the run before it. If
 the check itself cannot be answered, the sweep runs anyway rather than assuming upstream stood
-still. Before any test runs, every leg reads the better-auth version each of its four harness
-servers actually imports and writes it to the run's summary; a leg named for a concrete version
-fails if the servers run anything else, so the leg's name is always what it tested. A failing
-version on `main` opens an issue in this repository automatically, named for the artifact that
-failed and, for a tag, for the version the tag resolved to. A failure on `beta` is information about
-a release to come: its issue says in its title and first line that it is a pre-release of Better
-Auth, and it never speaks for a released version. A run dispatched on any other branch files
-nothing; its failures are for whoever dispatched it.
+still. The check reads when a version was published, not when a tag moved, so a tag moved to a
+version published before that point, with no new publish, is not seen until the weekly sweep. Before
+any test runs, every leg reads the better-auth version each of its four harness servers actually
+imports and writes it to the run's summary; a leg named for a concrete version fails if the servers
+run anything else, so the leg's name is always what it tested. A failing version on `main` opens an
+issue in this repository automatically, named for the artifact that failed and, for a tag, for the
+version the tag resolved to. A failure on `beta` is information about a release to come: its issue
+says in its title and first line that it is a pre-release of Better Auth, and it never speaks for a
+released version. A failing `beta` leg files that issue and does not turn the run red, so a green
+run means every released-version leg passed. A run dispatched on any other branch files nothing; its
+failures are for whoever dispatched it.
 
 Better Auth publishes no wire-format stability contract. Cookie signing, session-store layout and
 the JWT plugin's claims are internal details, and they have moved across minor releases. That is
@@ -67,9 +70,11 @@ issue here before it reaches your deployment.
 The last column is written by hand from the post-release canary, never from a promise: the wheel
 installed from PyPI is guard-verified to be the version named, and every posture above runs against
 it. After a publish, the canary is dispatched with the new version as its `wheel-version` input, and
-a published-wheel leg that installed any other version fails before its tests run. A run whose
-published-wheel legs installed different versions fails its report. The 2026-09-07 run was the first
-in which the Mode C live lane executed on a published wheel rather than on HEAD.
+a published-wheel leg that installed any other version fails before its tests run. If the index
+still serves an older wheel, those legs file no issue and the report fails with one error naming the
+required version and the one found. A run whose published-wheel legs installed different versions
+fails its report. The 2026-09-07 run was the first in which the Mode C live lane executed on a
+published wheel rather than on HEAD.
 
 ### Between 1.7.1 and 1.7.6
 

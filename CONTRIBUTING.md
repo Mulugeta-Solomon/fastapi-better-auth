@@ -112,9 +112,10 @@ The maintainer releases. The steps:
 5. After the upload, the maintainer runs the `canary` workflow by hand on `main` (Actions,
    "canary", "Run workflow") with `wheel-version` set to the version just published. Every
    published-wheel leg then fails before its tests if the index served it any other version, as
-   a stale index did three minutes after 0.8.0 was uploaded. If it fails that way, wait a few
-   minutes and run it again. The weekly canary also tests the published wheel, without that
-   check.
+   a stale index did three minutes after 0.8.0 was uploaded. If the index still serves the older
+   wheel, the published-wheel legs fail before their tests, the report fails with one error
+   naming both versions, and no issue is filed; wait a few minutes and run it again. The weekly
+   canary also tests the published wheel, without that check.
 6. The "Last green on the published wheel" column of [COMPATIBILITY.md](COMPATIBILITY.md) is
    updated by hand from the run in step 5, never from a run whose published-wheel legs installed
    another version.
