@@ -186,3 +186,17 @@ def admissible(loaded: Loaded, expected: Sequence[str], attempt: int, now: dt.da
             file=sys.stderr,
         )
     return Loaded(tuple(kept), rejected)
+
+
+def wheel_versions(results: Sequence[LegResult], expected: Sequence[str]) -> dict[str, list[str]]:
+    """Each wheel version the published-wheel legs installed, with its legs in matrix order.
+
+    A leg that recorded no wheel version installed nothing to compare, and HEAD legs install
+    the checkout, so neither appears. An earlier attempt's result counts like a current one:
+    it is still a wheel this run tested."""
+    installed: dict[str, list[str]] = {}
+    for version in expected:
+        for result in results:
+            if result.leg == ("wheel", version) and result.wheel_version:
+                installed.setdefault(result.wheel_version, []).append(version)
+    return installed

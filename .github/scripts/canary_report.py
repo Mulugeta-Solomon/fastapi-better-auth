@@ -28,7 +28,9 @@ issues with their last-update times, and then:
 - on a partial re-run, results from earlier attempts are weighed by attempt: an earlier pass
   covers its leg and closes only when the lane is green, an earlier failure is stale; a failed
   lane warns (no issue) about every leg covered only by an earlier pass, which on a full re-run
-  may hide a leg that died before recording.
+  may hide a leg that died before recording;
+- published-wheel legs that installed different wheel versions fail the job with an `::error::`
+  naming each version and its legs (no issue): one run is one claim about the published wheel.
 
 The leg files were written by jobs that ran npm-installed upstream code and pytest, so they are
 untrusted. Every field is validated before it can reach an issue title, a file counts only for
@@ -64,6 +66,7 @@ from canary_results import (
     admissible,
     load_results,
     parse_timestamp,
+    wheel_versions,
 )
 from canary_tags import is_prerelease, is_tag
 
@@ -561,7 +564,27 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
         print(f"::error::the {lane} lane reported success but left no result for {named}",
               file=sys.stderr)  # fmt: skip
     warn_carried(loaded.results, context)
-    return 1 if failures or loaded.rejected or gaps else 0
+    mixed = refuse_mixed_wheels(loaded.results, expected)
+    return 1 if failures or loaded.rejected or gaps or mixed else 0
+
+
+def refuse_mixed_wheels(results: Sequence[LegResult], expected: Sequence[str]) -> bool:
+    """An `::error::` when this run's published-wheel legs installed more than one wheel.
+
+    One run is one claim about the published wheel; legs that tested different wheels (a stale
+    index right after a publish, or a re-run after a newer publish) make that claim about none
+    of them. It fails the job and changes no issue: each leg's own issue already names its
+    wheel."""
+    installed = wheel_versions(results, expected)
+    if len(installed) < 2:
+        return False
+    named = "; ".join(
+        f"{wheel} ({', '.join(f'better-auth@{version}' for version in legs)})"
+        for wheel, legs in sorted(installed.items())
+    )
+    print(f"::error::the published-wheel legs of this run did not all test the same wheel: "
+          f"{named}", file=sys.stderr)  # fmt: skip
+    return True
 
 
 def warn_carried(results: Sequence[LegResult], context: Context) -> None:
