@@ -128,6 +128,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     expected: str = args.expect_version
     if expected and not VERSION.fullmatch(expected):
         raise SystemExit(f"::error::--expect-version is not a plausible version: {expected!r}")
+    # Every leg's log carries the expectation it ran under: an empty dispatch input and one that
+    # never reached this step would otherwise look the same.
+    print(
+        f"required wheel version: {expected}"
+        if expected
+        else "no wheel version was required (wheel-version was empty)"
+    )
 
     problems = check(args.dist, args.module, expected)
     for problem in problems:
