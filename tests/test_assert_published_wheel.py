@@ -136,3 +136,23 @@ def test_the_guard_step_reads_the_input_through_env_and_passes_it() -> None:
 
     assert "EXPECTED_WHEEL_VERSION: ${{ inputs.wheel-version }}" in guard_step
     assert '--expect-version "$EXPECTED_WHEEL_VERSION"' in guard_step
+
+
+@pytest.mark.usefixtures("installed", "output")
+@pytest.mark.parametrize(
+    ("extra", "line"),
+    [
+        ((), "no wheel version was required (wheel-version was empty)"),
+        (("--expect-version", ""), "no wheel version was required (wheel-version was empty)"),
+        (("--expect-version", INSTALLED), f"required wheel version: {INSTALLED}"),
+        (("--expect-version", "1.2.4"), "required wheel version: 1.2.4"),
+    ],
+    ids=["absent", "empty", "met", "missed"],
+)
+def test_the_guard_says_which_expectation_it_enforced(
+    script: GuardScript, capsys: pytest.CaptureFixture[str], extra: tuple[str, ...], line: str
+) -> None:
+    """An empty input and a mis-wired one look alike from outside; the log tells them apart."""
+    guard(script, *extra)
+
+    assert capsys.readouterr().out.splitlines().count(line) == 1
