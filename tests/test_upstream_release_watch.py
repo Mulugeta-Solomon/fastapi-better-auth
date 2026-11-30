@@ -330,8 +330,9 @@ def test_an_unreachable_registry_fails_loudly(
 
 
 def test_the_watch_is_given_the_cron_that_started_its_run() -> None:
-    """`github.event.schedule` is the cron string of the tick that started the run, so the
-    window is anchored to the same tick the `if` gate names, with no second copy to drift."""
+    """`github.event.schedule` is the cron expression that started the run, not a date: the
+    watch derives the tick from it and the run's start time, so the window is anchored to the
+    same cron the `if` gate names, with no second copy to drift."""
     text = CANARY.read_text(encoding="utf-8")
     step = text[text.index("id: watch") :].split("\n\n", 1)[0]
 
@@ -359,3 +360,13 @@ def test_an_implausible_tag_version_with_a_publish_time_is_refused(
     assert exited.value.code == 1
     assert workflow.output.read_text(encoding="utf-8") == ""
     assert "<b>" not in workflow.summary.read_text(encoding="utf-8")
+
+
+def test_a_run_more_than_a_day_late_can_leave_a_gap(watch: Watch) -> None:
+    """A pin of the limit, not a guarantee: a run that starts more than a day after its tick
+    takes the next tick as its own, so its window opens after a run that started on time, and a
+    release between the two is left to the weekly sweep."""
+    previous = dt.datetime(2026, 11, 1, 18, 37, tzinfo=UTC)
+    current = previous + dt.timedelta(days=1, hours=25)
+
+    assert watch.window_start(current, 18, 37) > previous
