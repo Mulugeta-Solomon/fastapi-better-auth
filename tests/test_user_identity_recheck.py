@@ -13,9 +13,6 @@ from __future__ import annotations
 import logging
 
 import pytest
-
-pytest.importorskip("sqlalchemy")
-
 from sqlalchemy import create_engine
 
 from fastapi_better_auth import SyncStoreAdapter
