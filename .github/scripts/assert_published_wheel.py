@@ -55,11 +55,9 @@ def imported_module_file(module_name: str) -> pathlib.Path:
     return pathlib.Path(origin).resolve()
 
 
-def check(dist_name: str, module_name: str, expected_version: str = "") -> list[str]:
+def location_problems(module_name: str, module_file: pathlib.Path) -> list[str]:
+    """Where the imported module lives: installed into site-packages, not the checkout."""
     problems: list[str] = []
-    module_file = imported_module_file(module_name)
-    print(f"{module_name}.__file__ -> {module_file}")
-
     if module_file.is_relative_to(CHECKOUT_SRC):
         problems.append(
             f"{module_name} resolves into the checkout at {module_file}; this lane would "
@@ -74,6 +72,13 @@ def check(dist_name: str, module_name: str, expected_version: str = "") -> list[
     shadow = pathlib.Path.cwd() / module_name
     if shadow.exists():
         problems.append(f"{shadow} would shadow the installed package when pytest runs here")
+    return problems
+
+
+def check(dist_name: str, module_name: str, expected_version: str = "") -> list[str]:
+    module_file = imported_module_file(module_name)
+    print(f"{module_name}.__file__ -> {module_file}")
+    problems = location_problems(module_name, module_file)
 
     try:
         dist = importlib.metadata.distribution(dist_name)
