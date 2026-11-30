@@ -107,14 +107,17 @@ def test_another_version_fails_before_any_test_naming_both(
     assert output.read_text(encoding="utf-8") == f"version={INSTALLED}\n"
 
 
+@pytest.mark.usefixtures("installed")
 @pytest.mark.parametrize("expected", ["latest", "1.2.3\nversion=9.9.9", "v1.2.3", " 1.2.3"])
 def test_an_implausible_expected_version_is_refused_before_anything_is_read(
     script: GuardScript, output: pathlib.Path, expected: str
 ) -> None:
+    """The wheel is installed, so the refusal is the only thing that can stop the run: without
+    it the guard would read the wheel and write `version=1.2.3`."""
     with pytest.raises(SystemExit) as exited:
         guard(script, "--expect-version", expected)
 
-    assert exited.value.code not in (0, None)
+    assert "--expect-version is not a plausible version" in str(exited.value.code)
     assert output.read_text(encoding="utf-8") == ""
 
 
