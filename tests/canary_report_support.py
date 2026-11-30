@@ -4,13 +4,12 @@ the `record` / `report` calls a workflow would make."""
 from __future__ import annotations
 
 import datetime as dt
-import functools
-import importlib.util
 import json
 import pathlib
-import sys
 from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol, cast
+
+from tests.script_loader import load_script_module
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / ".github" / "scripts" / "canary_report.py"
@@ -68,16 +67,8 @@ class Gh:
         return [call for call in self.calls if call[:2] == ["issue", verb]]
 
 
-@functools.cache
 def load_script() -> Report:
-    spec = importlib.util.spec_from_file_location("canary_report", SCRIPT)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    # `dataclasses` resolves string annotations through sys.modules[cls.__module__].
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return cast(Report, module)
+    return cast(Report, load_script_module("canary_report"))
 
 
 def record(
@@ -124,6 +115,7 @@ def report(
     versions: Sequence[str] | None = None,
     attempt: str = "1",
     now: dt.datetime | None = None,
+    expect_wheel: str | None = None,
 ) -> int:
     expected = recorded_versions(results) if versions is None else list(versions)
     lanes = {**default_jobs(results), **(jobs or {})}
@@ -143,6 +135,7 @@ def report(
         json.dumps(expected),
         "--run-attempt",
         attempt,
+        *([] if expect_wheel is None else ["--expect-wheel-version", expect_wheel]),
     ]
     return script.main(argv, gh=gh, clock=None if now is None else (lambda: now))
 

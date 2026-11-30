@@ -1,7 +1,11 @@
 """Assert the library under test is the wheel installed from the package index.
 
 Exits non-zero unless the imported module lives in site-packages, outside the checkout,
-and its distribution carries no PEP 610 direct_url.json (i.e. it came from an index).
+and its distribution carries no PEP 610 direct_url.json (i.e. it came from an index). Given
+`--expect-version` (a dispatched canary's `wheel-version` input), it also exits non-zero when
+the installed version is any other: right after a publish a stale index can still serve the
+previous wheel, and a leg that tested that one says nothing about the new release. The version
+found is published as the step output `version` either way, so the leg's record names it.
 """
 
 from __future__ import annotations
@@ -11,6 +15,7 @@ import importlib
 import importlib.metadata
 import os
 import pathlib
+import re
 import sys
 from collections.abc import Sequence
 
@@ -19,6 +24,8 @@ MODULE = "fastapi_better_auth"
 SITE_DIRS = frozenset({"site-packages", "dist-packages"})
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 CHECKOUT_SRC = REPO_ROOT / "src"
+VERSION = re.compile(r"[0-9][0-9A-Za-z.+!-]{0,63}")
+"""A plausible distribution version: it reaches an annotation and the job log."""
 
 
 def emit_output(name: str, value: str) -> None:
@@ -48,11 +55,9 @@ def imported_module_file(module_name: str) -> pathlib.Path:
     return pathlib.Path(origin).resolve()
 
 
-def check(dist_name: str, module_name: str) -> list[str]:
+def location_problems(module_name: str, module_file: pathlib.Path) -> list[str]:
+    """Where the imported module lives: installed into site-packages, not the checkout."""
     problems: list[str] = []
-    module_file = imported_module_file(module_name)
-    print(f"{module_name}.__file__ -> {module_file}")
-
     if module_file.is_relative_to(CHECKOUT_SRC):
         problems.append(
             f"{module_name} resolves into the checkout at {module_file}; this lane would "
@@ -67,6 +72,13 @@ def check(dist_name: str, module_name: str) -> list[str]:
     shadow = pathlib.Path.cwd() / module_name
     if shadow.exists():
         problems.append(f"{shadow} would shadow the installed package when pytest runs here")
+    return problems
+
+
+def check(dist_name: str, module_name: str, expected_version: str = "") -> list[str]:
+    module_file = imported_module_file(module_name)
+    print(f"{module_name}.__file__ -> {module_file}")
+    problems = location_problems(module_name, module_file)
 
     try:
         dist = importlib.metadata.distribution(dist_name)
@@ -77,6 +89,12 @@ def check(dist_name: str, module_name: str) -> list[str]:
     version = dist.version
     print(f"{dist_name} == {version}")
     emit_output("version", version)
+
+    if expected_version and version != expected_version:
+        problems.append(
+            f"{dist_name} {version} is installed, but this run must find {expected_version}; "
+            f"the index may still be serving an older wheel"
+        )
 
     if dist.read_text("direct_url.json") is not None:
         problems.append(
@@ -101,9 +119,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", default=DIST, help=f"distribution name (default: {DIST})")
     parser.add_argument("--module", default=MODULE, help=f"import package (default: {MODULE})")
+    parser.add_argument(
+        "--expect-version",
+        default="",
+        help="the version the installed wheel must be (default: empty, any version)",
+    )
     args = parser.parse_args(argv)
+    expected: str = args.expect_version
+    if expected and not VERSION.fullmatch(expected):
+        raise SystemExit(f"::error::--expect-version is not a plausible version: {expected!r}")
+    # Every leg's log carries the expectation it ran under: an empty dispatch input and one that
+    # never reached this step would otherwise look the same.
+    print(
+        f"required wheel version: {expected}"
+        if expected
+        else "no wheel version was required (wheel-version was empty)"
+    )
 
-    problems = check(args.dist, args.module)
+    problems = check(args.dist, args.module, expected)
     for problem in problems:
         print(f"::error::{problem}", file=sys.stderr)
     if problems:

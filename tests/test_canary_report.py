@@ -44,6 +44,7 @@ from tests.canary_report_support import (
     record,
     report,
 )
+from tests.script_loader import sibling_names
 
 
 @pytest.fixture(scope="module")
@@ -688,14 +689,29 @@ def test_the_default_gh_runner_uses_an_argument_list(
     assert seen == [["gh", "issue", "list"], False]
 
 
-def test_the_script_imports_nothing_outside_the_standard_library() -> None:
-    """The report job runs it with the runner's python3 and never syncs the project."""
-    allowed = set(sys.stdlib_module_names) | {"__future__"}
-    text = SCRIPT.read_text(encoding="utf-8")
-    imported = {
+def top_level_imports(path: pathlib.Path) -> set[str]:
+    return {
         line.split()[1].split(".")[0]
-        for line in text.splitlines()
+        for line in path.read_text(encoding="utf-8").splitlines()
         if line.startswith(("import ", "from "))
     }
 
-    assert imported <= allowed, imported - allowed
+
+def test_the_script_imports_nothing_outside_the_standard_library() -> None:
+    """The report job runs it with the runner's python3 and never syncs the project. Its
+    sparse checkout holds `.github/scripts`, so a sibling module is importable there, and is
+    held to the same rule in turn."""
+    allowed = set(sys.stdlib_module_names) | {"__future__"}
+    siblings = sibling_names()
+    pending, seen = [SCRIPT], set[pathlib.Path]()
+    while pending:
+        path = pending.pop()
+        seen.add(path)
+        imported = top_level_imports(path)
+        assert imported <= allowed | siblings, (path.name, imported - allowed - siblings)
+        pending.extend(
+            sibling
+            for sibling in (SCRIPT.parent / f"{name}.py" for name in imported & siblings)
+            if sibling not in seen
+        )
+    assert len(seen) > 1, "the report script was expected to import a sibling module"

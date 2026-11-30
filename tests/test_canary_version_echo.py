@@ -3,8 +3,8 @@
 `.github/scripts/harness_better_auth_version.py` runs right after the harness starts. It reads
 the better-auth version every harness server really imports and fails the leg when a concrete
 matrix entry is not what is running - a green leg under the wrong name would put a version
-into `VERIFIED_BETTER_AUTH` that nothing verified. For `latest` it publishes what the tag
-resolved to, so a failure issue can say which release broke.
+into `VERIFIED_BETTER_AUTH` that nothing verified. For a dist-tag (`latest`, `release-1.6`,
+`beta`) it publishes what the tag resolved to, so a failure issue can say which release broke.
 
 The script talks to Docker, so its decisions are driven here through an injected reader and its
 subprocess edge through a stand-in command. That the real read works is the canary's own job:
@@ -13,7 +13,6 @@ every leg runs it before the conformance lane can start.
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import pathlib
 import re
@@ -23,8 +22,9 @@ from typing import NamedTuple, Protocol, cast
 
 import pytest
 
+from tests.script_loader import load_script_module
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / ".github" / "scripts" / "harness_better_auth_version.py"
 COMPOSE_FILE = ROOT / "harness" / "docker-compose.yml"
 CANARY = ROOT / ".github" / "workflows" / "canary.yml"
 
@@ -64,12 +64,15 @@ class Reader:
 
 @pytest.fixture(scope="module")
 def script() -> EchoScript:
-    spec = importlib.util.spec_from_file_location("harness_better_auth_version", SCRIPT)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return cast(EchoScript, module)
+    return cast(EchoScript, load_script_module("harness_better_auth_version"))
+
+
+@pytest.fixture(scope="module")
+def tags() -> Mapping[str, str]:
+    """The canary's closed set of dist-tags, as the scripts and the guardrail read it."""
+    module = load_script_module("canary_tags")
+    dist_tags: Mapping[str, str] = module.DIST_TAGS
+    return dist_tags
 
 
 @pytest.fixture
@@ -149,6 +152,28 @@ def test_latest_passes_and_publishes_what_it_resolved_to(
     assert "1.7.6" in summary
 
 
+@pytest.mark.parametrize(
+    ("tag", "resolved"),
+    [("latest", "1.7.29"), ("release-1.6", "1.6.35"), ("beta", "1.8.0-beta.12")],
+)
+def test_every_tag_passes_and_publishes_what_it_resolved_to(
+    script: EchoScript, workflow: Workflow, tags: Mapping[str, str], tag: str, resolved: str
+) -> None:
+    """What each tag pointed at on 2026-11-30, a pre-release among them."""
+    assert tag in tags
+
+    assert script.main(["--expected", tag], read=Reader(everywhere(script, resolved))) == 0
+
+    assert workflow.output.read_text(encoding="utf-8") == f"version={resolved}\n"
+    summary = workflow.summary.read_text(encoding="utf-8")
+    assert f"better-auth@{tag} resolved to {resolved}" in summary
+
+
+def test_the_tests_cover_every_tag_the_canary_knows(tags: Mapping[str, str]) -> None:
+    """A tag added to the set without a case above would be a tag nobody drove through here."""
+    assert set(tags) == {"latest", "release-1.6", "beta"}
+
+
 @pytest.mark.parametrize("expected", ["1.7.5", "latest"])
 def test_servers_that_disagree_fail_the_leg_and_publish_nothing(
     script: EchoScript, workflow: Workflow, capsys: pytest.CaptureFixture[str], expected: str
@@ -183,7 +208,9 @@ def test_an_implausible_version_never_reaches_the_workflow(
     assert workflow.summary.read_text(encoding="utf-8") == ""
 
 
-@pytest.mark.parametrize("expected", ["", "next", "1.7", "LATEST", "1.7.5\n"])
+@pytest.mark.parametrize(
+    "expected", ["", "next", "1.7", "LATEST", "1.7.5\n", "release-1.7", "beta "]
+)
 def test_an_entry_that_is_neither_a_version_nor_a_known_tag_is_refused_before_any_read(
     script: EchoScript, workflow: Workflow, expected: str
 ) -> None:
