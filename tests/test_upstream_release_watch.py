@@ -54,6 +54,10 @@ REGISTRY_2026_11_30: dict[str, Any] = {
 """`npm view better-auth dist-tags time --json` on 2026-11-30, trimmed to the tagged versions."""
 
 
+BEFORE_THE_WINDOW = "2026-11-20T18:39:53.036Z"
+"""When beta.11 was published: before every window these tests open, so beta stays quiet."""
+
+
 def utc(text: str) -> dt.datetime:
     return dt.datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(UTC)
 
@@ -132,7 +136,7 @@ def test_a_release_1_6_release_inside_the_window_triggers_a_sweep(
 ) -> None:
     url = serve(
         tmp_path,
-        published(**{"1.6.35": "2026-11-29T20:00:00Z", "1.8.0-beta.12": "2026-11-20T00:00:00Z"}),
+        published(**{"1.6.35": "2026-11-29T20:00:00Z", "1.8.0-beta.12": BEFORE_THE_WINDOW}),
     )
 
     assert run(watch, url, "2026-11-30T00:43:26Z") == 0
@@ -158,7 +162,8 @@ def test_the_watch_reads_every_tag_in_the_canary_set_and_no_other(
 ) -> None:
     """`rc`, `alpha` and `release-1.4` are tags the canary does not sweep: a release there is
     not a reason to sweep."""
-    url = serve(tmp_path, published(**{"1.7.0-rc.6": "2026-11-29T20:00:00Z"}))
+    quiet = {"1.8.0-beta.12": BEFORE_THE_WINDOW}
+    url = serve(tmp_path, published(**quiet, **{"1.7.0-rc.6": "2026-11-29T20:00:00Z"}))
 
     assert run(watch, url, "2026-11-30T00:43:26Z") == 0
 
@@ -179,7 +184,10 @@ def test_a_late_start_still_sees_a_release_just_after_the_previous_run(
     """Runs 45085072900 (2026-11-22 23:46:52) and 45323708409 (2026-11-24 04:03:31) started
     28.28 hours apart. A release four minutes after the first was outside the old 26-hour
     window of the second; the anchored window opens at 2026-11-22 17:37."""
-    url = serve(tmp_path, published(**{"1.7.29": "2026-11-22T23:50:00Z"}))
+    url = serve(
+        tmp_path,
+        published(**{"1.7.29": "2026-11-22T23:50:00Z", "1.8.0-beta.12": BEFORE_THE_WINDOW}),
+    )
 
     assert run(watch, url, "2026-11-24T04:03:31Z") == 0
 

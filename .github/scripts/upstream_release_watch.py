@@ -1,8 +1,19 @@
-"""Report whether better-auth published its current `latest` inside a lookback window.
+"""Report whether better-auth published, on any dist-tag the canary sweeps, since the last tick.
 
-Reads the npm registry only: the answer is derived from the publish timestamp the registry
-serves, so no state has to survive between runs. Any query that cannot be answered exits
-non-zero, because a watch that fails quietly reads as "upstream is stable" forever.
+Reads the npm registry only: the answer is derived from the publish timestamps the registry
+serves, so no state has to survive between runs. Every tag in `canary_tags.DIST_TAGS` is read;
+the sweep runs when the version any of them points at was published inside the window.
+
+The window is anchored to the daily cron tick, not to when the run started. GitHub starts
+scheduled runs late (2 to 9.5 hours after the tick, in the 92 daily runs from 2026-08-30 to
+2026-11-29), so a fixed lookback lost releases whenever two runs started further apart than it
+reached (6 of those 91 gaps were over 26 hours). The window opens one day before the most
+recent tick, less an hour of slack, and ends now. So each run covers from before the previous
+tick to its own start, and two consecutive runs leave no gap as long as each starts within a day
+of its tick. A tick with no run at all is not covered; the weekly sweep is the backstop for that.
+
+Any query that cannot be answered exits non-zero, because a watch that fails quietly reads as
+"upstream is stable" forever.
 """
 
 from __future__ import annotations
@@ -16,12 +27,20 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, NoReturn, cast
+
+from canary_tags import DIST_TAGS
 
 REGISTRY_URL = "https://registry.npmjs.org/better-auth"
 USER_AGENT = "fastapi-better-auth-bridge-canary"
 VERSION = re.compile(r"^[0-9A-Za-z._+-]{1,64}$")
+DAILY = re.compile(r"(?P<minute>[0-9]{1,2}) (?P<hour>[0-9]{1,2}) \* \* \*")
+DAY = dt.timedelta(days=1)
+SLACK = dt.timedelta(hours=1)
+"""Before the previous tick: the registry's clock against the runner's, and a publish the
+registry had not yet served to the previous run."""
+Clock = Callable[[], dt.datetime]
 
 
 def fail(message: str) -> NoReturn:
@@ -41,7 +60,8 @@ def emit_output(name: str, value: str) -> None:
         handle.write(f"{name}={value}\n")
 
 
-def emit_summary(line: str) -> None:
+def report(line: str) -> None:
+    print(line)
     destination = os.environ.get("GITHUB_STEP_SUMMARY")
     if not destination:
         return
@@ -81,60 +101,84 @@ def parse_timestamp(raw: str) -> dt.datetime:
     return parsed.astimezone(dt.timezone.utc)
 
 
-def latest_release(document: dict[str, Any]) -> tuple[str, dt.datetime]:
+def tagged_release(document: dict[str, Any], tag: str) -> tuple[str, dt.datetime]:
+    """The version one dist-tag points at, and when the registry says it was published."""
     tags = document.get("dist-tags")
     if not isinstance(tags, dict):
         fail("registry document carries no dist-tags object")
-    latest = cast("dict[str, object]", tags).get("latest")
-    if not isinstance(latest, str) or not latest:
-        fail("registry dist-tags carries no latest version")
+    version = cast("dict[str, object]", tags).get(tag)
+    if not isinstance(version, str) or not version:
+        fail(f"registry dist-tags carries no {tag} version")
     # Everything downstream - annotations, the summary, step outputs - embeds this string.
-    if not VERSION.fullmatch(latest):
-        fail(f"registry dist-tags.latest is not a plausible version: {latest!r}")
+    if not VERSION.fullmatch(version):
+        fail(f"registry dist-tags.{tag} is not a plausible version: {version!r}")
     times = document.get("time")
     if not isinstance(times, dict):
         fail("registry document carries no time map")
-    published = cast("dict[str, object]", times).get(latest)
+    published = cast("dict[str, object]", times).get(version)
     if not isinstance(published, str) or not published:
-        fail(f"registry time map carries no publish timestamp for {latest}")
-    return latest, parse_timestamp(published)
+        fail(f"registry time map carries no publish timestamp for {version}")
+    return version, parse_timestamp(published)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def daily_tick(schedule: str) -> tuple[int, int]:
+    """(hour, minute) of a `M H * * *` cron, the only shape the daily watch runs on."""
+    match = DAILY.fullmatch(schedule)
+    if match is None:
+        fail(f"--schedule is not a once-a-day cron (M H * * *): {schedule!r}")
+    hour, minute = int(match["hour"]), int(match["minute"])
+    if hour > 23 or minute > 59:
+        fail(f"--schedule names no time of day: {schedule!r}")
+    return hour, minute
+
+
+def window_start(now: dt.datetime, hour: int, minute: int) -> dt.datetime:
+    """One day before the most recent tick at or before `now`, less the slack."""
+    tick = now.astimezone(dt.timezone.utc).replace(
+        hour=hour, minute=minute, second=0, microsecond=0
+    )
+    if tick > now:
+        tick -= DAY
+    return tick - DAY - SLACK
+
+
+def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default=REGISTRY_URL, help="npm packument URL")
     parser.add_argument(
-        "--window-hours",
-        type=float,
-        default=26.0,
-        help=(
-            "fire when latest was published this recently (default: 26). Deliberately wider "
-            "than the 24h tick: GitHub cron delivery is best-effort, and a release landing "
-            "near a tick firing two idempotent sweeps beats a delayed tick missing one."
-        ),
+        "--schedule",
+        required=True,
+        help="the cron that started this run (github.event.schedule), e.g. '37 18 * * *'",
     )
     parser.add_argument("--timeout", type=float, default=30.0, help="per-attempt seconds")
     parser.add_argument("--attempts", type=int, default=3, help="registry read attempts")
     args = parser.parse_args(argv)
-    if args.window_hours <= 0:
-        fail(f"--window-hours must be positive, got {args.window_hours}")
     if args.attempts < 1:
         fail(f"--attempts must be at least 1, got {args.attempts}")
+    return args
 
-    latest, published = latest_release(fetch_packument(args.url, args.timeout, args.attempts))
-    age_hours = (dt.datetime.now(dt.timezone.utc) - published).total_seconds() / 3600
-    should_run = age_hours < args.window_hours
 
-    verdict = "run the conformance lanes" if should_run else "nothing to do"
-    line = (
-        f"better-auth@{latest} published {published.isoformat()} "
-        f"({age_hours:.1f}h ago, window {args.window_hours:g}h) -> {verdict}"
-    )
-    print(line)
-    emit_summary(line)
-    emit_output("should-run", "true" if should_run else "false")
-    emit_output("latest", latest)
-    emit_output("published", published.isoformat())
+def main(argv: Sequence[str] | None = None, clock: Clock | None = None) -> int:
+    args = parse(argv)
+    hour, minute = daily_tick(args.schedule)
+    now = (clock or (lambda: dt.datetime.now(dt.timezone.utc)))()
+    opens = window_start(now, hour, minute)
+    document = fetch_packument(args.url, args.timeout, args.attempts)
+    releases = {tag: tagged_release(document, tag) for tag in DIST_TAGS}
+
+    report(f"window: published after {opens.isoformat()} (tick {hour:02d}:{minute:02d} UTC)")
+    released: list[str] = []
+    for tag, (version, published) in releases.items():
+        inside = published > opens
+        report(
+            f"better-auth@{tag} = {version}, published {published.isoformat()} "
+            f"({'inside' if inside else 'before'} the window)"
+        )
+        if inside:
+            released.append(f"{tag}={version}")
+    report("-> run the conformance lanes" if released else "-> nothing to do")
+    emit_output("should-run", "true" if released else "false")
+    emit_output("released", " ".join(released))
     return 0
 
 

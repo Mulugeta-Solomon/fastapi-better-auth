@@ -43,14 +43,18 @@ jobs:
     timeout-minutes: 15
     outputs:
       should-run: ${{ steps.watch.outputs.should-run }}
-      latest: ${{ steps.watch.outputs.latest }}
+      released: ${{ steps.watch.outputs.released }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Did better-auth publish a release in the last 26 hours?
+      # The window opens a day before the latest tick of this cron, however late GitHub
+      # started the run, so a late start widens it instead of losing a release.
+      - name: Did better-auth publish on a tag the canary sweeps since the previous tick?
         id: watch
-        run: python3 .github/scripts/upstream_release_watch.py --window-hours 26
+        env:
+          WATCH_SCHEDULE: ${{ github.event.schedule }}
+        run: python3 .github/scripts/upstream_release_watch.py --schedule "$WATCH_SCHEDULE"
 
   conformance:
     name: HEAD vs better-auth@${{ matrix.version }}
