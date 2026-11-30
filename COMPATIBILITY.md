@@ -16,15 +16,15 @@ posture asserted in only one direction is not asserted at all.
 | 1.7.29 with `secondaryStorage` (Redis) | conformance, gating | every pull request, and every push to `main` | — (HEAD only) |
 | 1.7.29 with `bearer({ requireSignature: true })` | conformance (strict posture), gating | every pull request, and every push to `main` | — (HEAD only) |
 | 1.7.29 with `rateLimit: { enabled: true, customRules: { "/get-session": { window: 10, max: 3 } } }` | conformance (throttled posture), gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.6.30 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46349057773) |
-| 1.7.1 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46349057773) |
-| 1.7.5 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46349057773) |
-| 1.7.6 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46349057773) |
-| 1.7.28 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46349057773) |
-| 1.7.29 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46349057773) |
-| `latest` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46349057773), `latest` = 1.7.29 that day |
-| `release-1.6` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46349057773), `release-1.6` = 1.6.35 that day |
-| `beta` | conformance, canary (HEAD + published wheel), information only | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46349057773), `beta` = 1.8.0-beta.12 that day |
+| 1.6.30 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46366887889) |
+| 1.7.1 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46366887889) |
+| 1.7.5 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46366887889) |
+| 1.7.6 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46366887889) |
+| 1.7.28 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46366887889) |
+| 1.7.29 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46366887889) |
+| `latest` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46366887889), `latest` = 1.7.29 that day |
+| `release-1.6` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46366887889), `release-1.6` = 1.6.35 that day |
+| `beta` | conformance, canary (HEAD + published wheel), information only | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46366887889), `beta` = 1.8.0-beta.12 that day |
 
 That list is readable from a running application as `fastapi_better_auth.VERIFIED_BETTER_AUTH`. It
 is the canary matrix without its three npm dist-tags, `latest`, `release-1.6` and `beta`, which name
@@ -173,8 +173,8 @@ they match its compose files and its line. `tests/test_backend_lines.py` fails i
 file, its leg or its Dependabot block, and this table is held to the files the same way.
 
 The canary runs on the default line, `postgres-18-redis-8.10`. The canary rows in the Better Auth
-table above cite run 46349057773 of 2026-11-30, which ran before this change, on Postgres 17.5 and
-Redis 7.4.
+table above cite run 46366887889 of 2026-11-30, the first on this line. Canary runs before it
+used Postgres 17.5 and Redis 7.4.
 
 ## Python
 
