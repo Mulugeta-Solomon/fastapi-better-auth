@@ -21,6 +21,7 @@ import re
 import pytest
 
 from fastapi_better_auth import VERIFIED_BETTER_AUTH
+from tests.script_loader import load_script_module
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CANARY = ROOT / ".github" / "workflows" / "canary.yml"
@@ -30,8 +31,9 @@ HARNESS_PACKAGE = ROOT / "harness" / "auth-server" / "package.json"
 MATRIX_LINE = re.compile(r"^\s*version:\s*\[(?P<entries>[^]]*)\]\s*$", re.MULTILINE)
 QUOTED = re.compile(r'"([^"]+)"')
 VERSION = re.compile(r"\d+\.\d+\.\d+")
-TAG = "latest"
-"""A dist-tag, not a version: it names whatever npm published last, so it can never be pinned."""
+DIST_TAGS: frozenset[str] = frozenset(load_script_module("canary_tags").DIST_TAGS)
+"""The canary's dist-tags, from the one module every canary script reads. A tag is not a version:
+it names whatever npm points it at when a leg is built, so it can never be pinned."""
 
 BETTER_AUTH_TABLE_HEADING = "## Better Auth"
 BETTER_AUTH_COLUMN = "better-auth"
@@ -124,12 +126,24 @@ def test_the_canary_matrices_are_found_and_agree() -> None:
     assert len(set(matrices)) == 1, f"the canary lanes sweep different versions: {matrices}"
 
 
-def test_the_constant_is_the_canary_matrix_without_the_dist_tag() -> None:
+def test_the_constant_is_the_canary_matrix_without_its_dist_tags() -> None:
     """The canary is what actually runs, so it is the source and this constant is the copy."""
     matrix = canary_matrices()[0]
 
-    assert VERIFIED_BETTER_AUTH == tuple(entry for entry in matrix if entry != TAG)
-    assert TAG not in VERIFIED_BETTER_AUTH
+    assert VERIFIED_BETTER_AUTH == tuple(entry for entry in matrix if entry not in DIST_TAGS)
+    assert not DIST_TAGS & set(VERIFIED_BETTER_AUTH)
+
+
+@pytest.mark.parametrize("lane", range(CANARY_MATRICES), ids=["head", "published-wheel"])
+def test_each_lane_sweeps_every_dist_tag_and_nothing_else_that_is_not_a_version(
+    lane: int,
+) -> None:
+    """Per lane, so a tag dropped from one lane is named even before the lanes are compared;
+    an entry that is neither a version nor a known tag is a leg no script knows how to read."""
+    entries = canary_matrices()[lane]
+
+    assert DIST_TAGS, "the canary's tag set parsed as empty"
+    assert {entry for entry in entries if not VERSION.fullmatch(entry)} == DIST_TAGS
 
 
 def test_every_version_the_compatibility_table_names_is_in_the_constant() -> None:
@@ -143,7 +157,7 @@ def test_every_version_the_compatibility_table_names_is_in_the_constant() -> Non
 def test_the_compatibility_table_has_one_canary_row_per_matrix_entry() -> None:
     """The other direction: a version the canary sweeps with no row is a lane the page hides.
 
-    In matrix order, `latest` included, so the table reads the way the workflow runs.
+    In matrix order, the dist-tags included, so the table reads the way the workflow runs.
     """
     assert canary_rows() == canary_matrices()[0]
 
@@ -190,3 +204,4 @@ def test_the_constant_is_a_tuple_of_plain_version_strings() -> None:
 def test_every_entry_is_a_version_and_never_a_dist_tag(version: str) -> None:
     assert isinstance(version, str)
     assert VERSION.fullmatch(version), version
+    assert version not in DIST_TAGS
