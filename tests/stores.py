@@ -228,8 +228,8 @@ def async_engine(path: pathlib.Path) -> AsyncEngine:
 
 
 ASYNCPG_ABSENT = (
-    "asyncpg is not installed here (the py3.15 lane: it ships no wheel there), and a Postgres"
-    " AsyncEngine imports its driver when it is built, even one never connected"
+    "asyncpg is not installed here, and a Postgres AsyncEngine imports its driver when it is"
+    " built, even one never connected"
 )
 
 

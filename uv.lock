@@ -78,7 +78,7 @@ name = "asyncpg"
 version = "0.32.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "async-timeout", marker = "python_full_version < '3.11' or python_full_version >= '3.15'" },
+    { name = "async-timeout", marker = "python_full_version < '3.11'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/80/4e/59dc964f962f09e3ed472e5d2d3ba670a41a2be25080dc62ab3db507ff5e/asyncpg-0.32.0.tar.gz", hash = "sha256:45e64e56714d888330b884aad1dfb363d0bf43fb343e3d1a8968525f3bade478", size = 1075156, upload-time = "2026-10-06T20:32:40.251Z" }
 wheels = [
@@ -720,7 +720,7 @@ sqlalchemy = [
 [package.dev-dependencies]
 dev = [
     { name = "aiosqlite" },
-    { name = "asyncpg", marker = "python_full_version < '3.15'" },
+    { name = "asyncpg" },
     { name = "exceptiongroup" },
     { name = "httpx" },
     { name = "httpx2", version = "2.14.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -759,7 +759,7 @@ provides-extras = ["httpx", "httpx2", "redis", "sqlalchemy"]
 [package.metadata.requires-dev]
 dev = [
     { name = "aiosqlite", specifier = ">=0.20" },
-    { name = "asyncpg", marker = "python_full_version < '3.15'", specifier = ">=0.30" },
+    { name = "asyncpg", specifier = ">=0.30" },
     { name = "exceptiongroup", specifier = ">=1.2" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "httpx2", specifier = ">=2.0" },
