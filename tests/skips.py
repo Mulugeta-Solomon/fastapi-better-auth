@@ -41,6 +41,12 @@ INSTALL_HINT = (
     "install it in this lane: the dev group in pyproject.toml, or the published-wheel leg's"
     " install line in .github/workflows/canary.yml"
 )
+TEST_PACKAGE = "tests"
+CHECKOUT_HINT = (
+    "it is part of this repository's tests/, which no install line provides: run the lane from a"
+    " full checkout of the commit under test, and if the module or name is missing there, the"
+    " test suite itself is broken"
+)
 
 
 def ci_enabled() -> bool:
@@ -76,19 +82,25 @@ def is_the_library(name: str | None) -> bool:
     return name is not None and (name == LIBRARY or name.startswith(f"{LIBRARY}."))
 
 
+def is_a_test_helper(name: str | None) -> bool:
+    """Whether an import error's `name` is this repository's test package or one of its modules."""
+    return name is not None and (name == TEST_PACKAGE or name.startswith(f"{TEST_PACKAGE}."))
+
+
 def unimportable(exc: ImportError, *, predates: str) -> NoReturn:
     """A module guard's caught `ImportError`, classified by the module that was missing.
 
     The library lacking a name is class 2 and skips with the guard's own reason, `predates`. Any
     other name - a third-party package, a `tests` helper, or a name that cannot be read - is
-    class 1, and the message names it instead of claiming the build is too old.
+    class 1, and the message names it instead of claiming the build is too old. A `tests` helper
+    gets the checkout hint, since no install line provides one.
     """
     __tracebackhide__ = True
     if is_the_library(exc.name):
         build_predates(predates)
     environment_gap(
         f"module {exc.name!r} could not be imported, so this test module cannot run",
-        provide=INSTALL_HINT,
+        provide=CHECKOUT_HINT if is_a_test_helper(exc.name) else INSTALL_HINT,
     )
 
 
