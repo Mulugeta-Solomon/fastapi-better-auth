@@ -48,7 +48,7 @@ from typing import Any, NoReturn
 import anyio
 import pytest
 
-from tests.skips import environment_gap
+from tests.skips import build_predates, environment_gap, unimportable
 
 from .conftest import REDIS_URL, START_THE_HARNESS
 from .redis_relay_url import relay_url
@@ -66,21 +66,19 @@ try:
     from tests.cookies import COOKIE, http, run, sign
     from tests.deadlines import GUARD, LONG, OVERRUN_REASON, LeapingClock, verifier
     from tests.stores import stored, wire_session, wire_user
-except ImportError:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge publishes no session stores",
-        allow_module_level=True,
+except ImportError as exc:
+    unimportable(
+        exc,
+        predates="this build of fastapi-better-auth-bridge publishes no session stores",
     )
 
 if "lookup_timeout" not in inspect.signature(CookieVerifier.__init__).parameters:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge predates CookieVerifier(lookup_timeout=...)",
-        allow_module_level=True,
+    build_predates(
+        "this build of fastapi-better-auth-bridge predates CookieVerifier(lookup_timeout=...)"
     )
 if "socket_timeout" not in inspect.signature(RedisSessionStore.__init__).parameters:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge predates RedisSessionStore(socket_timeout=...)",
-        allow_module_level=True,
+    build_predates(
+        "this build of fastapi-better-auth-bridge predates RedisSessionStore(socket_timeout=...)"
     )
 
 import redis.asyncio as aioredis
@@ -89,6 +87,11 @@ from redis.exceptions import RedisError
 pytestmark = pytest.mark.e2e
 
 LIBRARY_LOGGER = "fastapi_better_auth"
+REDIS_PY_WITH_DISCONNECT = (
+    "install a redis-py whose redis.asyncio.connection.AbstractConnection defines disconnect"
+    " (the dev group's redis, or the published-wheel leg's install line); without it the control"
+    " that proves the main case sensitive cannot run"
+)
 UNUSABLE = "is unusable"
 """What every `unusable()` line says: the store refused a value it read - a swapped reply."""
 
@@ -393,7 +396,10 @@ def keep_cancelled_connections(monkeypatch: pytest.MonkeyPatch) -> None:
 
     original = vars(connection.AbstractConnection).get("disconnect")
     if original is None:
-        pytest.skip("this redis-py has no AbstractConnection.disconnect to hold back")
+        environment_gap(
+            "this redis-py has no AbstractConnection.disconnect to hold back",
+            provide=REDIS_PY_WITH_DISCONNECT,
+        )
 
     async def disconnect(self: Any, *args: Any, **kwargs: Any) -> None:
         nowait = kwargs.get("nowait", args[0] if args else False)

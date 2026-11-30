@@ -38,6 +38,7 @@ from sqlalchemy.pool import AsyncAdaptedQueuePool
 
 from fastapi_better_auth import SqlAlchemySessionStore, SyncStoreAdapter
 from tests.deadlines import every_call_ended
+from tests.skips import require_module
 
 NOW = datetime(2026, 8, 29, 12, 0, tzinfo=timezone.utc)
 EXPIRES_AT = datetime(2999, 1, 1, 12, 0, tzinfo=timezone.utc)
@@ -237,7 +238,7 @@ def postgres_engine(url: str) -> AsyncEngine:
 
     Only a case that needs the engine itself calls this. One that compiles against the dialect
     class (`PGDialect_asyncpg()`) needs no driver and keeps running."""
-    pytest.importorskip("asyncpg", reason=ASYNCPG_ABSENT)
+    require_module("asyncpg", reason=ASYNCPG_ABSENT)
     return create_async_engine(url)
 
 
@@ -261,7 +262,7 @@ def sync_postgres_engine(driver: str, url: str | URL, **options: Any) -> Engine:
     `url` keeps everything but its driver, so the harness's asyncpg URL serves too. Only a case
     that needs the engine itself calls this. One that compiles against the dialect class
     (`PGDialect_psycopg()`) needs no driver and keeps running."""
-    pytest.importorskip(driver, reason=SYNC_DRIVER_ABSENT.format(driver=driver))
+    require_module(driver, reason=SYNC_DRIVER_ABSENT.format(driver=driver))
     return create_engine(make_url(url).set(drivername=f"postgresql+{driver}"), **options)
 
 

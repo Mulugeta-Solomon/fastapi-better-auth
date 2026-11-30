@@ -46,6 +46,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from fastapi_better_auth import AuthServiceUnavailable, SessionError
+from tests.skips import build_predates, build_predates_if, unimportable
 
 from .conftest import POSTGRES_URL
 from .relay import StallingRelay
@@ -57,16 +58,15 @@ try:
     from fastapi_better_auth._internal.stores.task_handoff import WIND_DOWN_SECONDS, TaskHandoff
     from tests.cookies import COOKIE, http, run, sign
     from tests.deadlines import GUARD, LONG, LeapingClock, every_call_ended, verifier
-except ImportError:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge publishes no session stores",
-        allow_module_level=True,
+except ImportError as exc:
+    unimportable(
+        exc,
+        predates="this build of fastapi-better-auth-bridge publishes no session stores",
     )
 
 if "lookup_timeout" not in inspect.signature(CookieVerifier.__init__).parameters:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge predates CookieVerifier(lookup_timeout=...)",
-        allow_module_level=True,
+    build_predates(
+        "this build of fastapi-better-auth-bridge predates CookieVerifier(lookup_timeout=...)"
     )
 
 pytestmark = pytest.mark.e2e
@@ -130,7 +130,7 @@ def anyio_backend() -> str:
         pytest.param(
             {"statement_timeout": WELL_PAST_THE_TEST},
             id="bounded",
-            marks=pytest.mark.skipif(
+            marks=build_predates_if(
                 not BOUNDED,
                 reason="this build predates SqlAlchemySessionStore(statement_timeout=...)",
             ),
@@ -661,7 +661,7 @@ ANSWERED_BEGIN_HELD_SETTINGS = Phase(["BEGIN"], 0, settings_held=True, begin_hel
 
 
 @pytest.mark.anyio
-@pytest.mark.skipif(
+@build_predates_if(
     not BOUNDED, reason="this build predates SqlAlchemySessionStore(statement_timeout=...)"
 )
 async def test_a_call_abandoned_while_its_settings_statement_is_unanswered_ends_within_the_bound(

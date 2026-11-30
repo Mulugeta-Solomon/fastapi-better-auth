@@ -57,6 +57,7 @@ from fastapi_better_auth import (
 )
 from fastapi_better_auth._internal.jwt_verifier import JwtVerifier
 from tests.fakes import connection, session_app
+from tests.skips import build_predates, unimportable
 
 from .conftest import (
     ADMIN_EMAIL,
@@ -92,10 +93,10 @@ try:
     from fastapi_better_auth._internal.remote_response import DEFAULT_BACKOFF
 
     from .counting import CountingTransport
-except ImportError:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge publishes no remote mode",
-        allow_module_level=True,
+except ImportError as exc:
+    unimportable(
+        exc,
+        predates="this build of fastapi-better-auth-bridge publishes no remote mode",
     )
 
 pytestmark = pytest.mark.e2e
@@ -367,7 +368,7 @@ class TestZeroOutbound:
         from fastapi_better_auth._internal import remote_verifier
 
         if not hasattr(remote_verifier, "COOKIE_OCTETS"):
-            pytest.skip("this build of fastapi-better-auth-bridge has no cookie-octet rung")
+            build_predates("this build of fastapi-better-auth-bridge has no cookie-octet rung")
         cookie = sign_in(harness, SEED_EMAIL, SEED_PASSWORD)
         spliced = f"{cookie[:6]} ,{cookie[6:]}"
 

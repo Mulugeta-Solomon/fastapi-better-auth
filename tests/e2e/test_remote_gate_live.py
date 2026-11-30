@@ -26,25 +26,25 @@ import logging
 import pytest
 
 from fastapi_better_auth import ConfigurationError, HttpxTransport
+from tests.skips import build_predates, unimportable
 
 try:
     # Every name Mode C added after 0.1.0 belongs in here, not above: the canary's
     # published-wheel leg installs the last release, and one unguarded post-release import
     # raises before this guard is reached, killing the lane it exists to keep green.
     from fastapi_better_auth import CsrfDisabled, RemoteVerifier
-except ImportError:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge publishes no remote mode",
-        allow_module_level=True,
+except ImportError as exc:
+    unimportable(
+        exc,
+        predates="this build of fastapi-better-auth-bridge publishes no remote mode",
     )
 
 if "refuse_unsigned_bearer" not in inspect.signature(RemoteVerifier.__init__).parameters:
     # Added after 0.3.0. A wheel whose RemoteVerifier predates the keyword cannot run this module;
     # the honest answer is the same skip as a missing name, not a TypeError (D-256).
-    pytest.skip(
+    build_predates(
         "this build of fastapi-better-auth-bridge predates refuse_unsigned_bearer"
-        " (added after 0.3.0)",
-        allow_module_level=True,
+        " (added after 0.3.0)"
     )
 
 pytestmark = [pytest.mark.e2e, pytest.mark.anyio]

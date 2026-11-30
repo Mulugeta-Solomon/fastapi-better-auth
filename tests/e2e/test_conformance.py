@@ -14,6 +14,8 @@ import urllib.parse
 import httpx
 import pytest
 
+from tests.skips import build_predates_if
+
 from .conftest import SEED_EMAIL, SEED_PASSWORD, SESSION_COOKIE, harness_sql
 
 pytestmark = pytest.mark.e2e
@@ -21,7 +23,7 @@ pytestmark = pytest.mark.e2e
 # Mode C landed after 0.1.0, and this module is the lane's floor: it must IMPORT cleanly on the
 # oldest published wheel, so the two probe legs below resolve the name at call time and skip.
 MODE_C = importlib.util.find_spec("fastapi_better_auth._internal.remote_probe") is not None
-needs_mode_c = pytest.mark.skipif(
+needs_mode_c = build_predates_if(
     not MODE_C, reason="this build of fastapi-better-auth-bridge publishes no remote mode"
 )
 

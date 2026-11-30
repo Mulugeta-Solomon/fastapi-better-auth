@@ -35,6 +35,8 @@ from typing import NamedTuple
 
 import pytest
 
+from tests.skips import platform_lacks_if
+
 PACKAGE = pathlib.Path(__file__).resolve().parents[1] / "src" / "fastapi_better_auth"
 SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 MISSING_EXTRA = (
@@ -333,7 +335,7 @@ def test_the_type_check_reads_what_the_clause_runs(clause: str, plain: bool) -> 
     assert (unplain_handler_types(ast.parse(source), "m.py") == []) is plain
 
 
-@pytest.mark.skipif(sys.version_info < (3, 11), reason="except* is Python 3.11 syntax")
+@platform_lacks_if(sys.version_info < (3, 11), reason="except* is Python 3.11 syntax")
 def test_the_collector_reads_an_except_star_handler() -> None:
     source = "try:\n    x()\nexcept* E:\n    raise F()\n"
 

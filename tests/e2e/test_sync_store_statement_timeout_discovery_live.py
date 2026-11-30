@@ -32,6 +32,7 @@ import pytest
 from sqlalchemy import Engine, event, text
 
 from fastapi_better_auth import ConfigurationError
+from tests.skips import build_predates, require_module, unimportable
 
 from .table_copies import sync_table_copies
 
@@ -59,16 +60,15 @@ try:
         queued_while,
         server_value,
     )
-except ImportError:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge publishes no session stores",
-        allow_module_level=True,
+except ImportError as exc:
+    unimportable(
+        exc,
+        predates="this build of fastapi-better-auth-bridge publishes no session stores",
     )
 
 if "statement_timeout" not in inspect.signature(SyncStoreAdapter.__init__).parameters:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge predates SyncStoreAdapter(statement_timeout=...)",
-        allow_module_level=True,
+    build_predates(
+        "this build of fastapi-better-auth-bridge predates SyncStoreAdapter(statement_timeout=...)"
     )
 
 pytestmark = pytest.mark.e2e
@@ -98,7 +98,7 @@ argument; psycopg2 has no such argument, so that route is not one it has."""
 
 
 def needs(driver: str) -> str:
-    pytest.importorskip(driver, reason=SYNC_DRIVER_ABSENT.format(driver=driver))
+    require_module(driver, reason=SYNC_DRIVER_ABSENT.format(driver=driver))
     return driver
 
 

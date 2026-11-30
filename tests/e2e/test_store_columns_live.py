@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 # `ConfigurationError` is a 0.1.0 name, so it needs no guard; the store below does.
 from fastapi_better_auth import ConfigurationError
+from tests.skips import build_predates, unimportable
 
 from .conftest import (
     PASSWORD,
@@ -42,16 +43,15 @@ try:
     # The stores are post-0.1.0, so this import belongs under the guard like every other one:
     # an unguarded name here would make the published-wheel lane red instead of skipping.
     from fastapi_better_auth import SqlAlchemySessionStore
-except ImportError:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge publishes no session stores",
-        allow_module_level=True,
+except ImportError as exc:
+    unimportable(
+        exc,
+        predates="this build of fastapi-better-auth-bridge publishes no session stores",
     )
 
 if "user_columns" not in inspect.signature(SqlAlchemySessionStore.__init__).parameters:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge predates user_columns (added after 0.4.0)",
-        allow_module_level=True,
+    build_predates(
+        "this build of fastapi-better-auth-bridge predates user_columns (added after 0.4.0)"
     )
 
 pytestmark = pytest.mark.e2e

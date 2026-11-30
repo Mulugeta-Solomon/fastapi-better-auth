@@ -34,6 +34,7 @@ from fastapi_better_auth import (
 )
 from fastapi_better_auth._internal.jwt_verifier import JwtVerifier
 from tests.fakes import session_app
+from tests.skips import build_predates, unimportable
 
 from .conftest import (
     HARNESS_SECRET,
@@ -58,18 +59,17 @@ try:
         SqlAlchemySessionStore,
     )
     from fastapi_better_auth._internal.cookie_verifier import CookieVerifier
-except ImportError:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge publishes no cookie mode",
-        allow_module_level=True,
+except ImportError as exc:
+    unimportable(
+        exc,
+        predates="this build of fastapi-better-auth-bridge publishes no cookie mode",
     )
 
 if "secure_cookies" not in inspect.signature(CookieVerifier.__init__).parameters:
     # Added after 0.2.0 (the audit's cookie-name hardening). A wheel whose CookieVerifier predates
     # it cannot run this module; the honest answer is the same skip as a missing name, not a TypeError.
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge predates secure_cookies (added after 0.2.0)",
-        allow_module_level=True,
+    build_predates(
+        "this build of fastapi-better-auth-bridge predates secure_cookies (added after 0.2.0)"
     )
 
 pytestmark = pytest.mark.e2e

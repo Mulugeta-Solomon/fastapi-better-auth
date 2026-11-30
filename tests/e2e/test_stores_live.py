@@ -21,6 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from fastapi_better_auth import User, parse_user
+from tests.skips import unimportable
 
 from .conftest import (
     ADMIN_EMAIL,
@@ -39,13 +40,13 @@ from .conftest import (
 
 try:
     from fastapi_better_auth import RedisSessionStore, SqlAlchemySessionStore
-except ImportError:
+except ImportError as exc:
     # The canary's published-wheel leg installs the *last release* from PyPI, and every release
     # before 0.2.0 publishes no stores at all. Skipping is the honest answer there and cannot
     # hide a regression in the gating lane, which always runs against this working tree.
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge publishes no session stores",
-        allow_module_level=True,
+    unimportable(
+        exc,
+        predates="this build of fastapi-better-auth-bridge publishes no session stores",
     )
 
 pytestmark = pytest.mark.e2e
