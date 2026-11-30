@@ -132,16 +132,19 @@ def harness_sql(sql: str) -> None:
 
 
 def _reachable(url: str, *, label: str, profile: str | None = None) -> str:
-    """Skip locally when a harness posture is down; fail in CI, where a silent skip is worse."""
+    """Skip locally when a harness posture is down; fail in CI, where a silent skip is worse.
+
+    The message names the posture and the exception's type, never the URL, which an operator
+    may have set to one carrying credentials."""
     try:
         resp = httpx.get(f"{url}/healthz", timeout=5)
         resp.raise_for_status()
     except Exception as exc:  # noqa: BLE001 - any failure means that posture is down
-        start = "" if profile is None else f" (start it with --profile {profile})"
-        message = f"{label} harness not reachable at {url}{start}: {exc}"
-        if os.environ.get("CI"):
-            pytest.fail(message)
-        pytest.skip(message)
+        flag = "" if profile is None else f" --profile {profile}"
+        environment_gap(
+            f"{label} harness not reachable at its /healthz ({type(exc).__name__})",
+            provide=f"start it with docker compose -f harness/docker-compose.yml{flag} up -d --wait",
+        )
     return url
 
 

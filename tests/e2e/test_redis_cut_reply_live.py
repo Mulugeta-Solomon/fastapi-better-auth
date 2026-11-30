@@ -37,19 +37,20 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-import os
 import secrets
 import time
 import urllib.parse
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, NoReturn
 
 import anyio
 import pytest
 
-from .conftest import REDIS_URL
+from tests.skips import environment_gap
+
+from .conftest import REDIS_URL, START_THE_HARNESS
 from .redis_relay_url import relay_url
 from .relay import StallingRelay
 
@@ -190,11 +191,9 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
-def unreachable(message: str) -> None:
+def unreachable(message: str) -> NoReturn:
     """Skip locally when the harness Redis is down; fail in CI, where a silent skip is worse."""
-    if os.environ.get("CI"):
-        pytest.fail(message)
-    pytest.skip(message)
+    environment_gap(message, provide=START_THE_HARNESS)
 
 
 @pytest.fixture
@@ -208,7 +207,7 @@ async def scenario() -> AsyncIterator[Scenario]:
         # Probed before anything is written, so there is nothing to remove from a Redis that
         # is not there - a clean-up here would turn the skip into a second connection error.
         await raw.aclose()
-        unreachable(f"harness redis not reachable at {REDIS_URL}: {type(exc).__name__}")
+        unreachable(f"harness redis not reachable ({type(exc).__name__})")
     try:
         for who in built.users:
             await raw.set(built.key("session", who), document(who), ex=KEY_TTL_SECONDS)
