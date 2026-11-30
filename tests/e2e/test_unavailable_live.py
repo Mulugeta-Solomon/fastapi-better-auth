@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import QueuePool
 
 from fastapi_better_auth import BetterAuth, Session, SessionError, User
+from tests.skips import build_predates, require_module, unimportable
 
 from .conftest import (
     HARNESS_SECRET,
@@ -65,23 +66,21 @@ try:
         outage_lines,
     )
     from tests.stores import ASYNCPG_ABSENT
-except ImportError:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge publishes no session stores",
-        allow_module_level=True,
+except ImportError as exc:
+    unimportable(
+        exc,
+        predates="this build of fastapi-better-auth-bridge publishes no session stores",
     )
 
 if "unavailable_status" not in inspect.signature(BetterAuth.__init__).parameters:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge predates BetterAuth(unavailable_status=...)",
-        allow_module_level=True,
+    build_predates(
+        "this build of fastapi-better-auth-bridge predates BetterAuth(unavailable_status=...)"
     )
 if "statement_timeout" not in inspect.signature(SqlAlchemySessionStore.__init__).parameters:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge predates SqlAlchemySessionStore(statement_timeout=...)",
-        allow_module_level=True,
+    build_predates(
+        "this build of fastapi-better-auth-bridge predates SqlAlchemySessionStore(statement_timeout=...)"
     )
-pytest.importorskip("asyncpg", reason=ASYNCPG_ABSENT)
+require_module("asyncpg", reason=ASYNCPG_ABSENT)
 
 pytestmark = pytest.mark.e2e
 

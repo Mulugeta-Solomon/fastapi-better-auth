@@ -34,6 +34,7 @@ from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from fastapi_better_auth import AuthServiceUnavailable, ConfigurationError, SessionError
+from tests.skips import build_predates, unimportable
 
 from .conftest import POSTGRES_URL
 
@@ -43,16 +44,15 @@ try:
     from tests.cookies import COOKIE, http, run, sign
     from tests.deadlines import every_call_ended, outage_lines, verifier
     from tests.stores import PROBE_SETTING, PROBE_VALUE, StatementLog
-except ImportError:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge publishes no session stores",
-        allow_module_level=True,
+except ImportError as exc:
+    unimportable(
+        exc,
+        predates="this build of fastapi-better-auth-bridge publishes no session stores",
     )
 
 if "statement_timeout" not in inspect.signature(SqlAlchemySessionStore.__init__).parameters:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge predates SqlAlchemySessionStore(statement_timeout=...)",
-        allow_module_level=True,
+    build_predates(
+        "this build of fastapi-better-auth-bridge predates SqlAlchemySessionStore(statement_timeout=...)"
     )
 
 pytestmark = pytest.mark.e2e

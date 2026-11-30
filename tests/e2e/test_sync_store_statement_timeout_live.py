@@ -42,6 +42,7 @@ from sqlalchemy import Engine
 from sqlalchemy.exc import DBAPIError
 
 from fastapi_better_auth import AuthServiceUnavailable
+from tests.skips import build_predates, require_module, unimportable
 
 from .conftest import PASSWORD, raw_token, sign_in, sign_out, sign_up
 from .roles import READ_BOTH, Login, sync_engine_as, sync_login_granted
@@ -81,16 +82,15 @@ try:
         queued_while,
         server_value,
     )
-except ImportError:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge publishes no session stores",
-        allow_module_level=True,
+except ImportError as exc:
+    unimportable(
+        exc,
+        predates="this build of fastapi-better-auth-bridge publishes no session stores",
     )
 
 if "statement_timeout" not in inspect.signature(SyncStoreAdapter.__init__).parameters:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge predates SyncStoreAdapter(statement_timeout=...)",
-        allow_module_level=True,
+    build_predates(
+        "this build of fastapi-better-auth-bridge predates SyncStoreAdapter(statement_timeout=...)"
     )
 
 pytestmark = pytest.mark.e2e
@@ -117,7 +117,7 @@ on the way back to the pool, and the release posted to the event loop."""
 @pytest.fixture(params=SYNC_DRIVERS)
 def driver(request: pytest.FixtureRequest) -> str:
     name = str(request.param)
-    pytest.importorskip(name, reason=SYNC_DRIVER_ABSENT.format(driver=name))
+    require_module(name, reason=SYNC_DRIVER_ABSENT.format(driver=name))
     return name
 
 

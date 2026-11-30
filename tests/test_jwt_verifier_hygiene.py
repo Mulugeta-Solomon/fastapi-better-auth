@@ -22,6 +22,7 @@ import pytest
 from fastapi_better_auth import InvalidCredential, SessionError, User
 from fastapi_better_auth._internal.jwt_verifier import MAX_TOKEN_BYTES
 from tests.jwt_fixtures import OTHER, SIGNER, build, leaks, refused
+from tests.skips import platform_lacks_if
 from tests.tokens import (
     ABSENT,
     OTHER_ORIGIN,
@@ -120,7 +121,7 @@ def test_the_nesting_probes_are_the_deepest_the_cap_admits() -> None:
 
 
 @pytest.mark.reaches_recursion_limit
-@pytest.mark.skipif(not HEADER_OVERFLOWS, reason=out_of_reach("header", DEEP_HEADER_DEPTH))
+@platform_lacks_if(not HEADER_OVERFLOWS, reason=out_of_reach("header", DEEP_HEADER_DEPTH))
 def test_the_header_nesting_probe_really_defeats_this_interpreters_json_parser() -> None:
     """Platform evidence: here the cap admits a header this scanner cannot finish reading.
 
@@ -140,7 +141,7 @@ def test_the_header_nesting_probe_really_defeats_this_interpreters_json_parser()
 
 
 @pytest.mark.reaches_recursion_limit
-@pytest.mark.skipif(not PAYLOAD_OVERFLOWS, reason=out_of_reach("payload", DEEP_PAYLOAD_DEPTH))
+@platform_lacks_if(not PAYLOAD_OVERFLOWS, reason=out_of_reach("payload", DEEP_PAYLOAD_DEPTH))
 def test_the_payload_nesting_probe_really_defeats_this_interpreters_json_parser() -> None:
     with pytest.raises(RecursionError):
         payload_of(DEEP_PAYLOAD)

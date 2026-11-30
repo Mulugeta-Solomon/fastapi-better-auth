@@ -24,6 +24,8 @@ import anyio
 import httpx
 import pytest
 
+from tests.skips import unimportable
+
 from .conftest import (
     PASSWORD,
     REDIS_URL,
@@ -36,10 +38,10 @@ from .conftest import (
 
 try:
     from fastapi_better_auth import RedisSessionStore
-except ImportError:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge publishes no session stores",
-        allow_module_level=True,
+except ImportError as exc:
+    unimportable(
+        exc,
+        predates="this build of fastapi-better-auth-bridge publishes no session stores",
     )
 
 import redis.asyncio as aioredis

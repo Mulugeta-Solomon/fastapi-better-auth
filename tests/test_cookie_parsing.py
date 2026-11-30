@@ -17,6 +17,8 @@ import hashlib
 import hmac
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from fastapi_better_auth import InvalidCredential
 from fastapi_better_auth._internal.cookie_parsing import (
@@ -30,10 +32,6 @@ from fastapi_better_auth._internal.cookie_parsing import (
     resolve_named_cookie,
     session_data_names,
 )
-
-pytest.importorskip("hypothesis")
-from hypothesis import given, settings
-from hypothesis import strategies as st
 
 COOKIE = "better-auth.session_token"
 SECURE = "__Secure-better-auth.session_token"

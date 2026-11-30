@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import inspect
 
-import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from fastapi_better_auth._internal.negative_cache import (
     MAX_NEGATIVE_TTL,
@@ -21,10 +22,6 @@ from fastapi_better_auth._internal.negative_cache import (
     NEGATIVE_TTL,
     NegativeCache,
 )
-
-pytest.importorskip("hypothesis")
-from hypothesis import given, settings
-from hypothesis import strategies as st
 
 
 class Clock:

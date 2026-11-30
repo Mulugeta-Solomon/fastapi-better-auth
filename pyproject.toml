@@ -54,10 +54,7 @@ sqlalchemy = ["sqlalchemy[asyncio]>=2.0.38"]
 dev = [
     "aiosqlite>=0.20",
     "hypothesis>=6.100",
-    # Only the conformance lane uses asyncpg, and that lane is 3.13. It ships no 3.15 wheel and
-    # its sdist will not build there, which would leave the advisory pre-release lane red at
-    # `uv sync` — red for a reason nothing in this library can fix, on every run.
-    "asyncpg>=0.30; python_version < '3.15'",
+    "asyncpg>=0.30",
     "exceptiongroup>=1.2",
     "httpx>=0.27",
     "httpx2>=2.0",

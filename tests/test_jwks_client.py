@@ -36,6 +36,7 @@ from fastapi_better_auth._internal.jwks import (
 )
 from fastapi_better_auth._internal.reasons import REDACTED
 from tests.jwks_fixtures import KEY_SET, ROTATED, SIGNER, client
+from tests.skips import platform_lacks_if
 from tests.tokens import (
     ORIGIN,
     Signer,
@@ -278,7 +279,7 @@ def test_the_nesting_probe_is_the_deepest_the_cap_admits() -> None:
 
 
 @pytest.mark.reaches_recursion_limit
-@pytest.mark.skipif(not DOCUMENT_OVERFLOWS, reason=OUT_OF_REACH)
+@platform_lacks_if(not DOCUMENT_OVERFLOWS, reason=OUT_OF_REACH)
 def test_the_nesting_probe_really_defeats_this_interpreters_json_parser() -> None:
     """Platform evidence: here the cap admits a body this scanner cannot finish reading.
     Where it does not, this skips with the measured depth rather than asserting a fact that

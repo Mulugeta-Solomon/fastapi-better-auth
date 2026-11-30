@@ -16,6 +16,8 @@ from typing import Any
 
 import anyio
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from fastapi_better_auth import (
     AuthServiceUnavailable,
@@ -55,10 +57,6 @@ from tests.remote_fixtures import (
     with_cookie,
 )
 from tests.transports import Reply, json_reply
-
-pytest.importorskip("hypothesis")
-from hypothesis import given, settings
-from hypothesis import strategies as st
 
 # ---------------------------------------------------------------- the outcome table (ruling 4)
 

@@ -36,6 +36,7 @@ from fastapi_better_auth import (
 from fastapi_better_auth._internal.jwt_verifier import MAX_TOKEN_BYTES
 from tests.fakes import client, session_app
 from tests.jwt_fixtures import KEY_SET, SIGNER, build, refused
+from tests.skips import platform_lacks
 from tests.tokens import ORIGIN, b64url, claims
 from tests.transports import ScriptedTransport, json_reply
 
@@ -142,7 +143,7 @@ async def test_an_integer_past_the_digit_limit_is_a_credential_refusal() -> None
     neither, so there is nothing to probe there."""
     read_limit = getattr(sys, "get_int_max_str_digits", None)
     if read_limit is None:
-        pytest.skip("this Python has no int/str digit limit (added in 3.10.7)")
+        platform_lacks("this Python has no int/str digit limit (added in 3.10.7)")
     limit: int = read_limit()
     assert limit, "the int/str digit limit is switched off; this probe would prove nothing"
     token = _signed("exp", "9" * (limit + 1))

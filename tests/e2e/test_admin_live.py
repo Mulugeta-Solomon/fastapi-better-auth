@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from fastapi_better_auth import HttpxTransport, JwtVerifier, SharedSecret
 from tests.fakes import connection
+from tests.skips import unimportable
 
 from .conftest import (
     ADMIN_EMAIL,
@@ -50,10 +51,10 @@ try:
     from fastapi_better_auth import AdminUser, CsrfDisabled, SqlAlchemySessionStore
     from fastapi_better_auth._internal.cookie_verifier import CookieVerifier
     from fastapi_better_auth._internal.remote_verifier import RemoteVerifier
-except ImportError:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge publishes no AdminUser",
-        allow_module_level=True,
+except ImportError as exc:
+    unimportable(
+        exc,
+        predates="this build of fastapi-better-auth-bridge publishes no AdminUser",
     )
 
 pytestmark = pytest.mark.e2e

@@ -37,6 +37,7 @@ from fastapi_better_auth import (
     SharedSecret,
     User,
 )
+from tests.skips import build_predates_if, unimportable
 
 from .conftest import (
     HARNESS_SECRET,
@@ -52,10 +53,10 @@ from .roles import READ_BOTH, READ_SESSION_ONLY, engine_as, login_granted
 try:
     # Post-0.1.0 names belong under the guard: the published-wheel lane must skip, not raise.
     from fastapi_better_auth import CookieVerifier, OriginCheck, SqlAlchemySessionStore
-except ImportError:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge publishes no cookie mode",
-        allow_module_level=True,
+except ImportError as exc:
+    unimportable(
+        exc,
+        predates="this build of fastapi-better-auth-bridge publishes no cookie mode",
     )
 
 pytestmark = pytest.mark.e2e
@@ -209,7 +210,7 @@ async def test_select_on_session_alone_is_the_uniform_401(
 
 
 @pytest.mark.anyio
-@pytest.mark.skipif(not WARNS_ON_LOOKUP_FAILURE, reason="this build predates R47's lookup warning")
+@build_predates_if(not WARNS_ON_LOOKUP_FAILURE, reason="this build predates R47's lookup warning")
 async def test_the_under_grant_is_one_warning_naming_its_sqlstate(
     signed_in_user: tuple[str, str], caplog: pytest.LogCaptureFixture
 ) -> None:

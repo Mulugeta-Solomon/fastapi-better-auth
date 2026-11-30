@@ -22,6 +22,7 @@ import sys
 import pytest
 
 from tests.recursion_limit import collector_paused
+from tests.skips import platform_lacks_if
 
 COLLECTION_DEFERRED = 10_000
 """Gen-0 threshold while descending, so no collection happens on the way down.
@@ -75,7 +76,7 @@ finalizer). The pause itself is still exercised there by the test under the mark
 """
 
 
-@pytest.mark.skipif(
+@platform_lacks_if(
     not INSTRUMENT_CALIBRATED,
     reason="the reproduction is calibrated for Python 3.10 to 3.13; later interpreters do not"
     " finalize at this point in the same way",

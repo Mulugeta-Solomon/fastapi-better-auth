@@ -42,6 +42,13 @@ uv build
   `README.md` must be absolute `https://` URLs, because PyPI renders the README and relative links
   break there. Links between `docs/` pages are relative.
 - `uv build` builds the wheel and the sdist. The README is the package's long description.
+- A skipped test is green, so every skip goes through `tests/skips.py` and says which of three
+  kinds it is (`tests/test_skip_sites.py` fails on a raw `pytest.skip`, `importorskip` or skip
+  mark anywhere else). **The environment is incomplete** (a driver or test dependency is not
+  installed, a helper cannot be imported, the harness cannot be reached): when `CI` is set to
+  anything but empty, `0`, `false`, `no` or `off`, this fails and names what is missing; locally
+  it skips. **The build under test predates the feature** (the canary runs today's live tests
+  against the published wheel) and **the interpreter or platform lacks it** skip everywhere.
 
 CI also runs the unit tests on every supported Python version, on macOS and Windows, against the
 lowest declared dependency versions, and on the next Python pre-release (advisory only). See

@@ -33,6 +33,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from fastapi_better_auth import BetterAuth, HttpxTransport, Session, SharedSecret, User
+from tests.skips import build_predates, unimportable
 
 from .conftest import (
     HARNESS_SECRET,
@@ -57,17 +58,14 @@ try:
     )
     from tests.test_readme import FORWARD, SESSION_FACTS, fences_under
     from tests.test_readme import run as run_fence
-except ImportError:
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge publishes no cookie modes",
-        allow_module_level=True,
+except ImportError as exc:
+    unimportable(
+        exc,
+        predates="this build of fastapi-better-auth-bridge publishes no cookie modes",
     )
 
 if not {"id", "cookie", "origin"} <= set(Session.model_fields):
-    pytest.skip(
-        "this build of fastapi-better-auth-bridge predates Session.id/.cookie/.origin",
-        allow_module_level=True,
-    )
+    build_predates("this build of fastapi-better-auth-bridge predates Session.id/.cookie/.origin")
 
 pytestmark = pytest.mark.e2e
 

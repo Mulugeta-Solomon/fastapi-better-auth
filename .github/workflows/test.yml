@@ -42,7 +42,7 @@ jobs:
       - name: Wheel must ship py.typed
         run: unzip -l dist/fastapi_better_auth_bridge-*.whl | grep -q "fastapi_better_auth/py.typed"
       - name: Test
-        run: uv run pytest -q
+        run: uv run pytest -q -rs
 
   types:
     name: pyright strict (py3.13)
@@ -80,7 +80,7 @@ jobs:
       - name: Sync (dev group)
         run: uv sync --locked
       - name: Test (unit lane)
-        run: uv run pytest -q
+        run: uv run pytest -q -rs
 
   floors:
     # Every other lane installs the lockfile, which pins the newest compatible versions,
@@ -101,7 +101,7 @@ jobs:
       - name: Sync (dev group)
         run: uv sync --frozen
       - name: Test (unit lane)
-        run: uv run --frozen pytest -q
+        run: uv run --frozen pytest -q -rs
 
   prerelease:
     # Advisory only: a red here never blocks a merge. uv resolves "3.15" to the newest
@@ -121,7 +121,7 @@ jobs:
       - name: Sync (dev group)
         run: uv sync --locked
       - name: Test (unit lane)
-        run: uv run pytest -q
+        run: uv run pytest -q -rs
 
   e2e:
     name: e2e conformance + combined coverage
@@ -145,9 +145,9 @@ jobs:
       - name: Sync (dev group)
         run: uv sync --locked
       - name: Unit lane (coverage, no gate)
-        run: uv run pytest -q --cov=fastapi_better_auth --cov-append
+        run: uv run pytest -q -rs --cov=fastapi_better_auth --cov-append
       - name: Conformance lane (gate on combined unit + e2e coverage)
-        run: uv run pytest -m e2e -q --cov=fastapi_better_auth --cov-append --cov-fail-under=80
+        run: uv run pytest -m e2e -q -rs --cov=fastapi_better_auth --cov-append --cov-fail-under=80
       - name: Harness logs
         if: failure()
         run: docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled logs
