@@ -8,8 +8,8 @@ VERIFIED_BETTER_AUTH: tuple[str, ...] = ("1.6.30", "1.7.1", "1.7.5", "1.7.6", "1
 Not a support matrix and not a promise: Better Auth publishes no wire-format stability
 contract, and the cookie HMAC, the session-store layout and the JWT plugin's claims have all
 moved across minor releases. Every version named here is one the conformance suite is actually
-run against - the same list the weekly canary sweeps, minus its `latest` entry, which is an
-npm dist-tag rather than a version and so names something different every week. A version
+run against - the same list the weekly canary sweeps, minus its npm dist-tags (`latest`,
+`release-1.6` and `beta`), which are not versions and so name something different every week. A version
 absent from this tuple is untested here, which is not the same as broken.
 
 **The newest entry is the version `latest` resolved to when this release was cut.** The canary

@@ -1,6 +1,6 @@
 # Conformance harness
 
-A real, version-pinned Better Auth server (`better-auth@1.7.1` on Hono/Node) with Postgres and
+A real, version-pinned Better Auth server (`better-auth@1.7.29` on Hono/Node) with Postgres and
 Redis. The e2e lane runs against it to prove the wire-format invariants this library depends on —
 compatibility is tested, never assumed. `auth-server/` is also the reference implementation of the
 "tiny Node sidecar" topology described in
@@ -12,6 +12,13 @@ compatibility is tested, never assumed. `auth-server/` is also the reference imp
 docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled up --build -d --wait
 uv run pytest -m e2e
 ```
+
+`better-auth` and its CLI `auth` are pinned to one version in `auth-server/package.json`, and that
+is the version every pull request's live lane runs. The canary builds the same image with
+`BETTER_AUTH_VERSION` set to another version, or to one of the npm dist-tags `latest`,
+`release-1.6` or `beta` (the pre-release line). A tag is resolved when the image is built, and the
+canary reports the version it resolved to. Neither a tag nor a canary version is ever written to
+the lockfile.
 
 The auth container migrates the schema (Better Auth CLI), seeds its users, and serves on
 `http://localhost:3100` (`/healthz` for readiness). Every profile is optional: drop one and the

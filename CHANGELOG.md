@@ -10,7 +10,24 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
-Nothing yet.
+### Changed
+
+- `VERIFIED_BETTER_AUTH` now ends with 1.7.29, the newest Better Auth release. The canary tests it
+  as a pinned version.
+
+### Project
+
+- The conformance lane that gates every pull request now runs against Better Auth 1.7.29. It ran
+  against 1.7.1 before. 1.7.1 stays in the canary as the oldest 1.7 release tested.
+- The canary now also follows the maintained 1.6 line (the npm tag `release-1.6`) and Better
+  Auth's pre-releases (the tag `beta`), beside `latest`. A failure on `beta` files an issue that
+  says it is a pre-release. It says nothing about the released versions, and the canary does
+  not gate pull requests.
+- The daily canary check now looks at all three tags. It also no longer misses a release when
+  GitHub starts the scheduled run late.
+- The canary's report fails when the published-wheel legs of one run installed different wheel
+  versions. A run started by hand can name the wheel version its legs must install; a leg that
+  installed another one fails before its tests run.
 
 ## [0.8.0] - 2026-11-27
 
