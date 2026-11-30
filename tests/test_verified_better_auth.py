@@ -14,6 +14,7 @@ exactly like success (the same guard `test_readme.py` puts on its fence extracto
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import pathlib
 import re
@@ -27,6 +28,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 CANARY = ROOT / ".github" / "workflows" / "canary.yml"
 COMPATIBILITY = ROOT / "COMPATIBILITY.md"
 HARNESS_PACKAGE = ROOT / "harness" / "auth-server" / "package.json"
+CAPTURE_VECTORS = ROOT / "harness" / "capture_vectors.py"
 
 MATRIX_LINE = re.compile(r"^\s*version:\s*\[(?P<entries>[^]]*)\]\s*$", re.MULTILINE)
 QUOTED = re.compile(r'"([^"]+)"')
@@ -205,3 +207,15 @@ def test_every_entry_is_a_version_and_never_a_dist_tag(version: str) -> None:
     assert isinstance(version, str)
     assert VERSION.fullmatch(version), version
     assert version not in DIST_TAGS
+
+
+def test_the_vector_capture_script_labels_its_vectors_with_the_harness_pin() -> None:
+    """`harness/capture_vectors.py` stamps each vector file with the Better Auth version it was
+    captured from. A second copy of the pin there would mislabel the next regeneration."""
+    spec = importlib.util.spec_from_file_location("capture_vectors", CAPTURE_VECTORS)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    assert module.BETTER_AUTH_VERSION == harness_pin()
