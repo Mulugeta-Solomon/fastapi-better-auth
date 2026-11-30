@@ -200,3 +200,16 @@ def wheel_versions(results: Sequence[LegResult], expected: Sequence[str]) -> dic
             if result.leg == ("wheel", version) and result.wheel_version:
                 installed.setdefault(result.wheel_version, []).append(version)
     return installed
+
+
+def stale_wheel(result: LegResult, required: str) -> bool:
+    """A published-wheel leg that recorded a wheel other than the one this run requires.
+
+    No requirement (an empty one, as on every schedule) makes nothing stale, and a leg that
+    recorded no wheel version installed nothing to judge."""
+    return (
+        bool(required)
+        and result.lane == "wheel"
+        and bool(result.wheel_version)
+        and result.wheel_version != required
+    )

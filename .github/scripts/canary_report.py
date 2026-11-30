@@ -61,11 +61,13 @@ from canary_results import (
     TIMESTAMP_FORMAT,
     UNRESOLVED,
     VERSION,
+    WHEEL_VERSION,
     LegResult,
     Rejected,
     admissible,
     load_results,
     parse_timestamp,
+    stale_wheel,
     wheel_versions,
 )
 from canary_tags import is_prerelease, is_tag
@@ -230,6 +232,7 @@ class Context:
     job_results: Mapping[str, str]
     expected: tuple[str, ...]
     attempt: int
+    required_wheel: str = ""
 
     def is_current(self, result: LegResult) -> bool:
         return int(result.attempt) == self.attempt
@@ -247,7 +250,12 @@ class Context:
 def plan(results: Sequence[LegResult], context: Context) -> list[Action]:
     return [
         *plan_watch(context),
-        *(action for result in results for action in plan_leg(result, context)),
+        *(
+            action
+            for result in results
+            if not stale_wheel(result, context.required_wheel)
+            for action in plan_leg(result, context)
+        ),
         *(action for lane in LANES for action in plan_coverage(lane, results, context)),
     ]
 
@@ -537,6 +545,7 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
     }
     expected = expected_versions(args.expected_versions)
     attempt = run_attempt(args.run_attempt)
+    required_wheel = required_wheel_version(args.expect_wheel_version)
     loaded = admissible(load_results(Path(args.results_dir)), expected, attempt, clock())
     for result in loaded.results:
         report_line(f"{LANE_NAMES[result.lane]} leg against {result.target}: {result.outcome}")
@@ -555,6 +564,7 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
         job_results=job_results,
         expected=expected,
         attempt=attempt,
+        required_wheel=required_wheel,
     )
     actions = plan(loaded.results, context)
     failures = execute(actions, gh)
@@ -565,7 +575,34 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
               file=sys.stderr)  # fmt: skip
     warn_carried(loaded.results, context)
     mixed = refuse_mixed_wheels(loaded.results, expected)
-    return 1 if failures or loaded.rejected or gaps or mixed else 0
+    stale = refuse_stale_wheels(loaded.results, context)
+    return 1 if failures or loaded.rejected or gaps or mixed or stale else 0
+
+
+def required_wheel_version(value: str) -> str:
+    """The dispatch's `wheel-version` input: empty (no requirement) or a plausible version."""
+    if value and not WHEEL_VERSION.fullmatch(value):
+        fail(f"--expect-wheel-version is not a plausible wheel version: {value!r}")
+    return value
+
+
+def refuse_stale_wheels(results: Sequence[LegResult], context: Context) -> bool:
+    """One `::error::` naming every published-wheel leg that installed another wheel than the
+    run requires. Such a leg plans nothing (a stale index right after a publish is not a fault
+    of the harness, and its issue would be noise at release time) but still counts as recorded.
+    The required version reaches only this line, never an issue."""
+    stale = [
+        result
+        for version in context.expected
+        for result in results
+        if result.leg == ("wheel", version) and stale_wheel(result, context.required_wheel)
+    ]
+    if not stale:
+        return False
+    legs = ", ".join(f"better-auth@{r.matrix_version} found {r.wheel_version}" for r in stale)
+    print(f"::error::this run requires wheel {context.required_wheel}, but these published-wheel "
+          f"legs installed another and filed nothing: {legs}", file=sys.stderr)  # fmt: skip
+    return True
 
 
 def refuse_mixed_wheels(results: Sequence[LegResult], expected: Sequence[str]) -> bool:
@@ -626,6 +663,9 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
         "--expected-versions", required=True, help="the matrix both lanes sweep, as a JSON list"
     )
     summary.add_argument("--run-attempt", required=True, help="GITHUB_RUN_ATTEMPT")
+    summary.add_argument(
+        "--expect-wheel-version", default="", help="the dispatch's wheel-version input, or empty"
+    )
     return parser.parse_args(argv)
 
 
