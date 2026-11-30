@@ -338,3 +338,24 @@ def test_the_watch_is_given_the_cron_that_started_its_run() -> None:
     assert "WATCH_SCHEDULE: ${{ github.event.schedule }}" in step
     assert '--schedule "$WATCH_SCHEDULE"' in step
     assert "--window-hours" not in text
+
+
+def test_an_implausible_tag_version_with_a_publish_time_is_refused(
+    watch: Watch, workflow: Workflow, tmp_path: pathlib.Path
+) -> None:
+    """The registry vouches for the version with a timestamp inside the window, so only the
+    plausibility check stands between it and the step outputs and the summary."""
+    forged = "1.8.0 <b>run</b>"
+    document = {
+        **REGISTRY_2026_11_30,
+        "dist-tags": {**REGISTRY_2026_11_30["dist-tags"], "beta": forged},
+        "time": {**REGISTRY_2026_11_30["time"], forged: "2026-11-29T20:00:00Z"},
+    }
+    url = serve(tmp_path, document)
+
+    with pytest.raises(SystemExit) as exited:
+        run(watch, url, "2026-11-30T00:43:26Z")
+
+    assert exited.value.code == 1
+    assert workflow.output.read_text(encoding="utf-8") == ""
+    assert "<b>" not in workflow.summary.read_text(encoding="utf-8")
