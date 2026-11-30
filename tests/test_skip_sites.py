@@ -73,6 +73,54 @@ def raw_skip_uses(source: str) -> list[Use]:
     return sorted(uses)
 
 
+IMPORT_ERRORS = frozenset({"ImportError", "ModuleNotFoundError"})
+CLASSIFIERS = frozenset(
+    {
+        "build_predates",
+        "build_predates_if",
+        "platform_lacks",
+        "platform_lacks_if",
+        "environment_gap",
+        "require_module",
+    }
+)
+"""Every entry point of tests/skips.py that decides a class itself. `unimportable` is the one a
+caught ImportError may reach: it decides from the missing module's name."""
+
+
+def catches_an_import_error(handler: ast.ExceptHandler) -> bool:
+    """Whether `handler` names ImportError or ModuleNotFoundError, alone or in a tuple."""
+    caught = handler.type
+    names = caught.elts if isinstance(caught, ast.Tuple) else [caught]
+    return any(isinstance(name, ast.Name) and name.id in IMPORT_ERRORS for name in names)
+
+
+def called_name(call: ast.Call) -> str | None:
+    """The name a call reaches: `f(...)` or `module.f(...)`."""
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    return None
+
+
+def classified_in_import_handlers(source: str) -> list[Use]:
+    """Every call that decides a skip class inside a handler catching an import error."""
+    handlers = [
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.ExceptHandler) and catches_an_import_error(node)
+    ]
+    uses = [
+        Use(node.lineno, name)
+        for handler in handlers
+        for statement in handler.body
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Call) and (name := called_name(node)) in CLASSIFIERS
+    ]
+    return sorted(uses)
+
+
 def python_files() -> list[pathlib.Path]:
     return sorted(path for path in TESTS.rglob("*.py") if "__pycache__" not in path.parts)
 
