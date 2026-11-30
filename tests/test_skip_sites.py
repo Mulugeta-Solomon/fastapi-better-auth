@@ -268,6 +268,36 @@ class TestTheImportHandlerCheck:
             "platform_lacks_if",
         ]
 
+    def test_a_classifier_imported_under_another_name_is_found(self) -> None:
+        """`from tests.skips import build_predates as old_build` is still `build_predates`."""
+        source = (
+            "from tests import skips as s\n"
+            "from tests.skips import build_predates as old_build, require_module as need\n"
+            "try:\n"
+            "    from fastapi_better_auth import New\n"
+            "except ImportError:\n"
+            "    old_build('this build predates New')\n"
+            "    need('asyncpg')\n"
+            "    s.platform_lacks('x')\n"
+        )
+
+        assert classified_in_import_handlers(source) == [
+            Use(6, "build_predates"),
+            Use(7, "require_module"),
+            Use(8, "platform_lacks"),
+        ]
+
+    def test_unimportable_under_another_name_is_still_allowed(self) -> None:
+        source = (
+            "from tests.skips import unimportable as classify\n"
+            "try:\n"
+            "    import x\n"
+            "except ImportError as exc:\n"
+            "    classify(exc, predates='r')\n"
+        )
+
+        assert classified_in_import_handlers(source) == []
+
     def test_unimportable_is_the_one_allowed_classifier(self) -> None:
         source = (
             "from tests.skips import unimportable\n"
