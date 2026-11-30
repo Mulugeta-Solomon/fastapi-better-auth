@@ -1,9 +1,14 @@
 """The skip rule in `tests/skips.py`: under `CI`, an incomplete environment fails instead of skipping.
 
-Every test sets or clears `CI` through `monkeypatch`, never trusting the machine's own value.
+Every test sets or clears `CI` through `monkeypatch`, never trusting the machine's own value. A
+test that expects a failure reads the outcome through `outcome_of`, never `pytest.raises(Failed)`:
+a skip raised inside `pytest.raises(Failed)` propagates, pytest reports the test itself as
+skipped, and a skipped test is green.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 import pytest
 
@@ -11,6 +16,15 @@ from tests import skips
 
 ABSENT = "a_module_no_lane_installs"
 PRESENT = "json"
+
+
+def outcome_of(call: Callable[[], object]) -> BaseException | None:
+    """What `call` raised, caught here so a skip cannot pass for a red test."""
+    try:
+        call()
+    except (skips.Skipped, skips.Failed) as outcome:
+        return outcome
+    return None
 
 
 @pytest.fixture
@@ -44,10 +58,10 @@ def test_any_other_value_of_ci_means_ci(monkeypatch: pytest.MonkeyPatch, value: 
 
 class TestRequireModule:
     def test_in_ci_a_missing_module_fails_and_names_it(self, in_ci: None) -> None:
-        with pytest.raises(skips.Failed) as failed:
-            skips.require_module(ABSENT)
+        failed = outcome_of(lambda: skips.require_module(ABSENT))
 
-        assert ABSENT in str(failed.value)
+        assert isinstance(failed, skips.Failed), f"expected a failure, got {failed!r}"
+        assert ABSENT in str(failed)
 
     def test_locally_a_missing_module_skips_with_its_reason(self, local: None) -> None:
         with pytest.raises(skips.Skipped) as skipped:
@@ -75,11 +89,13 @@ class TestRequireModule:
 
 class TestEnvironmentGap:
     def test_in_ci_it_fails_naming_what_is_missing_and_how_to_provide_it(self, in_ci: None) -> None:
-        with pytest.raises(skips.Failed) as failed:
-            skips.environment_gap("the harness Redis", provide="start the harness")
+        failed = outcome_of(
+            lambda: skips.environment_gap("the harness Redis", provide="start the harness")
+        )
 
-        assert "the harness Redis" in str(failed.value)
-        assert "start the harness" in str(failed.value)
+        assert isinstance(failed, skips.Failed), f"expected a failure, got {failed!r}"
+        assert "the harness Redis" in str(failed)
+        assert "start the harness" in str(failed)
 
     def test_locally_it_skips_naming_what_is_missing(self, local: None) -> None:
         with pytest.raises(skips.Skipped) as skipped:
@@ -103,29 +119,37 @@ class TestUnimportable:
     @pytest.mark.parametrize("name", ["aiosqlite", "tests.cookies", "fastapi_better_authx", None])
     def test_anything_else_fails_in_ci_naming_it(self, in_ci: None, name: str | None) -> None:
         """A `None` name is unreadable, so it is class 1: fail closed."""
-        with pytest.raises(skips.Failed) as failed:
-            skips.unimportable(ImportError("absent", name=name), predates="the module's reason")
+        failed = outcome_of(
+            lambda: skips.unimportable(
+                ImportError("absent", name=name), predates="the module's reason"
+            )
+        )
 
-        assert str(name) in str(failed.value)
-        assert "the module's reason" not in str(failed.value)
+        assert isinstance(failed, skips.Failed), f"expected a failure, got {failed!r}"
+        assert str(name) in str(failed)
+        assert "the module's reason" not in str(failed)
 
     @pytest.mark.parametrize("name", ["tests", "tests.cookies", "tests.e2e.relay"])
     def test_a_missing_test_helper_points_at_the_checkout_not_an_install(
         self, in_ci: None, name: str
     ) -> None:
         """No install line provides a `tests` module: it comes with the commit under test."""
-        with pytest.raises(skips.Failed) as failed:
-            skips.unimportable(ModuleNotFoundError("absent", name=name), predates="r")
+        failed = outcome_of(
+            lambda: skips.unimportable(ModuleNotFoundError("absent", name=name), predates="r")
+        )
 
-        assert "checkout" in str(failed.value)
-        assert "install it" not in str(failed.value)
+        assert isinstance(failed, skips.Failed), f"expected a failure, got {failed!r}"
+        assert "checkout" in str(failed)
+        assert "install it" not in str(failed)
 
     @pytest.mark.parametrize("name", ["aiosqlite", "testsuite", None])
     def test_anything_else_missing_is_an_install_gap(self, in_ci: None, name: str | None) -> None:
-        with pytest.raises(skips.Failed) as failed:
-            skips.unimportable(ModuleNotFoundError("absent", name=name), predates="r")
+        failed = outcome_of(
+            lambda: skips.unimportable(ModuleNotFoundError("absent", name=name), predates="r")
+        )
 
-        assert "install it" in str(failed.value)
+        assert isinstance(failed, skips.Failed), f"expected a failure, got {failed!r}"
+        assert "install it" in str(failed)
 
     def test_locally_anything_else_skips_naming_the_missing_module(self, local: None) -> None:
         with pytest.raises(skips.Skipped) as skipped:
