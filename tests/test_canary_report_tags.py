@@ -11,7 +11,16 @@ import pathlib
 
 import pytest
 
-from tests.canary_report_support import Gh, Report, created_titles, load_script, record, report
+from tests.canary_report_support import (
+    Gh,
+    Report,
+    close_comments,
+    created_titles,
+    load_script,
+    numbers,
+    record,
+    report,
+)
 
 
 @pytest.fixture(scope="module")
@@ -50,3 +59,126 @@ def test_every_tag_is_a_matrix_entry_the_reporter_accepts(
     gh = Gh({})
 
     assert report(script, tmp_path, gh, versions=["1.7.29", tag], jobs={"head": "failure"}) == 0
+
+
+# --- the pre-release leg: information, never a verdict on a released version ----------------
+
+PRE = "canary: pre-release of Better Auth: "
+BETA = "1.8.0-beta.12"
+OTHER_LEGS = {
+    40: "canary: conformance failure against better-auth@latest (1.7.29)",
+    41: "canary: published wheel 0.8.0 fails conformance against better-auth@latest (1.7.29)",
+    42: "canary: conformance failure against better-auth@release-1.6 (1.6.35)",
+    43: "canary: published-wheel lane cannot run against better-auth@1.7.29",
+    44: "canary: a HEAD conformance leg failed without recording its result",
+}
+
+
+def bodies(gh: Gh) -> dict[str, str]:
+    return {
+        call[call.index("--title") + 1]: call[call.index("--body") + 1] for call in gh.of("create")
+    }
+
+
+def assert_says_pre_release(body: str, resolved: str) -> None:
+    first = body.splitlines()[0]
+    assert first.startswith("This is a pre-release of Better Auth"), first
+    assert f"better-auth@beta resolved to {resolved}" in first, first
+    assert "released versions are judged by their own legs" in first, first
+
+
+def test_a_failing_beta_leg_files_the_pre_release_issue_and_touches_no_other(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    record(script, tmp_path, lane="head", version="beta", outcome="failure", harness=BETA)
+    record(
+        script, tmp_path, lane="wheel", version="beta", outcome="failure", harness=BETA,
+        wheel="0.8.0",
+    )  # fmt: skip
+    gh = Gh(OTHER_LEGS)
+
+    report(script, tmp_path, gh, jobs={"head": "failure", "wheel": "failure"})
+
+    filed = bodies(gh)
+    assert sorted(filed) == [
+        f"{PRE}conformance failure against better-auth@beta ({BETA})",
+        f"{PRE}published wheel 0.8.0 fails conformance against better-auth@beta ({BETA})",
+    ]
+    for body in filed.values():
+        assert_says_pre_release(body, BETA)
+    assert gh.of("comment") == []
+    assert gh.of("close") == []
+
+
+def test_a_beta_leg_that_could_not_run_still_says_it_is_a_pre_release(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    record(script, tmp_path, lane="head", version="beta", outcome="skipped")
+    gh = Gh(OTHER_LEGS)
+
+    report(script, tmp_path, gh, jobs={"head": "failure"})
+
+    (title,) = created_titles(gh)
+    assert title == f"{PRE}HEAD conformance lane cannot run against better-auth@beta (unresolved)"
+    assert_says_pre_release(bodies(gh)[title], "a version this leg could not read")
+    assert gh.of("comment") == []
+    assert gh.of("close") == []
+
+
+def test_a_repeat_beta_failure_comments_on_its_own_issue_only(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    record(script, tmp_path, lane="head", version="beta", outcome="failure", harness=BETA)
+    own = {50: f"{PRE}conformance failure against better-auth@beta ({BETA})"}
+    gh = Gh({**OTHER_LEGS, **own})
+
+    report(script, tmp_path, gh, jobs={"head": "failure"})
+
+    assert gh.of("create") == []
+    assert numbers(gh.of("comment")) == ["50"]
+    body = gh.of("comment")[0][-1]
+    assert_says_pre_release(body.split("\n\n", 1)[1], BETA)
+    assert gh.of("close") == []
+
+
+def test_a_passing_beta_leg_closes_only_its_own_issues(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    record(script, tmp_path, lane="head", version="beta", outcome="success", harness=BETA)
+    own = {
+        51: f"{PRE}conformance failure against better-auth@beta ({BETA})",
+        52: f"{PRE}HEAD conformance lane cannot run against better-auth@beta (unresolved)",
+        53: f"{PRE}conformance failure against better-auth@beta (1.8.0-beta.11)",
+    }
+    wheel_lane = {54: f"{PRE}published-wheel lane cannot run against better-auth@beta ({BETA})"}
+    # #44, the HEAD lane's unrecorded issue, is the lane's to close once every leg is covered,
+    # which here is only `beta`: that rule belongs to the lane, so it is left out.
+    legs = {number: title for number, title in OTHER_LEGS.items() if number != 44}
+    gh = Gh({**legs, **own, **wheel_lane})
+
+    report(script, tmp_path, gh)
+
+    comments = close_comments(gh)
+    assert sorted(comments) == ["51", "52", "53"]
+    assert gh.of("comment") == []
+    assert gh.of("create") == []
+    assert "superseded" not in comments["51"].lower()
+    assert "superseded" in comments["53"].lower()
+    assert "now resolves to 1.8.0-beta.12" in comments["53"]
+    assert "latest release" not in comments["53"]
+
+
+def test_a_failing_beta_leg_holds_its_lane_red_and_so_its_unrecorded_issue_open(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    """Today's rule, pinned: a failed lane never closes the lane's unrecorded issue, and a beta
+    failure fails the lane. The issue is neither closed nor commented; it waits for a green lane."""
+    record(script, tmp_path, lane="head", version="1.7.29", outcome="success", harness="1.7.29")
+    record(script, tmp_path, lane="head", version="beta", outcome="failure", harness=BETA)
+    gh = Gh(OTHER_LEGS)
+
+    report(script, tmp_path, gh, jobs={"head": "failure"})
+
+    assert created_titles(gh) == [f"{PRE}conformance failure against better-auth@beta ({BETA})"]
+    assert gh.of("comment") == []
+    assert gh.of("close") == []
