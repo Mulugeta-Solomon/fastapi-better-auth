@@ -62,8 +62,8 @@ JOB_TIMEOUT = re.compile(r"^    timeout-minutes: (?P<minutes>\d+)\s*$", re.MULTI
 """A job-level bound: four spaces deep, beside `runs-on:`, not a step's own six-space one."""
 MAX_JOB_MINUTES = 60
 RUNS_ON = re.compile(r"^    runs-on:", re.MULTILINE)
-MIN_RUNNER_JOBS = 13
-"""test.yml's six, release.yml's three and canary.yml's four: a locator that found fewer is broken."""
+MIN_RUNNER_JOBS = 14
+"""test.yml's seven, release.yml's three and canary.yml's four: a locator that found fewer is broken."""
 UNLOCKED_SYNC_JOBS = {"floors"}
 """`floors` re-locks with `--resolution lowest-direct` on purpose and then syncs `--frozen`."""
 

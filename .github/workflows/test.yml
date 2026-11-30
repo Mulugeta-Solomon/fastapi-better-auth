@@ -124,10 +124,28 @@ jobs:
         run: uv run pytest -q -rs
 
   e2e:
-    name: e2e conformance + combined coverage
+    # One leg per backend line (a Postgres major and a Redis major.minor), each proven on every
+    # pull request. COMPOSE_FILE hands Compose the leg's files - the base file, then the line's
+    # override - and every docker compose call here reads it, so none passes -f: a -f on the
+    # command line makes Compose ignore COMPOSE_FILE. tests/test_backend_lines.py holds this
+    # matrix to the files under harness/. The required check is the gate job below.
+    name: e2e (${{ matrix.line }})
     runs-on: ubuntu-latest
     # Longer: it builds and starts the harness, then runs the unit lane and the conformance lane.
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - line: postgres-18-redis-8.10
+            compose-file: harness/docker-compose.yml
+          - line: postgres-17-redis-7.4
+            compose-file: harness/docker-compose.yml:harness/backends/postgres-17-redis-7.4/docker-compose.yml
+          - line: newest
+            compose-file: harness/docker-compose.yml:harness/backends/newest/docker-compose.yml
+    env:
+      COMPOSE_FILE: ${{ matrix.compose-file }}
+      BACKEND_LINE: ${{ matrix.line }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -141,7 +159,11 @@ jobs:
         # Both gate: the stores answer two different truths and only one of them is Postgres.
         # strict (:3102) and throttled (:3103) are the two postures Mode C's conformance legs
         # need: a bearer plugin with requireSignature on, and a real rate limit on get-session.
-        run: docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled up --build -d --wait
+        run: docker compose --profile redis --profile strict --profile throttled up --build -d --wait
+      - name: Check the backend line
+        # Asks the running Postgres and Redis for their versions and fails before any test
+        # unless they are what the leg's compose files pin and those files are its line.
+        run: python3 .github/scripts/harness_backend_versions.py --line "$BACKEND_LINE"
       - name: Sync (dev group)
         run: uv sync --locked
       - name: Unit lane (coverage, no gate)
@@ -150,7 +172,27 @@ jobs:
         run: uv run pytest -m e2e -q -rs --cov=fastapi_better_auth --cov-append --cov-fail-under=80
       - name: Harness logs
         if: failure()
-        run: docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled logs
+        run: docker compose --profile redis --profile strict --profile throttled logs
       - name: Teardown
         if: always()
-        run: docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled down -v
+        run: docker compose --profile redis --profile strict --profile throttled down -v
+
+  e2e-gate:
+    # The required check. A job whose needs failed is skipped, and GitHub reports a skipped job
+    # as "Success" for a required check, so this runs on always() and fails unless every leg of
+    # the matrix passed: failure, cancelled and skipped all fail it. It runs no project code.
+    name: e2e conformance + combined coverage
+    needs: e2e
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every backend line passed
+        env:
+          E2E_RESULT: ${{ needs.e2e.result }}
+        run: |
+          echo "the e2e matrix job's result: $E2E_RESULT"
+          if [ "$E2E_RESULT" != "success" ]; then
+            echo "::error::an e2e leg did not pass (result: $E2E_RESULT)"
+            exit 1
+          fi
