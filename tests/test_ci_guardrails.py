@@ -369,7 +369,7 @@ def test_every_canary_pytest_prints_its_skip_reasons() -> None:
         for job in legs
         for step in steps(job)
         for block in run_blocks(step)
-        if "pytest" in block
+        if re.search(r"(?:uv run|-m) pytest ", block)
     ]
 
     assert len(invocations) == 2, invocations
