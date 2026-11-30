@@ -65,6 +65,11 @@ jobs:
       || needs.upstream-check.outputs.should-run == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # A pre-release leg is information, not a verdict: its failure files its own issue (the
+    # report job reads every leg's verdict) but never turns this job or the run red, so a green
+    # run means every released-version leg passed. canary_tags names the pre-release tags, and
+    # a guardrail holds this list to it.
+    continue-on-error: ${{ matrix.version == 'beta' }}
     strategy:
       fail-fast: false
       matrix:
@@ -133,6 +138,11 @@ jobs:
       || needs.upstream-check.outputs.should-run == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # A pre-release leg is information, not a verdict: its failure files its own issue (the
+    # report job reads every leg's verdict) but never turns this job or the run red, so a green
+    # run means every released-version leg passed. canary_tags names the pre-release tags, and
+    # a guardrail holds this list to it.
+    continue-on-error: ${{ matrix.version == 'beta' }}
     strategy:
       fail-fast: false
       matrix:
