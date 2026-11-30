@@ -89,7 +89,7 @@ jobs:
         run: uv sync --locked
       - name: Conformance lane
         id: conformance
-        run: uv run pytest -m e2e -q
+        run: uv run pytest -m e2e -q -rs
       - name: Harness logs
         if: failure()
         run: docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled logs
@@ -183,7 +183,7 @@ jobs:
       - name: Conformance lane (published wheel)
         id: conformance
         run: |
-          "$WHEEL_VENV/bin/python" -m pytest tests/e2e -m e2e -q
+          "$WHEEL_VENV/bin/python" -m pytest tests/e2e -m e2e -q -rs
       - name: Harness logs
         if: failure()
         run: docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled logs
