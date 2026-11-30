@@ -135,3 +135,92 @@ def test_the_head_lane_is_never_compared(
     assert report(script, tmp_path, Gh({})) == 0
 
     assert "did not all test the same wheel" not in capsys.readouterr().err
+
+
+# --- a dispatched run that names the wheel version it must find ---------------------------------
+
+NINE = ["1.6.30", "1.7.1", "1.7.5", "1.7.6", "1.7.28", "1.7.29", "latest", "release-1.6", "beta"]
+CANARY = pathlib.Path(__file__).resolve().parents[1] / ".github" / "workflows" / "canary.yml"
+OPEN_WHEEL_ISSUES = {
+    70: "canary: published-wheel lane cannot run against better-auth@1.7.29",
+    71: "canary: published wheel 0.8.0 fails conformance against better-auth@latest (1.7.29)",
+    72: "canary: a published-wheel leg failed without recording its result",
+}
+
+
+def record_stale(script: Report, results: pathlib.Path, version: str) -> None:
+    """A leg whose guard found 0.8.0 where 0.8.1 was required: it fails before pytest."""
+    record(script, results, lane="wheel", version=version, outcome="skipped",
+           harness="1.7.29", wheel="0.8.0")  # fmt: skip
+
+
+def test_a_stale_index_on_every_leg_writes_nothing_and_fails_once(
+    script: Report, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for version in NINE:
+        record_stale(script, tmp_path, version)
+    gh = Gh(OPEN_WHEEL_ISSUES)
+
+    code = report(script, tmp_path, gh, jobs={"wheel": "failure"}, expect_wheel="0.8.1")
+
+    assert code == 1
+    assert gh.calls == [], "the report wrote to the tracker"
+    errors = [line for line in capsys.readouterr().err.splitlines() if "::error::" in line]
+    (stale,) = [line for line in errors if "0.8.1" in line]
+    assert "0.8.0" in stale
+    for version in NINE:
+        assert f"better-auth@{version}" in stale
+
+
+def test_one_stale_leg_plans_nothing_and_the_others_plan_as_usual(
+    script: Report, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    record(script, tmp_path, lane="wheel", version="1.7.29", outcome="success",
+           harness="1.7.29", wheel="0.8.1")  # fmt: skip
+    record(script, tmp_path, lane="wheel", version="1.7.28", outcome="failure",
+           harness="1.7.28", wheel="0.8.1")  # fmt: skip
+    record_stale(script, tmp_path, "latest")
+    gh = Gh(OPEN_WHEEL_ISSUES)
+
+    code = report(script, tmp_path, gh, jobs={"wheel": "failure"}, expect_wheel="0.8.1")
+
+    assert code == 1
+    assert created_titles(gh) == [
+        "canary: published wheel 0.8.1 fails conformance against better-auth@1.7.28"
+    ]
+    assert [call[2] for call in gh.of("close")] == ["70"]
+    assert gh.of("comment") == []
+    assert "better-auth@latest" in capsys.readouterr().err
+
+
+def test_an_empty_expectation_changes_nothing(script: Report, tmp_path: pathlib.Path) -> None:
+    """A schedule run passes the empty input: every stale-looking leg files as today."""
+    for version in NINE:
+        record_stale(script, tmp_path, version)
+    gh = Gh({})
+
+    assert report(script, tmp_path, gh, jobs={"wheel": "failure"}, expect_wheel="") == 0
+
+    assert len(created_titles(gh)) == len(NINE)
+
+
+@pytest.mark.parametrize("expected", ["latest", "0.8.1\n", " 0.8.1", "v0.8.1"])
+def test_a_malformed_expectation_is_refused_before_any_gh_call(
+    script: Report, tmp_path: pathlib.Path, expected: str
+) -> None:
+    record_stale(script, tmp_path, "1.7.29")
+    gh = Gh(OPEN_WHEEL_ISSUES)
+
+    with pytest.raises(SystemExit) as exited:
+        report(script, tmp_path, gh, jobs={"wheel": "failure"}, expect_wheel=expected)
+
+    assert exited.value.code == 1
+    assert gh.calls == []
+
+
+def test_the_report_step_reads_the_dispatch_input_through_env() -> None:
+    text = CANARY.read_text(encoding="utf-8")
+    step = text[text.index("- name: File, comment on, or close canary issues") :]
+
+    assert "EXPECTED_WHEEL_VERSION: ${{ inputs.wheel-version }}" in step
+    assert '--expect-wheel-version "$EXPECTED_WHEEL_VERSION"' in step

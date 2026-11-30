@@ -115,6 +115,7 @@ def report(
     versions: Sequence[str] | None = None,
     attempt: str = "1",
     now: dt.datetime | None = None,
+    expect_wheel: str | None = None,
 ) -> int:
     expected = recorded_versions(results) if versions is None else list(versions)
     lanes = {**default_jobs(results), **(jobs or {})}
@@ -134,6 +135,7 @@ def report(
         json.dumps(expected),
         "--run-attempt",
         attempt,
+        *([] if expect_wheel is None else ["--expect-wheel-version", expect_wheel]),
     ]
     return script.main(argv, gh=gh, clock=None if now is None else (lambda: now))
 
