@@ -12,23 +12,27 @@ posture asserted in only one direction is not asserted at all.
 
 | better-auth | Lane | When | Last green on the published wheel |
 |---|---|---|---|
-| 1.7.1 | conformance, gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.1 with `secondaryStorage` (Redis) | conformance, gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.1 with `bearer({ requireSignature: true })` | conformance (strict posture), gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.1 with `rateLimit: { enabled: true, customRules: { "/get-session": { window: 10, max: 3 } } }` | conformance (throttled posture), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.29 | conformance, gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.29 with `secondaryStorage` (Redis) | conformance, gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.29 with `bearer({ requireSignature: true })` | conformance (strict posture), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.29 with `rateLimit: { enabled: true, customRules: { "/get-session": { window: 10, max: 3 } } }` | conformance (throttled posture), gating | every pull request, and every push to `main` | — (HEAD only) |
 | 1.6.30 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-27 (run 45968237822) |
 | 1.7.1 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-27 (run 45968237822) |
 | 1.7.5 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-27 (run 45968237822) |
 | 1.7.6 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-27 (run 45968237822) |
 | 1.7.28 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-27 (run 45968237822) |
+| 1.7.29 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-28 (run 46204074780), as `latest` |
 | `latest` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-27 (run 45968237822), `latest` = 1.7.28 that day |
+| `release-1.6` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | — (a tag: the maintained 1.6 line; not yet run on the published wheel) |
+| `beta` | conformance, canary (HEAD + published wheel), information only | weekly, and when better-auth publishes | — (a tag: the pre-release line; not yet run on the published wheel) |
 
-That list is readable from a running application as `fastapi_better_auth.VERIFIED_BETTER_AUTH` — the
-canary matrix without its `latest` entry, which is a dist-tag rather than a version — and
-`tests/test_verified_better_auth.py` fails if this table, the canary workflow, the harness pin and
-the constant are ever edited out of sync. Its newest entry is the version `latest` resolved to when
-the release was cut: the canary sweeps it as a pinned entry beside `latest`, so it stays tested after
-the tag moves on, and each release pins whatever `latest` names that day.
+That list is readable from a running application as `fastapi_better_auth.VERIFIED_BETTER_AUTH`. It
+is the canary matrix without its three npm dist-tags, `latest`, `release-1.6` and `beta`, which name
+whatever npm points them at rather than a version. `tests/test_verified_better_auth.py` fails if
+this table, the canary workflow, the harness pin and the constant are ever edited out of sync. Its
+newest entry is the version `latest` resolved to when the release was cut: the canary sweeps it as a
+pinned entry beside `latest`, so it stays tested after the tag moves on, and each release pins
+whatever `latest` names that day.
 
 The strict posture is what makes "`bearer({ requireSignature: true })` is the fix" a tested claim
 rather than a reading of the source: the default-permissive server and the strict one are driven
@@ -36,18 +40,28 @@ with the same credentials and asserted to answer differently. The throttled post
 one upstream header most likely to drift — a `429` carries `X-Retry-After` and never `Retry-After` —
 against a real server rather than a scripted one. Every canary lane runs all four.
 
-The gating lane pins `better-auth@1.7.1`, so no change lands without passing against it. The canary
-runs the same suite twice against the matrix above — once from the repository HEAD, and once
-against the wheel currently published on PyPI, with a guard that refuses to run unless the
-library under test really is that installed wheel. It fires weekly, and again on any day a watch
-of npm's registry sees a fresh better-auth release; if the watch itself cannot be answered, the
-sweep runs anyway rather than assuming upstream stood still. Before any test runs, every leg reads
-the better-auth version each of its four harness servers actually imports and writes it to the
-run's summary; a leg named for a concrete version fails if the servers run anything else, so the
-leg's name is always what it tested. A failing version on `main` opens an issue in this repository
-automatically, named for the artifact that failed — and, for `latest`, for the version the tag
-resolved to. A run dispatched on any other branch files nothing; its failures are for whoever
-dispatched it.
+The gating lane pins `better-auth@1.7.29`, so no change lands without passing against it. The canary
+runs the same suite twice against the matrix above — once from the repository HEAD, and once against
+the wheel currently published on PyPI, with a guard that refuses to run unless the library under
+test really is that installed wheel. Three of its entries are npm dist-tags, resolved when a leg's
+harness is built: `latest` is the newest release, `release-1.6` the newest release on the maintained
+1.6 line, and `beta` the newest pre-release. The canary fires weekly, and again on any day a check
+of npm's registry finds that one of those three tags points at a new version. A version is new when
+it was published after an hour before the previous day's scheduled time. That holds when GitHub
+starts the run within a day of its scheduled time, so a late run still sees a release published just
+after the run before it; beyond that, and for a scheduled run GitHub never starts, the weekly sweep
+is the backstop. If the check itself cannot be answered, the sweep runs anyway rather than assuming
+upstream stood still. The check reads when a version was published, not when a tag moved, so a tag
+moved to a version published before that point, with no new publish, is not seen until the weekly
+sweep. Before any test runs, every leg reads the better-auth version each of its four harness
+servers actually imports and writes it to the run's summary; a leg named for a concrete version
+fails if the servers run anything else, so the leg's name is always what it tested. A failing
+version on `main` opens an issue in this repository automatically, named for the artifact that
+failed and, for a tag, for the version the tag resolved to. A failure on `beta` is information about
+a release to come: its issue says in its title and first line that it is a pre-release of Better
+Auth, and it never speaks for a released version. A failing `beta` leg files that issue and does not
+turn the run red, so a green run means every released-version leg passed. A run dispatched on any
+other branch files nothing; its failures are for whoever dispatched it.
 
 Better Auth publishes no wire-format stability contract. Cookie signing, session-store layout and
 the JWT plugin's claims are internal details, and they have moved across minor releases. That is
@@ -55,15 +69,19 @@ the whole reason the canary is weekly rather than a promise in this file: a brea
 issue here before it reaches your deployment.
 
 The last column is written by hand from the post-release canary, never from a promise: the wheel
-installed from PyPI is guard-verified to be the version named, and every posture above runs
-against it. The 2026-09-07 run was the first in which the Mode C live lane executed on a published
-wheel rather than on HEAD.
+installed from PyPI is guard-verified to be the version named, and every posture above runs against
+it. After a publish, the canary is dispatched with the new version as its `wheel-version` input, and
+a published-wheel leg that installed any other version fails before its tests run. If the index
+still serves an older wheel, those legs file no issue and the report fails with one error naming the
+required version and the one found. A run whose published-wheel legs installed different versions
+fails its report. The 2026-09-07 run was the first in which the Mode C live lane executed on a
+published wheel rather than on HEAD.
 
 ### Between 1.7.1 and 1.7.6
 
-The gating lane pins 1.7.1. Across the gap to 1.7.6, three things a deployment of this library
-depends on or runs into, each read out of the published packages' `dist/` at the version
-cited. A file cited at 1.7.5 with no 1.7.6 line beside it is byte-identical at 1.7.6
+The gating lane pinned 1.7.1 when this was written. Across the gap to 1.7.6, three things a
+deployment of this library depends on or runs into, each read out of the published packages' `dist/`
+at the version cited. A file cited at 1.7.5 with no 1.7.6 line beside it is byte-identical at 1.7.6
 (compared by sha256).
 
 - **The wire format did not move.** The session and user field definitions are byte-identical at
@@ -205,20 +223,22 @@ with SQLAlchemy 2.0.24 and 2.1.9). See
   hole, which is a patch release with an advisory.
 - **Mode A (cookie + shared session store)** reads Better Auth's *internal* formats: the signed
   cookie's HMAC construction and the session store's own layout. It is **tested against
-  better-auth 1.7.1** — the version the conformance lane pins — verified on **2026-09-25**, and an
-  upstream change to either the cookie signing or the store layout may force a change here inside a
-  minor release. That coupling is stated rather than hidden: Mode C (remote `get-session`) is the
-  path with less of it, because it asks the server instead of reading its internals. The stores read
+  better-auth 1.7.29**, the version the conformance lane pins, which canary run 46204074780 ran
+  green on **2026-11-28** as `latest`. An upstream change to either the cookie signing or the
+  store layout may force a change here inside a minor release. That coupling is stated rather than
+  hidden: Mode C (remote `get-session`) is the path with less of it, because it asks the server
+  instead of reading its internals. The stores read
   four internal shapes: the `session` and `user` tables' column names, the secondary-storage key
   (the raw session token, with no namespace), the JSON that key holds (`{session, user}`), and,
   from better-auth 1.7.16, the key `revoked-sessions-before-<userId>` (a time in milliseconds,
   as digits). The first three are asserted against a running better-auth in the conformance lane, in
-  both of its topologies. The fourth is asserted wherever the running version writes it: the
-  canary's 1.7.28 and `latest` legs. The gating lane's 1.7.1 does not write it.
+  both of its topologies. The fourth is asserted wherever the running version writes it: the gating
+  lane's 1.7.29, and the canary's 1.7.28, 1.7.29 and `latest` legs. 1.7.1, 1.7.5 and 1.7.6 do not
+  write it.
 - **Mode C (remote get-session)** couples to *less*, and the honest word for it is "less", never
-  "format-independent". It is **tested against better-auth 1.7.1**, verified live on
-  **2026-09-25** across all four harness postures. Its dependencies are exactly these four, and
-  each is asserted in the conformance lane:
+  "format-independent". It is **tested against better-auth 1.7.29**, which canary run 46204074780
+  ran green on **2026-11-28** as `latest`, across all four harness postures. Its dependencies are
+  exactly these four, and each is asserted in the conformance lane:
   1. **The 200-null contract** — `GET /api/auth/get-session` answers `200` with a body of literally
      `null` for a request that carries no valid session, rather than a `401`. The boot probe asserts
      it, and a server wired through `auth.lifespan` does not start if it does not hold.

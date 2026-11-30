@@ -8,6 +8,14 @@ on:
     # (job-level `if` cannot read the `env` context); the two must stay identical.
     - cron: "37 18 * * *"
   workflow_dispatch:
+    # After a publish, dispatch with the version just uploaded: a published-wheel leg that
+    # installed any other version (a stale index) fails before it runs a test. Empty: any.
+    inputs:
+      wheel-version:
+        description: "Wheel version every published-wheel leg must install (empty: any)"
+        required: false
+        default: ""
+        type: string
 
 # One canary run at a time, so two reports never interleave: neither can file a title the
 # other is filing, nor close what the other just filed. A run in progress is never cancelled
@@ -35,14 +43,21 @@ jobs:
     timeout-minutes: 15
     outputs:
       should-run: ${{ steps.watch.outputs.should-run }}
-      latest: ${{ steps.watch.outputs.latest }}
+      released: ${{ steps.watch.outputs.released }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Did better-auth publish a release in the last 26 hours?
+      # github.event.schedule is the cron expression, not a date: the script derives the tick
+      # from it and the run's start time (the latest such time at or before now), and the window
+      # opens a day before that tick, less an hour. A late start widens the window instead of
+      # losing a release, as long as the run starts within a day of its tick; beyond that, and
+      # for a tick with no run, the weekly sweep is the backstop.
+      - name: Did better-auth publish on a tag the canary sweeps since the previous tick?
         id: watch
-        run: python3 .github/scripts/upstream_release_watch.py --window-hours 26
+        env:
+          WATCH_SCHEDULE: ${{ github.event.schedule }}
+        run: python3 .github/scripts/upstream_release_watch.py --schedule "$WATCH_SCHEDULE"
 
   conformance:
     name: HEAD vs better-auth@${{ matrix.version }}
@@ -53,10 +68,15 @@ jobs:
       || needs.upstream-check.outputs.should-run == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # A pre-release leg is information, not a verdict: its failure files its own issue (the
+    # report job reads every leg's verdict) but never turns this job or the run red, so a green
+    # run means every released-version leg passed. canary_tags names the pre-release tags, and
+    # a guardrail holds this list to it.
+    continue-on-error: ${{ matrix.version == 'beta' }}
     strategy:
       fail-fast: false
       matrix:
-        version: ["1.6.30", "1.7.1", "1.7.5", "1.7.6", "1.7.28", "latest"]
+        version: ["1.6.30", "1.7.1", "1.7.5", "1.7.6", "1.7.28", "1.7.29", "latest", "release-1.6", "beta"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,7 +97,7 @@ jobs:
         run: uv sync --locked
       - name: Conformance lane
         id: conformance
-        run: uv run pytest -m e2e -q
+        run: uv run pytest -m e2e -q -rs
       - name: Harness logs
         if: failure()
         run: docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled logs
@@ -121,10 +141,15 @@ jobs:
       || needs.upstream-check.outputs.should-run == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # A pre-release leg is information, not a verdict: its failure files its own issue (the
+    # report job reads every leg's verdict) but never turns this job or the run red, so a green
+    # run means every released-version leg passed. canary_tags names the pre-release tags, and
+    # a guardrail holds this list to it.
+    continue-on-error: ${{ matrix.version == 'beta' }}
     strategy:
       fail-fast: false
       matrix:
-        version: ["1.6.30", "1.7.1", "1.7.5", "1.7.6", "1.7.28", "latest"]
+        version: ["1.6.30", "1.7.1", "1.7.5", "1.7.6", "1.7.28", "1.7.29", "latest", "release-1.6", "beta"]
     env:
       # Never `.venv`: uv adopts that name as the project environment.
       WHEEL_VENV: .venv-published-wheel
@@ -162,12 +187,16 @@ jobs:
             "psycopg[binary]>=3.3.6" "psycopg2-binary>=2.9.13"
       - name: Instrument liveness — the library under test must be the installed wheel
         id: guard
+        env:
+          # Empty on a schedule: the inputs context is empty there.
+          EXPECTED_WHEEL_VERSION: ${{ inputs.wheel-version }}
         run: |
-          "$WHEEL_VENV/bin/python" .github/scripts/assert_published_wheel.py
+          "$WHEEL_VENV/bin/python" .github/scripts/assert_published_wheel.py \
+            --expect-version "$EXPECTED_WHEEL_VERSION"
       - name: Conformance lane (published wheel)
         id: conformance
         run: |
-          "$WHEEL_VENV/bin/python" -m pytest tests/e2e -m e2e -q
+          "$WHEEL_VENV/bin/python" -m pytest tests/e2e -m e2e -q -rs
       - name: Harness logs
         if: failure()
         run: docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled logs
@@ -201,7 +230,12 @@ jobs:
     # The only job that can write issues. It reads the legs' verdicts and the upstream watch's
     # result and files, comments on, or closes issues - nothing else. A pass closes only issues
     # nothing has updated since it was recorded; a refused verdict, or a green lane missing an
-    # expected leg, is an ::error:: that fails this job without blocking the others. Only main
+    # expected leg, or published-wheel legs that installed different wheel versions, is an
+    # ::error:: that fails this job without blocking the others. A published-wheel leg that
+    # installed another wheel than a dispatch's wheel-version files nothing; one ::error:: names
+    # them all. A failing pre-release leg files its issue but, with continue-on-error on its
+    # leg, does not turn the run red, so a green run means every released-version leg passed.
+    # Only main
     # files issues: a branch dispatch's failures are its dispatcher's to read. A cancelled run
     # reports nothing. On a re-run, a failed lane warns (no issue) about legs covered only by
     # an earlier attempt's pass.
@@ -232,9 +266,13 @@ jobs:
           WHEEL_JOB: ${{ needs.published-wheel.result }}
           # The same list as both matrices above (a guardrail test holds the three equal): a
           # failed lane names every one of these that left no usable result.
-          EXPECTED_VERSIONS: '["1.6.30", "1.7.1", "1.7.5", "1.7.6", "1.7.28", "latest"]'
+          EXPECTED_VERSIONS: '["1.6.30", "1.7.1", "1.7.5", "1.7.6", "1.7.28", "1.7.29", "latest", "release-1.6", "beta"]'
+          # The dispatch's wheel-version input; empty on a schedule. A published-wheel leg that
+          # installed another wheel files nothing and fails this job once, naming every such leg.
+          EXPECTED_WHEEL_VERSION: ${{ inputs.wheel-version }}
         run: >-
           python3 .github/scripts/canary_report.py report --results-dir canary-results
           --run-url "$RUN_URL" --upstream-watch "$UPSTREAM_WATCH"
           --head-job "$HEAD_JOB" --wheel-job "$WHEEL_JOB"
           --expected-versions "$EXPECTED_VERSIONS" --run-attempt "$GITHUB_RUN_ATTEMPT"
+          --expect-wheel-version "$EXPECTED_WHEEL_VERSION"

@@ -20,7 +20,12 @@ HARNESS_URL = "http://localhost:3100"
 SECRET = "harness-secret-do-not-use-in-production"
 WRONG_SECRET = "wrong-secret-for-negative-vectors"
 COOKIE_NAME = "better-auth.session_token"
-BETTER_AUTH_VERSION = "1.7.1"
+HARNESS_PACKAGE = pathlib.Path(__file__).resolve().parent / "auth-server" / "package.json"
+# The version the harness pins, read from its manifest rather than copied: the vectors are
+# labelled with the server they were captured from.
+BETTER_AUTH_VERSION = json.loads(HARNESS_PACKAGE.read_text(encoding="utf-8"))["dependencies"][
+    "better-auth"
+]
 OUT_DIR = pathlib.Path(__file__).resolve().parent.parent / "tests" / "vectors"
 
 

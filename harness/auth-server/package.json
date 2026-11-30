@@ -7,8 +7,8 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
-    "auth": "1.7.1",
-    "better-auth": "1.7.1",
+    "auth": "1.7.29",
+    "better-auth": "1.7.29",
     "hono": "^4.13.22",
     "ioredis": "^6.1.0",
     "pg": "^8.23.1"

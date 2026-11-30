@@ -27,6 +27,8 @@ import re
 
 import pytest
 
+from tests.script_loader import load_script_module
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 TEST = WORKFLOWS / "test.yml"
@@ -358,6 +360,55 @@ def test_every_record_and_the_report_name_their_run_attempt() -> None:
     assert text.count('--run-attempt "$GITHUB_RUN_ATTEMPT"') == 3
     (writer,) = [job for job in jobs(CANARY).values() if "issues: write" in job]
     assert '--run-attempt "$GITHUB_RUN_ATTEMPT"' in writer
+
+
+def test_every_canary_pytest_prints_its_skip_reasons() -> None:
+    """A leg that read 223 passed and 0 skipped yesterday and 200 passed, 23 skipped today must
+    say why in its own log, not only in the count."""
+    legs = [job for job in jobs(CANARY).values() if "version: [" in job]
+    invocations = [
+        block
+        for job in legs
+        for step in steps(job)
+        for block in run_blocks(step)
+        if re.search(r"(?:uv run|-m) pytest ", block)
+    ]
+
+    assert len(invocations) == 2, invocations
+    for block in invocations:
+        assert re.search(r"pytest .*-rs\b", block), block
+
+
+JOB_CONTINUE_ON_ERROR = re.compile(r"^    continue-on-error: (?P<value>.*)$", re.MULTILINE)
+"""A job-level key, four spaces deep; a step's own would sit eight deep."""
+ADVISORY_CLAUSE = re.compile(r"matrix\.version == '(?P<name>[^']+)'")
+
+
+def test_only_the_pre_release_legs_may_fail_without_failing_the_run() -> None:
+    """A red canary must mean a released Better Auth breaks the library. Each matrix job lets
+    exactly the pre-release tags' legs fail without failing the job, and no other job can."""
+    prerelease = {
+        tag
+        for tag, kind in load_script_module("canary_tags").DIST_TAGS.items()
+        if kind == "pre-release"
+    }
+    canary = jobs(CANARY)
+    legs = {name: job for name, job in canary.items() if "version: [" in job}
+
+    assert prerelease, "canary_tags names no pre-release tag"
+    assert len(legs) == 2
+    for name, job in legs.items():
+        found: list[str] = JOB_CONTINUE_ON_ERROR.findall(job)
+        assert len(found) == 1, (name, found)
+        value = found[0]
+        assert value.startswith("${{ ") and value.endswith(" }}"), (name, value)
+        assert {m["name"] for m in ADVISORY_CLAUSE.finditer(value)} == prerelease, (name, value)
+        # And no step of it has one: a conformance step that cannot fail its leg would keep
+        # every leg green, the released versions' among them.
+        assert len(re.findall(r"^\s+continue-on-error:", job, re.MULTILINE)) == 1, name
+    for name, job in canary.items():
+        if name not in legs:
+            assert not re.search(r"^\s+continue-on-error:", job, re.MULTILINE), name
 
 
 def test_every_matrix_leg_records_and_uploads_its_verdict() -> None:

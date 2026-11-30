@@ -14,6 +14,7 @@ exactly like success (the same guard `test_readme.py` puts on its fence extracto
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import pathlib
 import re
@@ -21,21 +22,29 @@ import re
 import pytest
 
 from fastapi_better_auth import VERIFIED_BETTER_AUTH
+from tests.script_loader import load_script_module
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CANARY = ROOT / ".github" / "workflows" / "canary.yml"
 COMPATIBILITY = ROOT / "COMPATIBILITY.md"
 HARNESS_PACKAGE = ROOT / "harness" / "auth-server" / "package.json"
+CAPTURE_VECTORS = ROOT / "harness" / "capture_vectors.py"
 
 MATRIX_LINE = re.compile(r"^\s*version:\s*\[(?P<entries>[^]]*)\]\s*$", re.MULTILINE)
 QUOTED = re.compile(r'"([^"]+)"')
 VERSION = re.compile(r"\d+\.\d+\.\d+")
-TAG = "latest"
-"""A dist-tag, not a version: it names whatever npm published last, so it can never be pinned."""
+DIST_TAGS: frozenset[str] = frozenset(load_script_module("canary_tags").DIST_TAGS)
+"""The canary's dist-tags, from the one module every canary script reads. A tag is not a version:
+it names whatever npm points it at when a leg is built, so it can never be pinned."""
 
 BETTER_AUTH_TABLE_HEADING = "## Better Auth"
 BETTER_AUTH_COLUMN = "better-auth"
 CANARY_LANE = "canary"
+GATING_LANE = "gating"
+GATING_ROWS = 4
+"""One gating row per harness posture: the default, Redis secondary storage, strict, throttled."""
+HARNESS_PINNED = ("better-auth", "auth")
+"""The two npm packages the harness pins to one Better Auth release: the server and its CLI."""
 CANARY_MATRICES = 2
 """Two lanes run the sweep - HEAD, and the wheel published on PyPI - and both list the same
 versions. Finding some other number means the workflow moved and this file is now reading half
@@ -86,11 +95,23 @@ def canary_rows() -> tuple[str, ...]:
     return tuple(row[0].strip("`") for row in body if CANARY_LANE in row[1])
 
 
-def harness_pin() -> str:
-    """The better-auth version the conformance harness installs."""
+def harness_pins() -> dict[str, str]:
+    """`better-auth` and `auth` as the conformance harness's manifest pins them."""
     manifest = json.loads(HARNESS_PACKAGE.read_text(encoding="utf-8"))
     dependencies: dict[str, str] = manifest["dependencies"]
-    return dependencies[BETTER_AUTH_COLUMN]
+    return {package: dependencies[package] for package in HARNESS_PINNED}
+
+
+def harness_pin() -> str:
+    """The better-auth version the conformance harness installs."""
+    return harness_pins()[BETTER_AUTH_COLUMN]
+
+
+def gating_rows() -> tuple[str, ...]:
+    """The first cell of every gating row in that table, in file order."""
+    header, _rule, *body = better_auth_rows()
+    assert header[1] == "Lane", f"located the wrong table: {header!r}"
+    return tuple(row[0] for row in body if GATING_LANE in row[1])
 
 
 def version_key(version: str) -> tuple[int, ...]:
@@ -107,12 +128,24 @@ def test_the_canary_matrices_are_found_and_agree() -> None:
     assert len(set(matrices)) == 1, f"the canary lanes sweep different versions: {matrices}"
 
 
-def test_the_constant_is_the_canary_matrix_without_the_dist_tag() -> None:
+def test_the_constant_is_the_canary_matrix_without_its_dist_tags() -> None:
     """The canary is what actually runs, so it is the source and this constant is the copy."""
     matrix = canary_matrices()[0]
 
-    assert VERIFIED_BETTER_AUTH == tuple(entry for entry in matrix if entry != TAG)
-    assert TAG not in VERIFIED_BETTER_AUTH
+    assert VERIFIED_BETTER_AUTH == tuple(entry for entry in matrix if entry not in DIST_TAGS)
+    assert not DIST_TAGS & set(VERIFIED_BETTER_AUTH)
+
+
+@pytest.mark.parametrize("lane", range(CANARY_MATRICES), ids=["head", "published-wheel"])
+def test_each_lane_sweeps_every_dist_tag_and_nothing_else_that_is_not_a_version(
+    lane: int,
+) -> None:
+    """Per lane, so a tag dropped from one lane is named even before the lanes are compared;
+    an entry that is neither a version nor a known tag is a leg no script knows how to read."""
+    entries = canary_matrices()[lane]
+
+    assert DIST_TAGS, "the canary's tag set parsed as empty"
+    assert {entry for entry in entries if not VERSION.fullmatch(entry)} == DIST_TAGS
 
 
 def test_every_version_the_compatibility_table_names_is_in_the_constant() -> None:
@@ -126,7 +159,7 @@ def test_every_version_the_compatibility_table_names_is_in_the_constant() -> Non
 def test_the_compatibility_table_has_one_canary_row_per_matrix_entry() -> None:
     """The other direction: a version the canary sweeps with no row is a lane the page hides.
 
-    In matrix order, `latest` included, so the table reads the way the workflow runs.
+    In matrix order, the dist-tags included, so the table reads the way the workflow runs.
     """
     assert canary_rows() == canary_matrices()[0]
 
@@ -144,6 +177,24 @@ def test_the_harness_pin_is_one_of_the_verified_versions() -> None:
     assert harness_pin() in VERIFIED_BETTER_AUTH
 
 
+def test_the_harness_pins_the_server_and_its_cli_to_one_exact_version() -> None:
+    """`auth migrate` builds the schema the server then reads; two versions would be two
+    schemas, and a range would let `npm ci` drift from the version the table names."""
+    pins = harness_pins()
+
+    assert len(set(pins.values())) == 1, pins
+    assert VERSION.fullmatch(harness_pin()), pins
+
+
+def test_every_gating_row_names_the_harness_pin() -> None:
+    """The gating rows are the page's promise about every pull request; the pin is what runs."""
+    rows = gating_rows()
+
+    assert len(rows) == GATING_ROWS, rows
+    for row in rows:
+        assert VERSION.findall(row) == [harness_pin()], row
+
+
 def test_the_constant_is_a_tuple_of_plain_version_strings() -> None:
     """A tuple because a deployment logs it and must not be able to edit it; strings because
     they are compared against whatever the Node side reports about itself."""
@@ -155,3 +206,16 @@ def test_the_constant_is_a_tuple_of_plain_version_strings() -> None:
 def test_every_entry_is_a_version_and_never_a_dist_tag(version: str) -> None:
     assert isinstance(version, str)
     assert VERSION.fullmatch(version), version
+    assert version not in DIST_TAGS
+
+
+def test_the_vector_capture_script_labels_its_vectors_with_the_harness_pin() -> None:
+    """`harness/capture_vectors.py` stamps each vector file with the Better Auth version it was
+    captured from. A second copy of the pin there would mislabel the next regeneration."""
+    spec = importlib.util.spec_from_file_location("capture_vectors", CAPTURE_VECTORS)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    assert module.BETTER_AUTH_VERSION == harness_pin()
