@@ -47,8 +47,15 @@ def test_in_ci_a_harness_that_is_down_fails(monkeypatch: pytest.MonkeyPatch, val
     assert isinstance(outcome_of(lambda: redis_cut_reply.unreachable("redis down")), skips.Failed)
 
 
-def test_locally_a_harness_that_is_down_skips(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("CI", raising=False)
+@pytest.mark.parametrize("value", [None, "", "false", "0", "no", "OFF"])
+def test_locally_a_harness_that_is_down_skips(
+    monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    """`CI=false` is not CI: one function decides it, the one in tests/skips.py."""
+    if value is None:
+        monkeypatch.delenv("CI", raising=False)
+    else:
+        monkeypatch.setenv("CI", value)
 
     assert isinstance(outcome_of(reach_the_default_harness), skips.Skipped)
     assert isinstance(outcome_of(lambda: redis_cut_reply.unreachable("redis down")), skips.Skipped)
