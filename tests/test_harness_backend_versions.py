@@ -314,6 +314,19 @@ def test_a_comment_at_column_zero_does_not_end_the_services_block(
     assert run(script, root, HELD, HELD_FILES, Servers("17.12", info("7.4.12")))[0] == 0
 
 
+def test_a_key_at_column_zero_ends_the_services_block(
+    script: Script, tmp_path: pathlib.Path
+) -> None:
+    """What sits under another top-level key is no service, whatever it is named."""
+    root = tree(tmp_path, ("18.7", "8.10"), {})
+    base = root / BASE
+    spare = f"x-spare: # not a service\n  redis:\n    image: redis:7.4-alpine@sha256:{DIGEST}\n"
+    base.write_text(base.read_text(encoding="utf-8") + spare, encoding="utf-8")
+
+    line = "postgres-18-redis-8.10"
+    assert run(script, root, line, BASE, Servers("18.7", info("8.10.3")))[0] == 0
+
+
 # --- what the leg was told to use ---------------------------------------------------------------
 
 

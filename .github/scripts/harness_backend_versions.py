@@ -128,11 +128,17 @@ def expected_files(name: str) -> tuple[str, ...]:
 
 
 def images(text: str) -> dict[str, str]:
-    """Each service's `image:` in a compose file, read as text (no YAML parser is locked)."""
+    """Each service's `image:` in a compose file, read as text (no YAML parser is locked).
+
+    A blank line or a comment is skipped wherever it starts, as YAML does; only a key at column
+    zero ends the `services:` block.
+    """
     found: dict[str, str] = {}
     inside, service = False, ""
     for line in text.splitlines():
-        if line and not line[0].isspace():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line[0].isspace():
             inside, service = line.rstrip() == "services:", ""
             continue
         if not inside:
