@@ -301,6 +301,19 @@ def test_the_override_wins_over_the_base_file(script: Script, tmp_path: pathlib.
         run(script, root, HELD, HELD_FILES, Servers("18.7", info("8.10.2")))
 
 
+def test_a_comment_at_column_zero_does_not_end_the_services_block(
+    script: Script, tmp_path: pathlib.Path
+) -> None:
+    """YAML reads a `#` line as a comment wherever it starts: the image after it still counts."""
+    root = tree(tmp_path, ("18.7", "8.10"), {HELD: ("17.12", "7.4")})
+    held = root / "harness" / "backends" / HELD / "docker-compose.yml"
+    text = held.read_text(encoding="utf-8")
+    assert "  redis:\n" in text
+    held.write_text(text.replace("  redis:\n", "# the held Redis\n\n  redis:\n"), encoding="utf-8")
+
+    assert run(script, root, HELD, HELD_FILES, Servers("17.12", info("7.4.12")))[0] == 0
+
+
 # --- what the leg was told to use ---------------------------------------------------------------
 
 
