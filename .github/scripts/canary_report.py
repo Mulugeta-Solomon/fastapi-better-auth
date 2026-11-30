@@ -18,7 +18,10 @@ issues with their last-update times, and then:
   else that touches the issue after the pass (a human comment, a label) also keeps it open
   until the next pass. The comment says the leg passed when it retested the combination the title
   names, and says the issue is superseded, not retested, when the title names an older wheel or
-  an older resolution of `latest`;
+  an older resolution of a tag;
+- a leg on a pre-release tag (`canary_tags`) files under titles and a first line that say it is
+  a pre-release of Better Auth and name what the tag resolved to; like every leg, it comments on
+  and closes only the issues its own leg filed;
 - a lane whose job failed names, in one issue, every expected leg with no usable result, however
   many other legs recorded failures. A green lane closes that issue only when every expected leg
   is covered; a green lane with a gap keeps it open, names the gap and fails the job;
@@ -62,7 +65,7 @@ from canary_results import (
     load_results,
     parse_timestamp,
 )
-from canary_tags import is_tag
+from canary_tags import is_prerelease, is_tag
 
 GhRunner = Callable[[Sequence[str]], tuple[int, str]]
 Clock = Callable[[], dt.datetime]
@@ -84,6 +87,10 @@ JOB_RESULTS = frozenset({"success", "failure", "cancelled", "skipped"})
 RUN_URL = re.compile(r"https://[A-Za-z0-9.-]+/[\w.-]+/[\w.-]+/actions/runs/\d+(?:/attempts/\d+)?")
 WATCH_TITLE = "canary: upstream release watch cannot read the npm registry"
 RESOLVED = r"(?: \((?P<resolved>[^()]*)\))?"
+TITLE_PREFIX = "canary: "
+PRERELEASE_PREFIX = "pre-release of Better Auth: "
+"""After `canary: ` in every title a pre-release tag's leg files, so the title says it first."""
+UNREAD = "a version this leg could not read"
 
 
 def fail(message: str) -> NoReturn:
@@ -133,13 +140,14 @@ Action = Create | Comment | Close
 
 
 def owned_by(lane: str, matrix_version: str) -> re.Pattern[str]:
-    """Every title a leg has filed under, across wheel versions and `latest` resolutions."""
+    """Every title a leg has filed under, across wheel versions and a tag's resolutions."""
     target = f"better-auth@{re.escape(matrix_version)}{RESOLVED}"
+    prefix = re.escape(PRERELEASE_PREFIX) if is_prerelease(matrix_version) else ""
     if lane == "head":
         kinds = "conformance failure|HEAD conformance lane cannot run"
     else:
         kinds = r"published wheel (?P<wheel>\S+) fails conformance|published-wheel lane cannot run"
-    return re.compile(f"canary: (?:{kinds}) against {target}")
+    return re.compile(f"{re.escape(TITLE_PREFIX)}{prefix}(?:{kinds}) against {target}")
 
 
 def unrecorded_title(lane: str) -> str:
@@ -173,6 +181,21 @@ def failure_issue(result: LegResult, run_url: str) -> Create:
         f"(harness startup, the better-auth version echo, or installing the code under test); "
         f"{result.ran}. Until this is fixed the leg proves nothing. Run: {run_url}",
     )
+
+
+def leg_issue(result: LegResult, run_url: str) -> Create:
+    """The issue a failing leg files. A pre-release tag's says so first, in its title and its
+    first line, so it never reads as a failure of a released version."""
+    issue = failure_issue(result, run_url)
+    if not is_prerelease(result.matrix_version):
+        return issue
+    first = (
+        f"This is a pre-release of Better Auth: better-auth@{result.matrix_version} resolved to "
+        f"{result.harness_version or UNREAD}, and released versions are judged by their own legs; "
+        "this failure says nothing about any of them."
+    )
+    title = issue.title.removeprefix(TITLE_PREFIX)
+    return Create(f"{TITLE_PREFIX}{PRERELEASE_PREFIX}{title}", f"{first}\n\n{issue.body}")
 
 
 def file_or_comment(issue: Create, open_issues: Sequence[OpenIssue], run_url: str) -> Action:
@@ -250,7 +273,7 @@ def plan_leg(result: LegResult, context: Context) -> list[Action]:
         if result.outcome != "passed" or context.job_results[result.lane] != "success":
             return []
     elif result.outcome != "passed":
-        issue = failure_issue(result, context.run_url)
+        issue = leg_issue(result, context.run_url)
         return [file_or_comment(issue, context.open_issues, context.run_url)]
     pattern = owned_by(*result.leg)
     return [
@@ -263,10 +286,11 @@ def plan_leg(result: LegResult, context: Context) -> list[Action]:
 def close_comment(result: LegResult, title: re.Match[str], run_url: str) -> str:
     """Recovered when the leg retested what the title names; superseded when it did not.
 
-    The title names a Better Auth version only for `latest` (an `unresolved` one names none)
-    and a wheel version only on a wheel conformance failure. Either differing from what the leg
-    ran means the titled combination was not retested: it closes all the same, because only the
-    latest release is supported, but the comment says so instead of claiming a pass.
+    The title names a Better Auth version only for a tag (an `unresolved` one names none) and a
+    wheel version only on a wheel conformance failure. Either differing from what the leg ran
+    means the titled combination was not retested: it closes all the same, because the leg
+    follows its tag and only this library's latest release is supported, but the comment says
+    which instead of claiming a pass.
     """
     lane = LANE_NAMES[result.lane]
     titled_auth = title.group("resolved") or ""
@@ -281,10 +305,17 @@ def close_comment(result: LegResult, title: re.Match[str], run_url: str) -> str:
     titled = f"better-auth {titled_auth or result.matrix_version}"
     if titled_wheel:
         titled += f", wheel {titled_wheel}"
+    reasons: list[str] = []
+    if auth_differs:
+        resolved = result.harness_version or UNREAD
+        reasons.append(f"the leg follows better-auth@{result.matrix_version}, which now "
+                       f"resolves to {resolved}")  # fmt: skip
+    if wheel_differs:
+        reasons.append("only the latest release of this library is supported")
     return (
         f"Superseded, not recovered: the {lane} leg against better-auth@{result.matrix_version} "
         f"passed in {run_url} running {tested}, but the combination this issue names "
-        f"({titled}) was not retested. Closing because only the latest release is supported."
+        f"({titled}) was not retested. Closing because {' and '.join(reasons)}."
     )
 
 
