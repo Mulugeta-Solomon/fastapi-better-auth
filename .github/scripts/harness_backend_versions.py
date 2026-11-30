@@ -307,13 +307,19 @@ def override_problems(text: str, source: str) -> list[str]:
     return problems
 
 
-def discover_lines(root: pathlib.Path) -> dict[str, tuple[str, ...]]:
-    """Every backend line in the tree, by name, with the files its leg hands Compose."""
-    lines = {DEFAULT_LINE.name: (BASE_FILE,)}
+def backend_entries(root: pathlib.Path) -> list[str]:
+    """The name of everything in `harness/backends/`, each meant to be one line's directory."""
     backends = root / BACKENDS
-    if backends.is_dir():
-        for entry in sorted(backends.iterdir()):
-            lines[entry.name] = (BASE_FILE, override_path(entry.name))
+    return sorted(entry.name for entry in backends.iterdir()) if backends.is_dir() else []
+
+
+def discover_lines(root: pathlib.Path) -> dict[str, tuple[str, ...]]:
+    """Every backend line in the tree, by name, with the files its leg hands Compose. The
+    default line is always the base file; a directory that repeats its name is a problem
+    `static_problems` reports, never a second definition of it."""
+    lines = {DEFAULT_LINE.name: (BASE_FILE,)}
+    for name in backend_entries(root):
+        lines.setdefault(name, (BASE_FILE, override_path(name)))
     return lines
 
 
@@ -321,8 +327,6 @@ def line_problems(root: pathlib.Path, name: str, files: Sequence[str]) -> list[s
     try:
         if name != DEFAULT_LINE.name and name != NEWEST and line_from_name(name) is None:
             return [f"{BACKENDS}/{name} is neither {NEWEST} nor postgres-<n>-redis-<n>.<n>"]
-        if name != DEFAULT_LINE.name and line_from_name(name) == DEFAULT_LINE:
-            return [f"{BACKENDS}/{name} repeats the default line, which lives in {BASE_FILE}"]
         check_declared(name, effective_tags(root, files))
     except LineError as exc:
         return [str(exc)]
@@ -335,6 +339,8 @@ def static_problems(root: pathlib.Path) -> list[str]:
     """Every way the tree's lines break the rules above; empty means every line holds."""
     lines = discover_lines(root)
     problems = [p for name, files in lines.items() for p in line_problems(root, name, files)]
+    if DEFAULT_LINE.name in backend_entries(root):
+        problems.append(f"{BACKENDS}/{DEFAULT_LINE.name} repeats the default line ({BASE_FILE})")
     if NEWEST not in lines:
         problems.append(f"{override_path(NEWEST)} is missing: the newest line has no file")
     return problems
