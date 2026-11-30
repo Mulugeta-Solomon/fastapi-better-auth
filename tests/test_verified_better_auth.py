@@ -36,6 +36,11 @@ TAG = "latest"
 BETTER_AUTH_TABLE_HEADING = "## Better Auth"
 BETTER_AUTH_COLUMN = "better-auth"
 CANARY_LANE = "canary"
+GATING_LANE = "gating"
+GATING_ROWS = 4
+"""One gating row per harness posture: the default, Redis secondary storage, strict, throttled."""
+HARNESS_PINNED = ("better-auth", "auth")
+"""The two npm packages the harness pins to one Better Auth release: the server and its CLI."""
 CANARY_MATRICES = 2
 """Two lanes run the sweep - HEAD, and the wheel published on PyPI - and both list the same
 versions. Finding some other number means the workflow moved and this file is now reading half
@@ -86,11 +91,23 @@ def canary_rows() -> tuple[str, ...]:
     return tuple(row[0].strip("`") for row in body if CANARY_LANE in row[1])
 
 
-def harness_pin() -> str:
-    """The better-auth version the conformance harness installs."""
+def harness_pins() -> dict[str, str]:
+    """`better-auth` and `auth` as the conformance harness's manifest pins them."""
     manifest = json.loads(HARNESS_PACKAGE.read_text(encoding="utf-8"))
     dependencies: dict[str, str] = manifest["dependencies"]
-    return dependencies[BETTER_AUTH_COLUMN]
+    return {package: dependencies[package] for package in HARNESS_PINNED}
+
+
+def harness_pin() -> str:
+    """The better-auth version the conformance harness installs."""
+    return harness_pins()[BETTER_AUTH_COLUMN]
+
+
+def gating_rows() -> tuple[str, ...]:
+    """The first cell of every gating row in that table, in file order."""
+    header, _rule, *body = better_auth_rows()
+    assert header[1] == "Lane", f"located the wrong table: {header!r}"
+    return tuple(row[0] for row in body if GATING_LANE in row[1])
 
 
 def version_key(version: str) -> tuple[int, ...]:
@@ -142,6 +159,24 @@ def test_the_constant_is_oldest_first_and_newest_last() -> None:
 def test_the_harness_pin_is_one_of_the_verified_versions() -> None:
     """The gating lane installs exactly one of them; a pin outside the set is unverified."""
     assert harness_pin() in VERIFIED_BETTER_AUTH
+
+
+def test_the_harness_pins_the_server_and_its_cli_to_one_exact_version() -> None:
+    """`auth migrate` builds the schema the server then reads; two versions would be two
+    schemas, and a range would let `npm ci` drift from the version the table names."""
+    pins = harness_pins()
+
+    assert len(set(pins.values())) == 1, pins
+    assert VERSION.fullmatch(harness_pin()), pins
+
+
+def test_every_gating_row_names_the_harness_pin() -> None:
+    """The gating rows are the page's promise about every pull request; the pin is what runs."""
+    rows = gating_rows()
+
+    assert len(rows) == GATING_ROWS, rows
+    for row in rows:
+        assert VERSION.findall(row) == [harness_pin()], row
 
 
 def test_the_constant_is_a_tuple_of_plain_version_strings() -> None:
