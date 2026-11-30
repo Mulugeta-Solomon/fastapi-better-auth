@@ -61,11 +61,13 @@ THROTTLE_MAX = 3
 
 
 PSQL_SCRIPT_ERROR = 3
-"""psql 17's exit status for a script statement that failed with `ON_ERROR_STOP` set: `EXIT_USER`
-(`src/bin/psql/mainloop.c:589-590`, REL_17_STABLE). It reached the database and refused the test's
-own SQL. Only a script gets it: a failed `-c` statement exits 1 (`startup.c:377-385`), and a
-connection psql cannot make or keep exits 2 (`startup.c:306`), so the statement goes in on
-standard input."""
+"""psql's exit status for a script statement that failed with `ON_ERROR_STOP` set: `EXIT_USER`
+(`src/bin/psql/mainloop.c:589-590` at REL_17_12, REL_18_7 and REL_19_0, the psql of each backend
+line's Postgres image). It reached the database and refused the test's own SQL. Only a script gets
+it: a failed `-c` statement exits 1 (`startup.c:377-385` at REL_17_12, `:382-390` at REL_18_7,
+`:386-394` at REL_19_0), and a connection psql cannot make or keep exits 2 (`startup.c:306`,
+`:311`, `:312`), so the statement goes in on standard input. psql's documentation states the same
+exit statuses for 17, 18 and 19."""
 PSQL_ON_STDIN = (
     "docker",
     "compose",

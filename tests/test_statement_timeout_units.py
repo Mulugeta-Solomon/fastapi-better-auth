@@ -115,7 +115,9 @@ def test_the_conversion_raises_nothing_where_the_caller_traps_inexact() -> None:
 
 
 def test_the_maximum_is_postgres_own() -> None:
-    """`max_val` of `statement_timeout` in `pg_settings`, read on the harness's Postgres 17."""
+    """`max_val` of `statement_timeout` in `pg_settings`, read on the harness's Postgres 17. It is
+    `INT_MAX` in the source of every backend line: `guc_tables.c:2626` at REL_17_12, `:2754` at
+    REL_18_7, and `guc_parameters.dat:2909` at REL_19_0, where the definitions moved."""
     assert statement_timeout.MAX_MILLISECONDS == 2**31 - 1
 
 

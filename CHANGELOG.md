@@ -17,6 +17,12 @@ notes". The full release notes for each version are on the
 
 ### Project
 
+- The live tests now run on three backend lines on every pull request: Postgres 18 with Redis
+  8.10 (the default, in `harness/docker-compose.yml`), Postgres 17 with Redis 7.4, and the newest
+  Postgres and Redis Dependabot brings (Postgres 19 with Redis 8.12 when this was written). They
+  ran on Postgres 17.5 with Redis 7.4 only before. Each leg checks the running servers' versions before any
+  test. The required check `e2e conformance + combined coverage` now passes only when every leg
+  passed. The canary runs on the default line.
 - The conformance lane that gates every pull request now runs against Better Auth 1.7.29. It ran
   against 1.7.1 before. 1.7.1 stays in the canary as the oldest 1.7 release tested.
 - The canary now also follows the maintained 1.6 line (the npm tag `release-1.6`) and Better

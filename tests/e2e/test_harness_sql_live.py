@@ -1,9 +1,10 @@
 """`harness_sql` against the real harness database: what it tells apart, proven on real psql.
 
 A statement psql refuses is a defect in the test and must fail, `CI` or not; only an unreachable
-database is an environment gap. psql 17 says which with its exit status only when the statement
-arrives as a script (exit 3, `EXIT_USER`, `src/bin/psql/mainloop.c:589-590`); with `-c` a refused
-statement exits 1 (`src/bin/psql/startup.c:377-385`), the status an unreachable container shares.
+database is an environment gap. psql 17, 18 and 19 say which with their exit status only when the
+statement arrives as a script (exit 3, `EXIT_USER`, `src/bin/psql/mainloop.c:589-590` in all three);
+with `-c` a refused statement exits 1 (`src/bin/psql/startup.c:377-385` at REL_17_12), the status
+an unreachable container shares. Each backend line runs this against its own Postgres image's psql.
 The assertions name the wording and the status, so the `-c` form fails here in `CI` as well.
 
 Imports nothing newer than 0.1.0, so it runs on the published-wheel leg too.

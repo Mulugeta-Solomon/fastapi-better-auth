@@ -1,0 +1,9 @@
+# The newest backend line. Start the harness with this file after harness/docker-compose.yml
+# (see harness/README.md); it sets only the two images. Dependabot moves these tags to each
+# new Postgres major and Redis minor, so the directory name carries no version. A unit test
+# fails only if this line falls behind the default line (Postgres 18, Redis 8.10).
+services:
+  postgres:
+    image: postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+  redis:
+    image: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483

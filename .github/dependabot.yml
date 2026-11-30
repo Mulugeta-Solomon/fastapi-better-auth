@@ -29,12 +29,40 @@ updates:
       harness-npm:
         patterns: ["*"]
   # The harness images, pinned as tag@digest: node in the Dockerfile, Postgres and Redis in
-  # the compose file.
+  # the compose files.
   - package-ecosystem: docker
     directory: /harness/auth-server
     schedule:
       interval: weekly
+  # Postgres and Redis, one block per backend line, so each directory holds one version of
+  # each image. The default line (/harness) and each held line stay on their line: no new
+  # Postgres major, no new Redis major or minor (Redis minors add features). Patches and new
+  # digests still come. A line is a Postgres major and a Redis major.minor;
+  # tests/test_backend_lines.py fails if a bump moves a held line or the default line off it.
+  # /harness skips backends/, whose lines have blocks of their own.
   - package-ecosystem: docker-compose
     directory: /harness
+    schedule:
+      interval: weekly
+    exclude-paths:
+      - "backends/**"
+    ignore:
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "redis"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  - package-ecosystem: docker-compose
+    directory: /harness/backends/postgres-17-redis-7.4
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "redis"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  # The newest line has no ignore: a new Postgres major or Redis minor arrives here as a pull
+  # request, and its live leg proves it before it merges.
+  - package-ecosystem: docker-compose
+    directory: /harness/backends/newest
     schedule:
       interval: weekly
