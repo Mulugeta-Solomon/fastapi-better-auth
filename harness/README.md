@@ -13,6 +13,28 @@ docker compose -f harness/docker-compose.yml --profile redis --profile strict --
 uv run pytest -m e2e
 ```
 
+### Backend lines
+
+`docker-compose.yml` runs the default backend line, Postgres 18 and Redis 8.10. Each other line
+is an override in `backends/<line>/docker-compose.yml` that sets only the `postgres` and `redis`
+images:
+
+- `backends/postgres-17-redis-7.4/`: the held older line. The directory name is the line.
+- `backends/newest/`: the newest Postgres major and Redis minor. Dependabot moves it, so its
+  name carries no version.
+
+To start the harness on another line, add its override after the base file:
+
+```bash
+docker compose -f harness/docker-compose.yml -f harness/backends/newest/docker-compose.yml --profile redis --profile strict --profile throttled up --build -d --wait
+```
+
+Paths in the files, such as `build.context: ./auth-server`, resolve against the base file's
+directory, and the project name comes from it too, so `exec`, `logs` and `down` with only the
+base file reach the same containers. CI hands each leg its files through `COMPOSE_FILE` instead
+of `-f`. [COMPATIBILITY.md](../COMPATIBILITY.md#backend-lines) lists the lines and the job that
+runs each.
+
 `better-auth` and its CLI `auth` are pinned to one version in `auth-server/package.json`, and that
 is the version every pull request's live lane runs. The canary builds the same image with
 `BETTER_AUTH_VERSION` set to another version, or to one of the npm dist-tags `latest`,

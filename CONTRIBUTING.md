@@ -69,6 +69,18 @@ uv run pytest -m e2e -q
 docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled down -v
 ```
 
+`harness/docker-compose.yml` runs the default backend line, Postgres 18 and Redis 8.10. CI also
+runs every test on the other lines listed in [COMPATIBILITY.md](COMPATIBILITY.md#backend-lines).
+To run one of them locally, add its override file after the base file in the `up` command, for
+example the held older line:
+
+```bash
+docker compose -f harness/docker-compose.yml -f harness/backends/postgres-17-redis-7.4/docker-compose.yml --profile redis --profile strict --profile throttled up --build -d --wait
+```
+
+The `pytest` and `down` commands stay the same. Compose takes the project name from the first
+file's directory, so a command that names only the base file still reaches the same containers.
+
 The host port of each service, and its default, is in `harness/docker-compose.yml`. Every port is
 published on `127.0.0.1` only. If a default port is taken on your machine, set the matching
 `HARNESS_*_PORT` variable (for example `HARNESS_POSTGRES_PORT`) before both commands: Compose and

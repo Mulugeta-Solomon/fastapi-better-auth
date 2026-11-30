@@ -153,6 +153,29 @@ What moved that this library reads or depends on:
 - **Cookie signing kept its behaviour.** The peer package `better-call` moved from `1.4.0` to
   `1.4.6`, and every cookie-mode leg ran green against 1.7.28 (run 45535204980).
 
+## Backend lines
+
+The live job runs once per backend line: a Postgres major and a Redis major.minor, because Redis
+minors add features. Each leg runs the whole live suite, all four server postures, and the
+required check `e2e conformance + combined coverage` passes only when every leg passed.
+
+| Line | Postgres | Redis | Compose files | Job | When |
+|---|---|---|---|---|---|
+| `postgres-18-redis-8.10` (default) | 18 | 8.10 | `harness/docker-compose.yml` | `e2e (postgres-18-redis-8.10)`, gating | every pull request, and every push to `main` |
+| `postgres-17-redis-7.4` | 17 | 7.4 | `harness/docker-compose.yml` + `harness/backends/postgres-17-redis-7.4/docker-compose.yml` | `e2e (postgres-17-redis-7.4)`, gating | every pull request, and every push to `main` |
+| `newest` | newest major, no older than 18 | newest minor, no older than 8.10 | `harness/docker-compose.yml` + `harness/backends/newest/docker-compose.yml` | `e2e (newest)`, gating | every pull request, and every push to `main` |
+
+Each file pins its images by tag and digest; the exact versions are in the files. Dependabot
+brings patches and new digests to the default and held lines, and never a new Postgres major or
+Redis minor. It brings those to `newest`, where the leg must pass before the pull request merges.
+Before any test, each leg asks the running Postgres and Redis for their versions and fails unless
+they match its compose files and its line. `tests/test_backend_lines.py` fails if a line loses its
+file, its leg or its Dependabot block, and this table is held to the files the same way.
+
+The canary runs on the default line, `postgres-18-redis-8.10`. The canary rows in the Better Auth
+table above cite run 46349057773 of 2026-11-30, which ran before this change, on Postgres 17.5 and
+Redis 7.4.
+
 ## Python
 
 | Python | Lane |
