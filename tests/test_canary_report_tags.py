@@ -251,7 +251,9 @@ def test_a_carried_beta_failure_covers_its_leg_when_the_lane_is_green(
     assert "left no result" not in capsys.readouterr().err
     assert gh.of("create") == []
     assert gh.of("comment") == []
-    assert numbers(gh.of("close")) == ["44"]
+    # #40 is `latest`'s own issue, closed by its carried pass on a green lane, as before; #44 is
+    # the lane's unrecorded issue; beta's #50 stays open.
+    assert numbers(gh.of("close")) == ["40", "44"]
 
 
 def test_a_carried_beta_failure_is_not_a_missing_leg_when_the_lane_is_reported_failed(

@@ -29,7 +29,10 @@ issues with their last-update times, and then:
   many other legs recorded failures. A green lane closes that issue only when every expected leg
   is covered; a green lane with a gap keeps it open, names the gap and fails the job;
 - on a partial re-run, results from earlier attempts are weighed by attempt: an earlier pass
-  covers its leg and closes only when the lane is green, an earlier failure is stale; a failed
+  covers its leg and closes only when the lane is green; an earlier failure of a released-version
+  leg is stale, since its failure failed its job and so it is re-run; an earlier failure of a
+  pre-release leg failed no job, may not be re-run, and covers its leg without planning anything;
+  a failed
   lane warns (no issue) about every leg covered only by an earlier pass, which on a full re-run
   may hide a leg that died before recording;
 - published-wheel legs that installed different wheel versions fail the job with an `::error::`
@@ -245,13 +248,22 @@ class Context:
         return int(result.attempt) == self.attempt
 
     def covers(self, result: LegResult) -> bool:
-        """A leg is covered by a current result, or by an earlier pass a re-run left in place.
+        """A leg is covered by a current result, or by an earlier result a re-run left in place
+        that is still the truth.
 
-        "Re-run failed jobs" re-runs only failed legs, so a leg that passed keeps its earlier
-        attempt's artifact, and that pass is still the truth. An earlier failure is stale by
-        construction - a failed leg is always re-run - so it covers nothing.
+        "Re-run failed jobs" re-runs only the legs whose jobs failed, so a leg that passed keeps
+        its earlier attempt's artifact, and that pass is still the truth. An earlier failure of
+        a released-version leg is stale: its failure failed its job, so it is always re-run.
+        A pre-release leg's failure fails no job (canary.yml gives it continue-on-error), so it
+        may not be re-run, and its earlier result, pass or failure, still covers it.
         """
-        return self.is_current(result) or result.outcome == "passed"
+        return (
+            self.is_current(result) or result.outcome == "passed" or self.carried_prerelease(result)
+        )
+
+    def carried_prerelease(self, result: LegResult) -> bool:
+        """An earlier attempt's result on a pre-release leg: it covers, and plans nothing."""
+        return not self.is_current(result) and is_prerelease(result.matrix_version)
 
 
 def plan(results: Sequence[LegResult], context: Context) -> list[Action]:
@@ -399,7 +411,10 @@ def plan_coverage(lane: str, results: Sequence[LegResult], context: Context) -> 
             f"only has a stale result from an earlier attempt; read the run. Run: {context.run_url}"
         )
     elif not any(
-        r.lane == lane and r.outcome != "passed" and context.is_current(r) for r in results
+        r.lane == lane
+        and r.outcome != "passed"
+        and (context.is_current(r) or context.carried_prerelease(r))
+        for r in results
     ):
         body = (
             f"The {LANE_NAMES[lane]} lane failed, yet every leg recorded a pass, so the reporter "
