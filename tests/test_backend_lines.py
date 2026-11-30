@@ -27,6 +27,8 @@ import pytest
 from tests.script_loader import load_script_module
 from tests.test_ci_guardrails import jobs, run_blocks, steps
 
+Edit = Callable[[str], str]
+"""A planted edit of a file's text."""
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 HARNESS = ROOT / "harness"
 TEST = ROOT / ".github" / "workflows" / "test.yml"
@@ -346,30 +348,33 @@ def test_the_matrix_runs_exactly_one_leg_per_line_on_its_own_files(script: Scrip
     assert leg_problems(script, job, ROOT) == []
 
 
+MATRIX_EDITS: list[tuple[Edit, list[str]]] = [
+    (
+        lambda job: job.replace("          - line: newest\n", "          - line: newer\n"),
+        ["line newest has no leg", "leg newer has no line"],
+    ),
+    (
+        lambda job: re.sub(r"^          - line: newest\n.*\n", "", job, flags=re.MULTILINE),
+        ["line newest has no leg"],
+    ),
+    (
+        lambda job: job.replace(
+            "harness/backends/newest/docker-compose.yml",
+            "harness/backends/postgres-17-redis-7.4/docker-compose.yml",
+        ),
+        [
+            (
+                "leg newest hands Compose harness/docker-compose.yml:"
+                "harness/backends/postgres-17-redis-7.4/docker-compose.yml"
+            )
+        ],
+    ),
+]
+
+
 @pytest.mark.parametrize(
     ("edit", "expected"),
-    [
-        (
-            lambda job: job.replace("          - line: newest\n", "          - line: newer\n"),
-            ["line newest has no leg", "leg newer has no line"],
-        ),
-        (
-            lambda job: re.sub(r"^          - line: newest\n.*\n", "", job, flags=re.MULTILINE),
-            ["line newest has no leg"],
-        ),
-        (
-            lambda job: job.replace(
-                "harness/backends/newest/docker-compose.yml",
-                "harness/backends/postgres-17-redis-7.4/docker-compose.yml",
-            ),
-            [
-                (
-                    "leg newest hands Compose harness/docker-compose.yml:"
-                    "harness/backends/postgres-17-redis-7.4/docker-compose.yml"
-                )
-            ],
-        ),
-    ],
+    MATRIX_EDITS,
     ids=["renamed", "dropped", "wrong-files"],
 )
 def test_a_planted_matrix_that_lost_or_crossed_a_line_is_named(
@@ -511,22 +516,25 @@ def test_the_required_check_fails_unless_every_leg_passed() -> None:
     assert "actions/checkout" not in job, "the gate runs no project code"
 
 
+GATE_EDITS: list[tuple[Edit, str]] = [
+    (lambda job: job.replace("    if: always()\n", ""), "does not run with if: always()"),
+    (lambda job: job.replace("    if: always()\n", "    if: success()\n"), "always()"),
+    (lambda job: job.replace(f"    needs: {MATRIX_JOB}\n", "    needs: unit\n"), "need"),
+    (lambda job: job.replace('!= "success"', '= "failure"'), "against success"),
+    (lambda job: job.replace("exit 1", "exit 0"), "exit"),
+    (lambda job: job.replace("needs.e2e.result", "needs.unit.result"), "result"),
+    (
+        lambda job: job.replace(
+            "    if: always()\n", "    if: always()\n    continue-on-error: true\n"
+        ),
+        "may fail without failing",
+    ),
+]
+
+
 @pytest.mark.parametrize(
     ("edit", "expected"),
-    [
-        (lambda job: job.replace("    if: always()\n", ""), "does not run with if: always()"),
-        (lambda job: job.replace("    if: always()\n", "    if: success()\n"), "always()"),
-        (lambda job: job.replace(f"    needs: {MATRIX_JOB}\n", "    needs: unit\n"), "need"),
-        (lambda job: job.replace('!= "success"', '= "failure"'), "against success"),
-        (lambda job: job.replace("exit 1", "exit 0"), "exit"),
-        (lambda job: job.replace("needs.e2e.result", "needs.unit.result"), "result"),
-        (
-            lambda job: job.replace(
-                "    if: always()\n", "    if: always()\n    continue-on-error: true\n"
-            ),
-            "may fail without failing",
-        ),
-    ],
+    GATE_EDITS,
     ids=["no-always", "success-only", "wrong-needs", "inverted", "exit-0", "wrong-result", "coe"],
 )
 def test_a_planted_gate_that_could_pass_a_red_leg_is_named(
@@ -600,39 +608,42 @@ def test_dependabot_watches_every_line_holds_the_held_ones_and_lets_newest_move(
     assert dependabot_problems(text, ROOT, script.NEWEST) == []
 
 
+DEPENDABOT_EDITS: list[tuple[Edit, str]] = [
+    (
+        lambda text: text.replace(
+            '\n      - dependency-name: "redis"\n'
+            '        update-types: ["version-update:semver-major", "version-update:semver-minor"]',
+            '\n      - dependency-name: "redis"\n'
+            '        update-types: ["version-update:semver-major"]',
+            1,
+        ),
+        "/harness does not hold its line",
+    ),
+    (
+        lambda text: text.replace(
+            "directory: /harness/backends/newest\n    schedule:\n      interval: weekly\n",
+            "directory: /harness/backends/newest\n    schedule:\n      interval: weekly\n"
+            '    ignore:\n      - dependency-name: "postgres"\n'
+            '        update-types: ["version-update:semver-major"]\n',
+        ),
+        "/harness/backends/newest ignores updates",
+    ),
+    (
+        lambda text: text.replace(
+            "directory: /harness/backends/newest", "directory: /harness/newest"
+        ),
+        "no docker-compose block watches /harness/backends/newest",
+    ),
+    (
+        lambda text: text.replace('    exclude-paths:\n      - "backends/**"\n', ""),
+        "/harness does not exclude backends/**",
+    ),
+]
+
+
 @pytest.mark.parametrize(
     ("edit", "expected"),
-    [
-        (
-            lambda text: text.replace(
-                '\n      - dependency-name: "redis"\n'
-                '        update-types: ["version-update:semver-major", "version-update:semver-minor"]',
-                '\n      - dependency-name: "redis"\n'
-                '        update-types: ["version-update:semver-major"]',
-                1,
-            ),
-            "/harness does not hold its line",
-        ),
-        (
-            lambda text: text.replace(
-                "directory: /harness/backends/newest\n    schedule:\n      interval: weekly\n",
-                "directory: /harness/backends/newest\n    schedule:\n      interval: weekly\n"
-                '    ignore:\n      - dependency-name: "postgres"\n'
-                '        update-types: ["version-update:semver-major"]\n',
-            ),
-            "/harness/backends/newest ignores updates",
-        ),
-        (
-            lambda text: text.replace(
-                "directory: /harness/backends/newest", "directory: /harness/newest"
-            ),
-            "no docker-compose block watches /harness/backends/newest",
-        ),
-        (
-            lambda text: text.replace('    exclude-paths:\n      - "backends/**"\n', ""),
-            "/harness does not exclude backends/**",
-        ),
-    ],
+    DEPENDABOT_EDITS,
     ids=["held-redis-may-move", "newest-held", "newest-unwatched", "base-scans-backends"],
 )
 def test_a_planted_dependabot_config_that_loses_a_line_is_named(
