@@ -385,8 +385,9 @@ def test_a_declared_line_with_no_file_fails(
         "postgres:18.7@sha256:" + DIGEST,
         "postgres:18.7-alpine",
         "mysql:18.7-alpine@sha256:" + DIGEST,
+        "postgres:18.7-alpine@sha256:" + DIGEST + "-patched",
     ],
-    ids=["no-minor", "no-variant", "no-digest", "another-image"],
+    ids=["no-minor", "no-variant", "no-digest", "another-image", "text-after-the-digest"],
 )
 def test_a_tag_that_cannot_be_read_fails_naming_the_file(
     script: Script,
