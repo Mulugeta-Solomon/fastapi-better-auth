@@ -403,6 +403,9 @@ def test_only_the_pre_release_legs_may_fail_without_failing_the_run() -> None:
         value = found[0]
         assert value.startswith("${{ ") and value.endswith(" }}"), (name, value)
         assert {m["name"] for m in ADVISORY_CLAUSE.finditer(value)} == prerelease, (name, value)
+        # And no step of it has one: a conformance step that cannot fail its leg would keep
+        # every leg green, the released versions' among them.
+        assert len(re.findall(r"^\s+continue-on-error:", job, re.MULTILINE)) == 1, name
     for name, job in canary.items():
         if name not in legs:
             assert not re.search(r"^\s+continue-on-error:", job, re.MULTILINE), name

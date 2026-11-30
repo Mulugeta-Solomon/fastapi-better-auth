@@ -218,6 +218,39 @@ def test_a_malformed_expectation_is_refused_before_any_gh_call(
     assert gh.calls == []
 
 
+def test_a_wheel_leg_that_recorded_no_wheel_files_as_usual_on_a_wheel_version_run(
+    script: Report, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """It failed before the guard read a wheel (harness startup, say), so there is no version to
+    call stale: its issue is filed as on any run, and the stale error does not name it."""
+    record(script, tmp_path, lane="wheel", version="1.7.29", outcome="skipped")
+    gh = Gh({})
+
+    code = report(script, tmp_path, gh, jobs={"wheel": "failure"}, expect_wheel="0.8.1")
+
+    assert code == 0
+    assert created_titles(gh) == [
+        "canary: published-wheel lane cannot run against better-auth@1.7.29"
+    ]
+    assert "requires wheel" not in capsys.readouterr().err
+
+
+def test_a_head_leg_is_never_stale_whatever_wheel_field_it_carries(
+    script: Report, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """HEAD legs install the checkout. A HEAD record that names a wheel is not judged against the
+    required one, so it cannot use the field to keep its own failure off the tracker."""
+    record(script, tmp_path, lane="head", version="1.7.29", outcome="failure",
+           harness="1.7.29", wheel="0.8.0")  # fmt: skip
+    gh = Gh({})
+
+    code = report(script, tmp_path, gh, jobs={"head": "failure"}, expect_wheel="0.8.1")
+
+    assert code == 0
+    assert created_titles(gh) == ["canary: conformance failure against better-auth@1.7.29"]
+    assert "requires wheel" not in capsys.readouterr().err
+
+
 def test_the_report_step_reads_the_dispatch_input_through_env() -> None:
     text = CANARY.read_text(encoding="utf-8")
     step = text[text.index("- name: File, comment on, or close canary issues") :]
