@@ -35,7 +35,8 @@ export const auth = betterAuth({
   ...(redis && {
     // All five methods the interface declares, identically at 1.7.1 and 1.7.3
     // (@better-auth/core/dist/db/type.d.mts:148-193). EXPIRE ... NX is what makes
-    // "the TTL is applied only on creation" true (Redis >= 7.0; this harness runs 7.4).
+    // "the TTL is applied only on creation" true (Redis >= 7.0; every harness backend line
+    // runs 7.4 or later).
     secondaryStorage: {
       get: (key) => redis.get(key),
       getAndDelete: (key) => redis.getdel(key),

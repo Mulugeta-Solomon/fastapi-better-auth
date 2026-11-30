@@ -2,13 +2,15 @@
 a statement psql refused is a defect in the test.
 
 Docker is never run: `subprocess.run` is replaced by a fake that honours `check=` the way the real
-one does, and `fake_psql` answers a refused statement the way psql 17 does (REL_17_STABLE):
+one does, and `fake_psql` answers a refused statement the way psql 17, 18 and 19 do (REL_17_12,
+REL_18_7 and REL_19_0, the psql in each backend line's Postgres image; line numbers in that order):
 
 - a statement given with `-c` that fails exits 1, `ON_ERROR_STOP` or not
-  (`src/bin/psql/startup.c:377-385`, `SendQuery(...) ? EXIT_SUCCESS : EXIT_FAILURE`);
+  (`src/bin/psql/startup.c:377-385`, `:382-390`, `:386-394`,
+  `SendQuery(...) ? EXIT_SUCCESS : EXIT_FAILURE`);
 - a statement read as a script (a file, or standard input) that fails with `ON_ERROR_STOP` set
-  exits 3, `EXIT_USER` (`src/bin/psql/mainloop.c:589-590`);
-- a connection psql cannot make or keep exits 2, `EXIT_BADCONN` (`startup.c:306`).
+  exits 3, `EXIT_USER` (`src/bin/psql/mainloop.c:589-590` in all three);
+- a connection psql cannot make or keep exits 2, `EXIT_BADCONN` (`startup.c:306`, `:311`, `:312`).
 
 So only a statement sent on standard input can be told apart from an unreachable database.
 """
