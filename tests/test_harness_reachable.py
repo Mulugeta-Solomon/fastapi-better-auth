@@ -6,7 +6,9 @@ harness Redis in `test_redis_cut_reply_live.py`. Nothing is contacted: the probe
 
 from __future__ import annotations
 
+import importlib
 from collections.abc import Callable
+from types import ModuleType
 from typing import Any
 
 import httpx
@@ -14,7 +16,8 @@ import pytest
 
 from tests import skips
 from tests.e2e import conftest
-from tests.e2e import test_redis_cut_reply_live as redis_cut_reply
+
+REDIS_CUT_REPLY = "tests.e2e.test_redis_cut_reply_live"
 
 
 def refused(*_args: Any, **_kwargs: Any) -> httpx.Response:
@@ -34,13 +37,22 @@ def reach_the_default_harness() -> object:
     return conftest._reachable(conftest.HARNESS_URL, label="default")  # pyright: ignore[reportPrivateUsage]
 
 
+@pytest.fixture
+def redis_cut_reply() -> ModuleType:
+    """Imported per test, not at collection: that module skips itself where a helper's dependency
+    is missing locally, and a module-level import would take every test here down with it."""
+    return importlib.import_module(REDIS_CUT_REPLY)
+
+
 @pytest.fixture(autouse=True)
 def harness_down(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(httpx, "get", refused)
 
 
 @pytest.mark.parametrize("value", ["true", "1"])
-def test_in_ci_a_harness_that_is_down_fails(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+def test_in_ci_a_harness_that_is_down_fails(
+    monkeypatch: pytest.MonkeyPatch, redis_cut_reply: ModuleType, value: str
+) -> None:
     monkeypatch.setenv("CI", value)
 
     assert isinstance(outcome_of(reach_the_default_harness), skips.Failed)
@@ -49,7 +61,7 @@ def test_in_ci_a_harness_that_is_down_fails(monkeypatch: pytest.MonkeyPatch, val
 
 @pytest.mark.parametrize("value", [None, "", "false", "0", "no", "OFF"])
 def test_locally_a_harness_that_is_down_skips(
-    monkeypatch: pytest.MonkeyPatch, value: str | None
+    monkeypatch: pytest.MonkeyPatch, redis_cut_reply: ModuleType, value: str | None
 ) -> None:
     """`CI=false` is not CI: one function decides it, the one in tests/skips.py."""
     if value is None:
