@@ -222,3 +222,65 @@ def test_if_github_reports_the_lane_failed_the_beta_issue_is_still_its_only_writ
     assert created_titles(gh) == [f"{PRE}conformance failure against better-auth@beta ({BETA})"]
     assert gh.of("comment") == []
     assert gh.of("close") == []
+
+
+# --- a re-run that leaves the beta leg's earlier failure in place ------------------------------
+# With continue-on-error, a failing beta leg no longer fails its lane, so "Re-run failed jobs"
+# need not re-run it: its attempt-1 failure is still this run's word on that leg. It covers the
+# leg and plans nothing by itself (attempt 1's report spoke for it).
+
+OWN_BETA_ISSUE = {50: f"{PRE}conformance failure against better-auth@beta ({BETA})"}
+
+
+def record_attempt_1(script: Report, results: pathlib.Path) -> None:
+    for version in ("1.7.29", "latest"):
+        record(script, results, lane="head", version=version, outcome="success",
+               harness="1.7.29", attempt="1")  # fmt: skip
+    record(script, results, lane="head", version="beta", outcome="failure", harness=BETA,
+           attempt="1")  # fmt: skip
+
+
+def test_a_carried_beta_failure_covers_its_leg_when_the_lane_is_green(
+    script: Report, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    record_attempt_1(script, tmp_path)
+    gh = Gh({**OTHER_LEGS, **OWN_BETA_ISSUE})
+
+    assert report(script, tmp_path, gh, jobs={"head": "success"}, attempt="2") == 0
+
+    assert "left no result" not in capsys.readouterr().err
+    assert gh.of("create") == []
+    assert gh.of("comment") == []
+    assert numbers(gh.of("close")) == ["44"]
+
+
+def test_a_carried_beta_failure_is_not_a_missing_leg_when_the_lane_is_reported_failed(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    """Nothing to name: beta recorded, and the lane's failure is beta's, so neither "left no
+    usable result" nor "every leg recorded a pass" is true."""
+    record_attempt_1(script, tmp_path)
+    gh = Gh({**OTHER_LEGS, **OWN_BETA_ISSUE})
+
+    assert report(script, tmp_path, gh, jobs={"head": "failure"}, attempt="2") == 0
+
+    assert gh.of("create") == []
+    assert gh.of("comment") == []
+    assert gh.of("close") == []
+
+
+def test_a_carried_failure_of_a_released_leg_is_still_named_as_missing(
+    script: Report, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Pin: a released leg's failure fails its lane, so it is always re-run; an attempt-1
+    failure left behind is stale and covers nothing, as before."""
+    record(script, tmp_path, lane="head", version="1.7.29", outcome="failure", harness="1.7.29",
+           attempt="1")  # fmt: skip
+    record(script, tmp_path, lane="head", version="beta", outcome="success", harness=BETA,
+           attempt="2")  # fmt: skip
+    gh = Gh({})
+
+    assert report(script, tmp_path, gh, jobs={"head": "success"}, attempt="2") == 1
+
+    assert "left no result for 1.7.29" in capsys.readouterr().err
+    assert gh.of("comment") == []
