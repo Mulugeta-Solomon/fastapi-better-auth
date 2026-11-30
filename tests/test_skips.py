@@ -109,6 +109,24 @@ class TestUnimportable:
         assert str(name) in str(failed.value)
         assert "the module's reason" not in str(failed.value)
 
+    @pytest.mark.parametrize("name", ["tests", "tests.cookies", "tests.e2e.relay"])
+    def test_a_missing_test_helper_points_at_the_checkout_not_an_install(
+        self, in_ci: None, name: str
+    ) -> None:
+        """No install line provides a `tests` module: it comes with the commit under test."""
+        with pytest.raises(skips.Failed) as failed:
+            skips.unimportable(ModuleNotFoundError("absent", name=name), predates="r")
+
+        assert "checkout" in str(failed.value)
+        assert "install it" not in str(failed.value)
+
+    @pytest.mark.parametrize("name", ["aiosqlite", "testsuite", None])
+    def test_anything_else_missing_is_an_install_gap(self, in_ci: None, name: str | None) -> None:
+        with pytest.raises(skips.Failed) as failed:
+            skips.unimportable(ModuleNotFoundError("absent", name=name), predates="r")
+
+        assert "install it" in str(failed.value)
+
     def test_locally_anything_else_skips_naming_the_missing_module(self, local: None) -> None:
         with pytest.raises(skips.Skipped) as skipped:
             skips.unimportable(
