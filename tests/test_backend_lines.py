@@ -1,0 +1,662 @@
+"""The backend lines the live job runs on, held as text: no line can vanish or run on the wrong images.
+
+A backend line is a Postgres major and a Redis major.minor. The default line lives in
+`harness/docker-compose.yml`; each other line is an override in `harness/backends/<line>/`.
+Every guard here fails when the thing it guards is broken, and each is also driven against a
+planted tree or planted text, so a green result means clean rather than blind:
+
+- every compose file under `harness/` pins every image as `tag@sha256:digest`;
+- a held line's directory names its tags, the base file holds the default constant, and
+  `newest` is no older than the default (a Dependabot bump there stays green);
+- `test.yml` runs exactly one leg per line, each handing Compose its own line's files;
+- the required check `e2e conformance + combined coverage` is a gate that fails unless every
+  leg passed, and every other required check name is still a job;
+- Dependabot watches every directory that holds a compose file, keeps the default and held
+  lines on their line, and lets `newest` move.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import re
+from collections.abc import Callable, Mapping, Sequence
+from typing import Protocol, cast
+
+import pytest
+
+from tests.script_loader import load_script_module
+from tests.test_ci_guardrails import jobs, run_blocks, steps
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+HARNESS = ROOT / "harness"
+TEST = ROOT / ".github" / "workflows" / "test.yml"
+DEPENDABOT = ROOT / ".github" / "dependabot.yml"
+DIGEST = "0" * 64
+PINNED_IMAGE = re.compile(r"[\w.-]+:[\w.-]+@sha256:[0-9a-f]{64}")
+FEWEST_LINES = 3
+"""The default, the held older line and the newest line: fewer means a line was lost."""
+MATRIX_JOB = "e2e"
+GATE_NAME = "e2e conformance + combined coverage"
+REQUIRED_CHECKS = (
+    "unit (py3.10)",
+    "unit (py3.11)",
+    "unit (py3.12)",
+    "unit (py3.13)",
+    "unit (py3.14)",
+    "pyright strict (py3.13)",
+    "unit (macos-latest, py3.13)",
+    "unit (windows-latest, py3.13)",
+    "unit (declared floors, py3.10)",
+    GATE_NAME,
+)
+"""The names the ruleset on `main` requires, exactly. The ruleset will not change with this file."""
+GATE_CONDITION = 'if [ "$E2E_RESULT" != "success" ]; then'
+POSTGRES_HELD = ["version-update:semver-major"]
+REDIS_HELD = ["version-update:semver-major", "version-update:semver-minor"]
+
+
+class LineLike(Protocol):
+    postgres: int
+    redis: tuple[int, int]
+
+    @property
+    def name(self) -> str: ...
+
+
+class Script(Protocol):
+    DEFAULT_LINE: LineLike
+    NEWEST: str
+    BASE_FILE: str
+    COMPOSE_PATH_SEPARATOR: str
+
+    def static_problems(self, root: pathlib.Path) -> list[str]: ...
+
+    def discover_lines(self, root: pathlib.Path) -> dict[str, tuple[str, ...]]: ...
+
+    def main(
+        self,
+        argv: Sequence[str] | None = None,
+        *,
+        root: pathlib.Path = ...,
+        environ: Mapping[str, str] | None = None,
+        ask_postgres: Callable[[], str] | None = None,
+        ask_redis: Callable[[], str] | None = None,
+    ) -> int: ...
+
+
+@pytest.fixture(scope="module")
+def script() -> Script:
+    return cast(Script, load_script_module("harness_backend_versions"))
+
+
+# --- planted trees ------------------------------------------------------------------------------
+
+
+def override(postgres: str, redis: str) -> str:
+    return (
+        "services:\n"
+        f"  postgres:\n    image: postgres:{postgres}-alpine@sha256:{DIGEST}\n"
+        f"  redis:\n    image: redis:{redis}-alpine@sha256:{DIGEST}\n"
+    )
+
+
+def plant(
+    root: pathlib.Path,
+    base: tuple[str, str] = ("18.7", "8.10"),
+    backends: Mapping[str, tuple[str, str]] | None = None,
+) -> pathlib.Path:
+    """A tree like the repository's: the base file and one override per backend line."""
+    lines = {"postgres-17-redis-7.4": ("17.12", "7.4"), "newest": ("19.0", "8.12")}
+    harness = root / "harness"
+    harness.mkdir(parents=True)
+    base_text = override(*base) + "  auth:\n    build:\n      context: ./auth-server\n"
+    (harness / "docker-compose.yml").write_text(base_text, encoding="utf-8")
+    for name, (postgres, redis) in (lines if backends is None else backends).items():
+        directory = harness / "backends" / name
+        directory.mkdir(parents=True)
+        (directory / "docker-compose.yml").write_text(override(postgres, redis), encoding="utf-8")
+    return root
+
+
+# --- digests ------------------------------------------------------------------------------------
+
+
+def compose_files(harness: pathlib.Path) -> list[pathlib.Path]:
+    return sorted({*harness.rglob("docker-compose*.yml"), *harness.rglob("docker-compose*.yaml")})
+
+
+def unpinned_images(harness: pathlib.Path) -> list[str]:
+    """Every `image:` under `harness/` that is not `tag@sha256:digest`, with its file."""
+    found: list[str] = []
+    for path in compose_files(harness):
+        for image in re.findall(
+            r"^\s+image:\s*(\S+)", path.read_text(encoding="utf-8"), re.MULTILINE
+        ):
+            if not PINNED_IMAGE.fullmatch(image):
+                found.append(f"{path.relative_to(harness).as_posix()}: {image}")
+    return found
+
+
+def test_every_compose_file_under_harness_pins_every_image_by_digest(script: Script) -> None:
+    files = compose_files(HARNESS)
+    lines = script.discover_lines(ROOT)
+
+    assert len(lines) >= FEWEST_LINES, f"found only the lines {sorted(lines)}"
+    assert len(files) >= len(lines), f"{len(files)} compose files for {len(lines)} lines"
+    assert unpinned_images(HARNESS) == []
+
+
+@pytest.mark.parametrize(
+    "image",
+    ["postgres:18.7-alpine", "postgres@sha256:" + DIGEST, "postgres:18.7-alpine@sha256:abc"],
+    ids=["no-digest", "no-tag", "short-digest"],
+)
+def test_the_digest_walk_finds_an_unpinned_image_in_a_nested_file(
+    tmp_path: pathlib.Path, image: str
+) -> None:
+    root = plant(tmp_path)
+    nested = root / "harness" / "backends" / "newest" / "docker-compose.yml"
+    nested.write_text(
+        nested.read_text(encoding="utf-8").replace(f"postgres:19.0-alpine@sha256:{DIGEST}", image),
+        encoding="utf-8",
+    )
+
+    assert unpinned_images(root / "harness") == [f"backends/newest/docker-compose.yml: {image}"]
+
+
+# --- the lines themselves -----------------------------------------------------------------------
+
+
+def test_the_repository_lines_hold(script: Script) -> None:
+    assert script.static_problems(ROOT) == []
+    assert set(script.discover_lines(ROOT)) == {
+        script.DEFAULT_LINE.name,
+        "postgres-17-redis-7.4",
+        script.NEWEST,
+    }
+
+
+def test_the_repository_files_pass_the_leg_check_on_the_servers_their_tags_name(
+    script: Script, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runtime check itself, on the real files: each line on the servers its tags pin."""
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    servers = {
+        "postgres-18-redis-8.10": ("18.7", "8.10.2"),
+        "postgres-17-redis-7.4": ("17.12", "7.4.7"),
+        "newest": ("19.0", "8.12.0"),
+    }
+    for name, files in script.discover_lines(ROOT).items():
+        postgres, redis = servers[name]
+        code = script.main(
+            ["--line", name],
+            root=ROOT,
+            environ={"COMPOSE_FILE": script.COMPOSE_PATH_SEPARATOR.join(files)},
+            ask_postgres=lambda postgres=postgres: postgres,
+            ask_redis=lambda redis=redis: f"redis_version:{redis}\r\n",
+        )
+        assert code == 0, name
+
+
+def test_a_planted_tree_like_the_repository_holds(script: Script, tmp_path: pathlib.Path) -> None:
+    assert script.static_problems(plant(tmp_path)) == []
+
+
+@pytest.mark.parametrize(
+    ("base", "backends"),
+    [
+        (("18.8", "8.10"), None),
+        (("18.7", "8.10"), {"postgres-17-redis-7.4": ("17.13", "7.4"), "newest": ("19.0", "8.12")}),
+        (("18.7", "8.10"), {"postgres-17-redis-7.4": ("17.12", "7.4"), "newest": ("20.1", "8.14")}),
+        (("18.7", "8.10"), {"postgres-17-redis-7.4": ("17.12", "7.4"), "newest": ("18.7", "8.10")}),
+    ],
+    ids=["default-patch", "held-patch", "newest-bumped", "newest-equal-to-default"],
+)
+def test_a_bump_dependabot_may_make_stays_green(
+    script: Script,
+    tmp_path: pathlib.Path,
+    base: tuple[str, str],
+    backends: dict[str, tuple[str, str]] | None,
+) -> None:
+    assert script.static_problems(plant(tmp_path, base, backends)) == []
+
+
+@pytest.mark.parametrize(
+    ("base", "backends", "named"),
+    [
+        (("19.0", "8.10"), None, "harness/docker-compose.yml"),
+        (("18.7", "8.12"), None, "harness/docker-compose.yml"),
+        (
+            ("18.7", "8.10"),
+            {"postgres-17-redis-7.4": ("18.7", "7.4"), "newest": ("19.0", "8.12")},
+            "postgres-17-redis-7.4",
+        ),
+        (
+            ("18.7", "8.10"),
+            {"postgres-17-redis-7.4": ("17.12", "8.10"), "newest": ("19.0", "8.12")},
+            "postgres-17-redis-7.4",
+        ),
+        (
+            ("18.7", "8.10"),
+            {"postgres-17-redis-7.4": ("17.12", "7.4"), "newest": ("17.12", "8.12")},
+            "newest",
+        ),
+        (
+            ("18.7", "8.10"),
+            {"postgres-17-redis-7.4": ("17.12", "7.4"), "newest": ("19.0", "8.8")},
+            "newest",
+        ),
+        (("18.7", "8.10"), {"postgres-17-redis-7.4": ("17.12", "7.4")}, "newest"),
+        (
+            ("18.7", "8.10"),
+            {"postgres-18-redis-8.10": ("18.7", "8.10"), "newest": ("19.0", "8.12")},
+            "postgres-18-redis-8.10",
+        ),
+        (
+            ("18.7", "8.10"),
+            {"legacy": ("17.12", "7.4"), "newest": ("19.0", "8.12")},
+            "legacy",
+        ),
+    ],
+    ids=[
+        "default-moved-major",
+        "default-moved-redis-minor",
+        "held-collapsed-onto-default-postgres",
+        "held-redis-left-its-line",
+        "newest-postgres-older",
+        "newest-redis-older",
+        "newest-missing",
+        "default-repeated-as-a-held-line",
+        "unnamed-line",
+    ],
+)
+def test_a_line_that_moved_or_vanished_is_named(
+    script: Script,
+    tmp_path: pathlib.Path,
+    base: tuple[str, str],
+    backends: dict[str, tuple[str, str]] | None,
+    named: str,
+) -> None:
+    problems = script.static_problems(plant(tmp_path, base, backends))
+
+    assert len(problems) == 1, problems
+    assert named in problems[0]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "  auth:\n    image: node:24-alpine@sha256:" + DIGEST + "\n",
+        '    ports:\n      - "127.0.0.1:15432:5432"\n',
+        "    environment:\n      POSTGRES_PASSWORD: other\n",
+    ],
+    ids=["another-service", "ports", "environment"],
+)
+def test_an_override_that_changes_more_than_the_images_is_named(
+    script: Script, tmp_path: pathlib.Path, extra: str
+) -> None:
+    root = plant(tmp_path)
+    held = root / "harness" / "backends" / "postgres-17-redis-7.4" / "docker-compose.yml"
+    held.write_text(held.read_text(encoding="utf-8") + extra, encoding="utf-8")
+
+    problems = script.static_problems(root)
+
+    assert problems, "an override that changes more than its images passed"
+    assert all("postgres-17-redis-7.4" in problem for problem in problems)
+
+
+# --- the matrix in test.yml ---------------------------------------------------------------------
+
+
+LEG = re.compile(
+    r"^          - line: (?P<line>\S+)\n            compose-file: (?P<files>\S+)$", re.MULTILINE
+)
+
+
+def legs(job: str) -> dict[str, str]:
+    """Each matrix leg's line and the `COMPOSE_FILE` it hands Compose."""
+    found = LEG.findall(job)
+    names = [name for name, _ in found]
+    assert len(names) == len(set(names)), f"a line has two legs: {names}"
+    return dict(found)
+
+
+def leg_problems(script: Script, job: str, root: pathlib.Path) -> list[str]:
+    """Every line without a leg, leg without a line, and leg handed another line's files."""
+    lines = script.discover_lines(root)
+    found = legs(job)
+    problems = [f"line {name} has no leg" for name in lines if name not in found]
+    problems += [f"leg {name} has no line" for name in found if name not in lines]
+    problems += [
+        f"leg {name} hands Compose {files}"
+        for name, files in found.items()
+        if name in lines and files != script.COMPOSE_PATH_SEPARATOR.join(lines[name])
+    ]
+    return problems
+
+
+def e2e_job() -> str:
+    return jobs(TEST)[MATRIX_JOB]
+
+
+def test_the_matrix_runs_exactly_one_leg_per_line_on_its_own_files(script: Script) -> None:
+    job = e2e_job()
+
+    assert len(legs(job)) >= FEWEST_LINES
+    assert leg_problems(script, job, ROOT) == []
+
+
+@pytest.mark.parametrize(
+    ("edit", "expected"),
+    [
+        (
+            lambda job: job.replace("          - line: newest\n", "          - line: newer\n"),
+            ["line newest has no leg", "leg newer has no line"],
+        ),
+        (
+            lambda job: re.sub(r"^          - line: newest\n.*\n", "", job, flags=re.MULTILINE),
+            ["line newest has no leg"],
+        ),
+        (
+            lambda job: job.replace(
+                "harness/backends/newest/docker-compose.yml",
+                "harness/backends/postgres-17-redis-7.4/docker-compose.yml",
+            ),
+            [
+                (
+                    "leg newest hands Compose harness/docker-compose.yml:"
+                    "harness/backends/postgres-17-redis-7.4/docker-compose.yml"
+                )
+            ],
+        ),
+    ],
+    ids=["renamed", "dropped", "wrong-files"],
+)
+def test_a_planted_matrix_that_lost_or_crossed_a_line_is_named(
+    script: Script, edit: Callable[[str], str], expected: list[str]
+) -> None:
+    job = e2e_job()
+    edited = edit(job)
+    assert edited != job, "the planted edit did not apply"
+
+    assert leg_problems(script, edited, ROOT) == expected
+
+
+def test_a_line_added_without_a_leg_is_named(script: Script, tmp_path: pathlib.Path) -> None:
+    backends = {
+        "postgres-17-redis-7.4": ("17.12", "7.4"),
+        "postgres-16-redis-7.2": ("16.9", "7.2"),
+        "newest": ("19.0", "8.12"),
+    }
+    root = plant(tmp_path, backends=backends)
+
+    assert leg_problems(script, e2e_job(), root) == ["line postgres-16-redis-7.2 has no leg"]
+
+
+def test_every_leg_reads_its_line_and_files_from_the_matrix() -> None:
+    job = e2e_job()
+
+    assert "    strategy:\n      fail-fast: false\n" in job
+    assert "    env:\n      COMPOSE_FILE: ${{ matrix.compose-file }}\n" in job
+    assert "      BACKEND_LINE: ${{ matrix.line }}\n" in job
+
+
+def compose_calls(job: str) -> list[str]:
+    return [
+        block.strip()
+        for step in steps(job)
+        for block in run_blocks(step)
+        if "docker compose" in block
+    ]
+
+
+def test_no_compose_call_in_a_leg_overrides_its_files() -> None:
+    """`-f` on the command line makes Compose ignore COMPOSE_FILE, so a leg would run the
+    base file's images under another line's name."""
+    calls = compose_calls(e2e_job())
+
+    assert len(calls) == 3, calls
+    for call in calls:
+        assert not re.search(r"(?<!\S)(-f|--file)(?!\S)", call), call
+        assert "--profile redis --profile strict --profile throttled" in call, call
+
+
+def test_each_leg_checks_its_backend_line_after_the_harness_starts_and_before_any_test() -> None:
+    job = e2e_job()
+    check = 'python3 .github/scripts/harness_backend_versions.py --line "$BACKEND_LINE"'
+
+    started = job.index("--profile throttled up --build -d --wait")
+    assert started < job.index(check) < job.index("pytest")
+
+
+# --- the required check is a gate ---------------------------------------------------------------
+
+
+def rendered_names(job: str) -> list[str]:
+    """A job's check names: its `name:` with each `${{ matrix.<key> }}` filled from the matrix."""
+    name = re.search(r"^    name: (.*)$", job, re.MULTILINE)
+    assert name is not None
+    template = name.group(1).strip()
+    keys = re.findall(r"\$\{\{ matrix\.([\w-]+) \}\}", template)
+    if not keys:
+        return [template]
+    (key,) = keys
+    listed = re.search(rf"^        {key}: \[(.*)\]$", job, re.MULTILINE)
+    if listed:
+        values = [value.strip().strip('"') for value in listed.group(1).split(",")]
+    else:
+        values = re.findall(rf"^          - {key}: (\S+)$", job, re.MULTILINE)
+    assert values, f"no matrix values for {key}"
+    return [template.replace(f"${{{{ matrix.{key} }}}}", value) for value in values]
+
+
+def test_every_required_check_name_is_still_a_job_name() -> None:
+    names = [name for job in jobs(TEST).values() for name in rendered_names(job)]
+
+    assert [check for check in REQUIRED_CHECKS if check not in names] == []
+    assert names.count(GATE_NAME) == 1
+
+
+def test_no_leg_of_the_matrix_carries_a_required_check_name() -> None:
+    names = rendered_names(e2e_job())
+
+    assert len(names) >= FEWEST_LINES
+    assert set(names).isdisjoint(REQUIRED_CHECKS)
+
+
+def test_the_name_renderer_reads_both_matrix_shapes() -> None:
+    unit = jobs(TEST)["unit"]
+
+    assert rendered_names(unit)[0] == "unit (py3.10)"
+    assert "e2e (newest)" in rendered_names(e2e_job())
+
+
+def gate() -> str:
+    found = [job for job in jobs(TEST).values() if f"    name: {GATE_NAME}\n" in job]
+    assert len(found) == 1
+    return found[0]
+
+
+def gate_problems(job: str) -> list[str]:
+    """Every way the gate could report success while a leg did not pass."""
+    problems: list[str] = []
+    if not re.search(rf"^    needs: \[?{MATRIX_JOB}\]?$", job, re.MULTILINE):
+        problems.append(f"does not need {MATRIX_JOB}")
+    if not re.search(r"^    if: always\(\)$", job, re.MULTILINE):
+        problems.append("does not run with if: always()")
+    if "continue-on-error" in job:
+        problems.append("may fail without failing")
+    if f"E2E_RESULT: ${{{{ needs.{MATRIX_JOB}.result }}}}\n" not in job:
+        problems.append(f"does not read needs.{MATRIX_JOB}.result")
+    blocks = [block for step in steps(job) for block in run_blocks(step)]
+    script = [line.strip() for block in blocks for line in block.splitlines() if line.strip()]
+    if GATE_CONDITION not in script:
+        problems.append("does not test the result against success")
+    else:
+        after = script[script.index(GATE_CONDITION) + 1 :]
+        if "exit 1" not in after or after.index("exit 1") > after.index("fi"):
+            problems.append("does not exit 1 when the result is not success")
+    if [line for line in script if "exit" in line and line != "exit 1"]:
+        problems.append("exits some other way")
+    return problems
+
+
+def test_the_required_check_fails_unless_every_leg_passed() -> None:
+    """GitHub reports a skipped job as "Success" for a required check, and skips a job whose
+    `needs` failed unless it runs on `always()`: without this gate, a red leg would merge."""
+    job = gate()
+
+    assert gate_problems(job) == []
+    assert re.search(r"^    runs-on: ", job, re.MULTILINE)
+    assert "actions/checkout" not in job, "the gate runs no project code"
+
+
+@pytest.mark.parametrize(
+    ("edit", "expected"),
+    [
+        (lambda job: job.replace("    if: always()\n", ""), "does not run with if: always()"),
+        (lambda job: job.replace("    if: always()\n", "    if: success()\n"), "always()"),
+        (lambda job: job.replace(f"    needs: {MATRIX_JOB}\n", "    needs: unit\n"), "need"),
+        (lambda job: job.replace('!= "success"', '= "failure"'), "against success"),
+        (lambda job: job.replace("exit 1", "exit 0"), "exit"),
+        (lambda job: job.replace("needs.e2e.result", "needs.unit.result"), "result"),
+        (
+            lambda job: job.replace(
+                "    if: always()\n", "    if: always()\n    continue-on-error: true\n"
+            ),
+            "may fail without failing",
+        ),
+    ],
+    ids=["no-always", "success-only", "wrong-needs", "inverted", "exit-0", "wrong-result", "coe"],
+)
+def test_a_planted_gate_that_could_pass_a_red_leg_is_named(
+    edit: Callable[[str], str], expected: str
+) -> None:
+    job = gate()
+    edited = edit(job)
+    assert edited != job, "the planted edit did not apply"
+
+    assert any(expected in problem for problem in gate_problems(edited)), gate_problems(edited)
+
+
+# --- Dependabot ---------------------------------------------------------------------------------
+
+
+def compose_blocks(text: str) -> dict[str, str]:
+    """Each `docker-compose` update block's text, keyed by its directory."""
+    blocks = text.split("\n  - package-ecosystem: ")[1:]
+    found: dict[str, str] = {}
+    for block in blocks:
+        if not block.startswith("docker-compose\n"):
+            continue
+        directory = re.search(r"^    directory: (\S+)$", block, re.MULTILINE)
+        assert directory is not None, block
+        assert directory.group(1) not in found, f"two blocks for {directory.group(1)}"
+        found[directory.group(1)] = block
+    return found
+
+
+def ignores(block: str) -> dict[str, list[str]]:
+    """Each ignored dependency and the update types it ignores, in the block's own order."""
+    rules = re.findall(
+        r'^      - dependency-name: "(?P<name>[^"]+)"\n        update-types: \[(?P<types>[^]]*)\]$',
+        block,
+        re.MULTILINE,
+    )
+    return {name: [t.strip().strip('"') for t in types.split(",")] for name, types in rules}
+
+
+def directories_with_compose_files(root: pathlib.Path) -> set[str]:
+    return {
+        "/" + path.parent.relative_to(root).as_posix() for path in compose_files(root / "harness")
+    }
+
+
+def dependabot_problems(text: str, root: pathlib.Path, newest: str) -> list[str]:
+    blocks = compose_blocks(text)
+    wanted = directories_with_compose_files(root)
+    problems = [f"no docker-compose block watches {d}" for d in sorted(wanted - set(blocks))]
+    problems += [f"a block watches {d}, which holds no compose file" for d in set(blocks) - wanted]
+    for directory, block in blocks.items():
+        rules = ignores(block)
+        if directory.endswith(f"/{newest}"):
+            if "ignore:" in block:
+                problems.append(f"{directory} ignores updates, so the newest line cannot move")
+            continue
+        if rules != {"postgres": POSTGRES_HELD, "redis": REDIS_HELD}:
+            problems.append(f"{directory} does not hold its line: {rules}")
+    harness = blocks.get("/harness", "")
+    if '    exclude-paths:\n      - "backends/**"\n' not in harness:
+        problems.append("/harness does not exclude backends/**, whose lines have their own rules")
+    return problems
+
+
+def test_dependabot_watches_every_line_holds_the_held_ones_and_lets_newest_move(
+    script: Script,
+) -> None:
+    text = DEPENDABOT.read_text(encoding="utf-8")
+
+    assert len(compose_blocks(text)) >= FEWEST_LINES
+    assert dependabot_problems(text, ROOT, script.NEWEST) == []
+
+
+@pytest.mark.parametrize(
+    ("edit", "expected"),
+    [
+        (
+            lambda text: text.replace(
+                '\n      - dependency-name: "redis"\n'
+                '        update-types: ["version-update:semver-major", "version-update:semver-minor"]',
+                '\n      - dependency-name: "redis"\n'
+                '        update-types: ["version-update:semver-major"]',
+                1,
+            ),
+            "/harness does not hold its line",
+        ),
+        (
+            lambda text: text.replace(
+                "directory: /harness/backends/newest\n    schedule:\n      interval: weekly\n",
+                "directory: /harness/backends/newest\n    schedule:\n      interval: weekly\n"
+                '    ignore:\n      - dependency-name: "postgres"\n'
+                '        update-types: ["version-update:semver-major"]\n',
+            ),
+            "/harness/backends/newest ignores updates",
+        ),
+        (
+            lambda text: text.replace(
+                "directory: /harness/backends/newest", "directory: /harness/newest"
+            ),
+            "no docker-compose block watches /harness/backends/newest",
+        ),
+        (
+            lambda text: text.replace('    exclude-paths:\n      - "backends/**"\n', ""),
+            "/harness does not exclude backends/**",
+        ),
+    ],
+    ids=["held-redis-may-move", "newest-held", "newest-unwatched", "base-scans-backends"],
+)
+def test_a_planted_dependabot_config_that_loses_a_line_is_named(
+    script: Script, edit: Callable[[str], str], expected: str
+) -> None:
+    text = DEPENDABOT.read_text(encoding="utf-8")
+    edited = edit(text)
+    assert edited != text, "the planted edit did not apply"
+
+    problems = dependabot_problems(edited, ROOT, script.NEWEST)
+
+    assert any(problem.startswith(expected) for problem in problems), problems
+
+
+def test_a_line_added_without_a_dependabot_block_is_named(
+    script: Script, tmp_path: pathlib.Path
+) -> None:
+    backends = {
+        "postgres-17-redis-7.4": ("17.12", "7.4"),
+        "postgres-16-redis-7.2": ("16.9", "7.2"),
+        "newest": ("19.0", "8.12"),
+    }
+    root = plant(tmp_path, backends=backends)
+
+    problems = dependabot_problems(DEPENDABOT.read_text(encoding="utf-8"), root, script.NEWEST)
+
+    assert problems == ["no docker-compose block watches /harness/backends/postgres-16-redis-7.2"]
