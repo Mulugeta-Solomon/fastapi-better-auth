@@ -97,35 +97,43 @@ def catches_an_import_error(handler: ast.ExceptHandler) -> bool:
     return any(isinstance(name, ast.Name) and name.id in IMPORT_ERRORS for name in names)
 
 
-def imported_as(tree: ast.Module) -> dict[str, str]:
-    """Each name a `from ... import original as local` binds, mapped to `original`."""
-    return {
-        alias.asname: alias.name
+def imported_as(tree: ast.Module) -> dict[str, frozenset[str]]:
+    """Each name a `from ... import` binds anywhere in the module, with every name it stands for.
+
+    Every binding counts, whichever function holds it. Two scopes may bind one name to two helpers;
+    the guard reads a call as any of them instead of working out which scope the call sits in.
+    """
+    bindings = [
+        (alias.asname or alias.name, alias.name)
         for node in ast.walk(tree)
         if isinstance(node, ast.ImportFrom)
         for alias in node.names
-        if alias.asname
+    ]
+    return {
+        local: frozenset(original for name, original in bindings if name == local)
+        for local, _ in bindings
     }
 
 
-def called_name(call: ast.Call, renamed: dict[str, str]) -> str | None:
-    """The name a call reaches: `f(...)` under the name `f` was imported by, or `module.f(...)`."""
+def called_names(call: ast.Call, imported: dict[str, frozenset[str]]) -> frozenset[str]:
+    """Every name a call may reach: `f(...)` under each name `f` stands for, or `module.f(...)`."""
     if isinstance(call.func, ast.Name):
-        return renamed.get(call.func.id, call.func.id)
+        return imported.get(call.func.id, frozenset({call.func.id}))
     if isinstance(call.func, ast.Attribute):
-        return call.func.attr
-    return None
+        return frozenset({call.func.attr})
+    return frozenset()
 
 
 def classified_in_import_handlers(source: str) -> list[Use]:
-    """Every call that decides a skip class inside a handler catching an import error.
+    """Every call that may decide a skip class inside a handler catching an import error.
 
-    A classifier imported under another name is followed to its own name. A name rebound by an
-    assignment (`old = skips.build_predates`) or wrapped in another function is not: this reads
-    imports and calls, it does not run the module.
+    A classifier imported under another name is followed to its own name, and a name that two
+    scopes bind to different helpers counts as each of them, so reusing a name passes nothing. A
+    name rebound by an assignment (`old = skips.build_predates`) or wrapped in another function is
+    not followed: this reads imports and calls, it does not run the module.
     """
     tree = ast.parse(source)
-    renamed = imported_as(tree)
+    imported = imported_as(tree)
     handlers = [
         node
         for node in ast.walk(tree)
@@ -136,7 +144,8 @@ def classified_in_import_handlers(source: str) -> list[Use]:
         for handler in handlers
         for statement in handler.body
         for node in ast.walk(statement)
-        if isinstance(node, ast.Call) and (name := called_name(node, renamed)) in CLASSIFIERS
+        if isinstance(node, ast.Call)
+        for name in called_names(node, imported) & CLASSIFIERS
     ]
     return sorted(uses)
 
@@ -323,6 +332,31 @@ class TestTheImportHandlerCheck:
         line = 6 if classifier_first else 8
 
         assert classified_in_import_handlers(source) == [Use(line, "build_predates")]
+
+    def test_a_plain_import_counts_when_another_scope_reuses_its_name(self) -> None:
+        source = (
+            "def feature_probe():\n"
+            "    from tests.skips import build_predates\n"
+            "    try:\n"
+            "        import missing\n"
+            "    except ImportError:\n"
+            "        build_predates('old build')\n"
+            "def dependency_probe():\n"
+            "    from tests.skips import unimportable as build_predates\n"
+        )
+
+        assert classified_in_import_handlers(source) == [Use(6, "build_predates")]
+
+    def test_a_classifier_no_import_in_view_names_is_read_by_its_own_name(self) -> None:
+        source = (
+            "from tests.skips import *\n"
+            "try:\n"
+            "    import x\n"
+            "except ImportError:\n"
+            "    build_predates('r')\n"
+        )
+
+        assert classified_in_import_handlers(source) == [Use(5, "build_predates")]
 
     def test_unimportable_under_another_name_is_still_allowed(self) -> None:
         source = (
