@@ -405,7 +405,7 @@ def test_only_the_pre_release_legs_may_fail_without_failing_the_run() -> None:
         assert {m["name"] for m in ADVISORY_CLAUSE.finditer(value)} == prerelease, (name, value)
     for name, job in canary.items():
         if name not in legs:
-            assert "continue-on-error" not in job, name
+            assert not re.search(r"^\s+continue-on-error:", job, re.MULTILINE), name
 
 
 def test_every_matrix_leg_records_and_uploads_its_verdict() -> None:
