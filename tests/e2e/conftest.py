@@ -61,8 +61,31 @@ THROTTLE_MAX = 3
 
 
 PSQL_SCRIPT_ERROR = 3
-"""psql's exit status when a statement fails with `ON_ERROR_STOP` set (psql's documentation): it
-reached the database and the test's own SQL was refused."""
+"""psql 17's exit status for a script statement that failed with `ON_ERROR_STOP` set: `EXIT_USER`
+(`src/bin/psql/mainloop.c:589-590`, REL_17_STABLE). It reached the database and refused the test's
+own SQL. Only a script gets it: a failed `-c` statement exits 1 (`startup.c:377-385`), and a
+connection psql cannot make or keep exits 2 (`startup.c:306`), so the statement goes in on
+standard input."""
+PSQL_ON_STDIN = (
+    "docker",
+    "compose",
+    "-f",
+    str(COMPOSE_FILE),
+    "exec",
+    "-T",
+    "postgres",
+    "psql",
+    "-U",
+    "harness",
+    "-d",
+    "harness",
+    "-v",
+    "ON_ERROR_STOP=1",
+    "-f",
+    "-",
+)
+"""psql in the harness's Postgres container, reading its script from standard input (`-f -`).
+`-T` keeps Compose from allocating a terminal, which would not pass standard input through."""
 STDERR_EXCERPT_CHARS = 200
 """How much of the first stderr line a harness_sql message carries."""
 HARNESS_DATABASE = "the harness database"
@@ -81,6 +104,10 @@ def first_stderr_line(stderr: bytes) -> str:
 def harness_sql(sql: str) -> None:
     """Run one statement against the harness database through `docker compose exec psql`.
 
+    The statement goes in on standard input, never on the command line: psql then tells a refused
+    statement (exit 3) from an unreachable database, and a session token in it stays out of the
+    process list. Each call site passes one statement, so no transaction spans two.
+
     An unreachable database is an environment gap (fails under `CI`, skips elsewhere); a
     statement psql refused is a defect in the test and fails everywhere. Neither message carries
     the command line or the statement, which can name a session token.
@@ -91,26 +118,7 @@ def harness_sql(sql: str) -> None:
     """
     try:
         completed = subprocess.run(
-            [
-                "docker",
-                "compose",
-                "-f",
-                str(COMPOSE_FILE),
-                "exec",
-                "-T",
-                "postgres",
-                "psql",
-                "-U",
-                "harness",
-                "-d",
-                "harness",
-                "-v",
-                "ON_ERROR_STOP=1",
-                "-c",
-                sql,
-            ],
-            check=False,
-            capture_output=True,
+            PSQL_ON_STDIN, input=sql.encode(), check=False, capture_output=True
         )
     except FileNotFoundError:
         environment_gap(
