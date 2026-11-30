@@ -360,6 +360,23 @@ def test_every_record_and_the_report_name_their_run_attempt() -> None:
     assert '--run-attempt "$GITHUB_RUN_ATTEMPT"' in writer
 
 
+def test_every_canary_pytest_prints_its_skip_reasons() -> None:
+    """A leg that read 223 passed and 0 skipped yesterday and 200 passed, 23 skipped today must
+    say why in its own log, not only in the count."""
+    legs = [job for job in jobs(CANARY).values() if "version: [" in job]
+    invocations = [
+        block
+        for job in legs
+        for step in steps(job)
+        for block in run_blocks(step)
+        if "pytest" in block
+    ]
+
+    assert len(invocations) == 2, invocations
+    for block in invocations:
+        assert re.search(r"pytest .*-rs\b", block), block
+
+
 def test_every_matrix_leg_records_and_uploads_its_verdict() -> None:
     legs = [job for job in jobs(CANARY).values() if "version: [" in job]
 
