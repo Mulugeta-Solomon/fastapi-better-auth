@@ -74,9 +74,7 @@ class TestRequireModule:
 
 
 class TestEnvironmentGap:
-    def test_in_ci_it_fails_naming_what_is_missing_and_how_to_provide_it(
-        self, in_ci: None
-    ) -> None:
+    def test_in_ci_it_fails_naming_what_is_missing_and_how_to_provide_it(self, in_ci: None) -> None:
         with pytest.raises(skips.Failed) as failed:
             skips.environment_gap("the harness Redis", provide="start the harness")
 
