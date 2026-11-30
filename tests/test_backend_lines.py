@@ -65,6 +65,11 @@ class LineLike(Protocol):
     def name(self) -> str: ...
 
 
+class TagLike(Protocol):
+    major: int
+    minor: int
+
+
 class Script(Protocol):
     DEFAULT_LINE: LineLike
     NEWEST: str
@@ -74,6 +79,8 @@ class Script(Protocol):
     def static_problems(self, root: pathlib.Path) -> list[str]: ...
 
     def discover_lines(self, root: pathlib.Path) -> dict[str, tuple[str, ...]]: ...
+
+    def effective_tags(self, root: pathlib.Path, files: Sequence[str]) -> Mapping[str, TagLike]: ...
 
     def main(
         self,
@@ -179,23 +186,24 @@ def test_the_repository_lines_hold(script: Script) -> None:
 
 
 def test_the_repository_files_pass_the_leg_check_on_the_servers_their_tags_name(
-    script: Script, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    script: Script, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The runtime check itself, on the real files: each line on the servers its tags pin."""
+    """The runtime check itself, on the real files, each line on servers that run what its tags
+    pin. The answers are read from the files, so a bump Dependabot may make stays green here."""
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
-    servers = {
-        "postgres-18-redis-8.10": ("18.7", "8.10.2"),
-        "postgres-17-redis-7.4": ("17.12", "7.4.7"),
-        "newest": ("19.0", "8.12.0"),
-    }
-    for name, files in script.discover_lines(ROOT).items():
-        postgres, redis = servers[name]
+    lines = script.discover_lines(ROOT)
+
+    assert len(lines) >= FEWEST_LINES
+    for name, files in lines.items():
+        tags = script.effective_tags(ROOT, files)
+        postgres = f"{tags['postgres'].major}.{tags['postgres'].minor}"
+        redis = f"redis_version:{tags['redis'].major}.{tags['redis'].minor}.3\r\n"
         code = script.main(
             ["--line", name],
             root=ROOT,
             environ={"COMPOSE_FILE": script.COMPOSE_PATH_SEPARATOR.join(files)},
             ask_postgres=lambda postgres=postgres: postgres,
-            ask_redis=lambda redis=redis: f"redis_version:{redis}\r\n",
+            ask_redis=lambda redis=redis: redis,
         )
         assert code == 0, name
 
