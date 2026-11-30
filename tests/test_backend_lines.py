@@ -440,11 +440,44 @@ def leg_job_problems(job: str) -> list[str]:
             problems.append(f"overrides COMPOSE_FILE: {call}")
         if "--profile redis --profile strict --profile throttled" not in call:
             problems.append(f"leaves out a posture: {call}")
-    started = job.find("--profile throttled up --build -d --wait")
-    checked = job.find(CHECK_COMMAND)
-    if not 0 <= started < checked < job.find("pytest"):
+    if "continue-on-error" in job:
+        problems.append("the job or a step may fail without failing the leg")
+    found = step_conditions(job)
+    if found != LEG_CONDITIONS:
+        problems.append(f"step conditions are {found}, expected {LEG_CONDITIONS}")
+    blocks = [[block.strip() for block in run_blocks(step)] for step in steps(job)]
+    shell = [block for step in blocks for block in step]
+    for block in shell:
+        if re.search(r"\|\||(?<![\w-])(?:true|exit 0)(?![\w-])|;", block):
+            problems.append(f"a run block can succeed whatever it ran: {block!r}")
+    started = first_step(blocks, lambda block: block.endswith(START_SUFFIX))
+    checked = first_step(blocks, lambda block: block == CHECK_COMMAND)
+    tested = first_step(blocks, lambda block: "pytest" in block)
+    if shell.count(CHECK_COMMAND) != 1 or not 0 <= started < checked < tested:
         problems.append("does not check its backend line between the start and the first test")
     return problems
+
+
+START_SUFFIX = "--profile throttled up --build -d --wait"
+
+
+def first_step(blocks: Sequence[Sequence[str]], wanted: Callable[[str], bool]) -> int:
+    """The index of the first step with a run block `wanted` accepts, or -1."""
+    return next((i for i, step in enumerate(blocks) if any(wanted(b) for b in step)), -1)
+
+
+LEG_CONDITIONS = [("Harness logs", "failure()"), ("Teardown", "always()")]
+"""The only step-level `if:` a leg may carry: every other step runs, and none can be turned off."""
+
+
+def step_conditions(job: str) -> list[tuple[str, str]]:
+    """Each step that carries a step-level `if:`, by its name, with the condition."""
+    found: list[tuple[str, str]] = []
+    for step in steps(job):
+        name = re.match(r"      - name: (.*)$", step.splitlines()[0])
+        for condition in re.findall(r"^        if: (.*)$", step, re.MULTILINE):
+            found.append((name.group(1) if name else step.splitlines()[0].strip(), condition))
+    return found
 
 
 def test_each_leg_checks_its_backend_line_after_the_harness_starts_and_before_any_test() -> None:
@@ -565,7 +598,21 @@ def gate_problems(job: str) -> list[str]:
             problems.append("does not exit 1 when the result is not success")
     if [line for line in script if "exit" in line and line != "exit 1"]:
         problems.append("exits some other way")
+    if "".join(steps(job)).rstrip("\n") != GATE_STEPS:
+        problems.append("its steps are not the gate's own, word for word")
     return problems
+
+
+GATE_STEPS = """      - name: Every backend line passed
+        env:
+          E2E_RESULT: ${{ needs.e2e.result }}
+        run: |
+          echo "the e2e matrix job's result: $E2E_RESULT"
+          if [ "$E2E_RESULT" != "success" ]; then
+            echo "::error::an e2e leg did not pass (result: $E2E_RESULT)"
+            exit 1
+          fi"""
+"""The gate's one step, whole: any condition, overwrite or extra step changes this text."""
 
 
 def test_the_required_check_fails_unless_every_leg_passed() -> None:
