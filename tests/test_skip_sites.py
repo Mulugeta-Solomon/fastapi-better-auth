@@ -95,20 +95,38 @@ def catches_an_import_error(handler: ast.ExceptHandler) -> bool:
     return any(isinstance(name, ast.Name) and name.id in IMPORT_ERRORS for name in names)
 
 
-def called_name(call: ast.Call) -> str | None:
-    """The name a call reaches: `f(...)` or `module.f(...)`."""
+def imported_as(tree: ast.Module) -> dict[str, str]:
+    """Each name a `from ... import original as local` binds, mapped to `original`."""
+    return {
+        alias.asname: alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+        if alias.asname
+    }
+
+
+def called_name(call: ast.Call, renamed: dict[str, str]) -> str | None:
+    """The name a call reaches: `f(...)` under the name `f` was imported by, or `module.f(...)`."""
     if isinstance(call.func, ast.Name):
-        return call.func.id
+        return renamed.get(call.func.id, call.func.id)
     if isinstance(call.func, ast.Attribute):
         return call.func.attr
     return None
 
 
 def classified_in_import_handlers(source: str) -> list[Use]:
-    """Every call that decides a skip class inside a handler catching an import error."""
+    """Every call that decides a skip class inside a handler catching an import error.
+
+    A classifier imported under another name is followed to its own name. A name rebound by an
+    assignment (`old = skips.build_predates`) or wrapped in another function is not: this reads
+    imports and calls, it does not run the module.
+    """
+    tree = ast.parse(source)
+    renamed = imported_as(tree)
     handlers = [
         node
-        for node in ast.walk(ast.parse(source))
+        for node in ast.walk(tree)
         if isinstance(node, ast.ExceptHandler) and catches_an_import_error(node)
     ]
     uses = [
@@ -116,7 +134,7 @@ def classified_in_import_handlers(source: str) -> list[Use]:
         for handler in handlers
         for statement in handler.body
         for node in ast.walk(statement)
-        if isinstance(node, ast.Call) and (name := called_name(node)) in CLASSIFIERS
+        if isinstance(node, ast.Call) and (name := called_name(node, renamed)) in CLASSIFIERS
     ]
     return sorted(uses)
 
