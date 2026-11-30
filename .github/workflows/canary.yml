@@ -8,6 +8,14 @@ on:
     # (job-level `if` cannot read the `env` context); the two must stay identical.
     - cron: "37 18 * * *"
   workflow_dispatch:
+    # After a publish, dispatch with the version just uploaded: a published-wheel leg that
+    # installed any other version (a stale index) fails before it runs a test. Empty: any.
+    inputs:
+      wheel-version:
+        description: "Wheel version every published-wheel leg must install (empty: any)"
+        required: false
+        default: ""
+        type: string
 
 # One canary run at a time, so two reports never interleave: neither can file a title the
 # other is filing, nor close what the other just filed. A run in progress is never cancelled
@@ -162,8 +170,12 @@ jobs:
             "psycopg[binary]>=3.3.6" "psycopg2-binary>=2.9.13"
       - name: Instrument liveness — the library under test must be the installed wheel
         id: guard
+        env:
+          # Empty on a schedule: the inputs context is empty there.
+          EXPECTED_WHEEL_VERSION: ${{ inputs.wheel-version }}
         run: |
-          "$WHEEL_VENV/bin/python" .github/scripts/assert_published_wheel.py
+          "$WHEEL_VENV/bin/python" .github/scripts/assert_published_wheel.py \
+            --expect-version "$EXPECTED_WHEEL_VERSION"
       - name: Conformance lane (published wheel)
         id: conformance
         run: |
