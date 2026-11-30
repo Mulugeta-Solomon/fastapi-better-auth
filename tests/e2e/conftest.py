@@ -9,6 +9,8 @@ import urllib.parse
 import httpx
 import pytest
 
+from tests.skips import environment_gap
+
 
 def harness_port(variable: str, default: str) -> str:
     """A host port from its HARNESS_*_PORT variable, unset or empty meaning the default.
@@ -58,15 +60,37 @@ THROTTLE_WINDOW_SECONDS = 10
 THROTTLE_MAX = 3
 
 
+PSQL_SCRIPT_ERROR = 3
+"""psql's exit status when a statement fails with `ON_ERROR_STOP` set (psql's documentation): it
+reached the database and the test's own SQL was refused."""
+STDERR_EXCERPT_CHARS = 200
+"""How much of the first stderr line a harness_sql message carries."""
+HARNESS_DATABASE = "the harness database"
+START_THE_HARNESS = (
+    "start it with docker compose -f harness/docker-compose.yml up -d --wait, with the docker CLI"
+    " on PATH"
+)
+
+
+def first_stderr_line(stderr: bytes) -> str:
+    """The first line of a process's stderr, cut short. Never the command line or the SQL."""
+    lines = stderr.decode(errors="replace").strip().splitlines()
+    return lines[0][:STDERR_EXCERPT_CHARS] if lines else "(no stderr)"
+
+
 def harness_sql(sql: str) -> None:
-    """Run one statement against the harness database, or skip if docker cannot be reached.
+    """Run one statement against the harness database through `docker compose exec psql`.
+
+    An unreachable database is an environment gap (fails under `CI`, skips elsewhere); a
+    statement psql refused is a defect in the test and fails everywhere. Neither message carries
+    the command line or the statement, which can name a session token.
 
     Session expiry and a database-direct ban cannot be manufactured through the API - upstream
     offers no endpoint that backdates `expiresAt`, and the admin ban route also deletes the
     user's sessions, which would make a ban leg pass for the wrong reason.
     """
     try:
-        subprocess.run(
+        completed = subprocess.run(
             [
                 "docker",
                 "compose",
@@ -85,11 +109,26 @@ def harness_sql(sql: str) -> None:
                 "-c",
                 sql,
             ],
-            check=True,
+            check=False,
             capture_output=True,
         )
-    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
-        pytest.skip(f"cannot reach harness postgres via docker compose: {exc}")
+    except FileNotFoundError:
+        environment_gap(
+            f"{HARNESS_DATABASE} is not reachable: no docker CLI on PATH", provide=START_THE_HARNESS
+        )
+    code = completed.returncode
+    if code == PSQL_SCRIPT_ERROR:
+        pytest.fail(
+            f"psql refused this test's statement against {HARNESS_DATABASE} (exit {code}):"
+            f" {first_stderr_line(completed.stderr)}",
+            pytrace=False,
+        )
+    if code != 0:
+        environment_gap(
+            f"{HARNESS_DATABASE} is not reachable through docker compose (exit {code}):"
+            f" {first_stderr_line(completed.stderr)}",
+            provide=START_THE_HARNESS,
+        )
 
 
 def _reachable(url: str, *, label: str, profile: str | None = None) -> str:
