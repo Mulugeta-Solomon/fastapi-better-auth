@@ -25,7 +25,8 @@ notes". The full release notes for each version are on the
   canary run red, so a green run means every released-version leg passed. The canary does not
   gate pull requests.
 - The daily canary check now looks at all three tags. It also no longer misses a release when
-  GitHub starts the scheduled run late.
+  GitHub starts the scheduled run late, as long as the run starts within a day of its scheduled
+  time. Beyond that, the weekly sweep is the backstop.
 - The canary's report fails when the published-wheel legs of one run installed different wheel
   versions. A run started by hand can name the wheel version its legs must install; a leg that
   installed another one fails before its tests run and files no issue, and the report fails with

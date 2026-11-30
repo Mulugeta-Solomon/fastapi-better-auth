@@ -48,8 +48,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The window opens a day before the latest tick of this cron, however late GitHub
-      # started the run, so a late start widens it instead of losing a release.
+      # github.event.schedule is the cron expression, not a date: the script derives the tick
+      # from it and the run's start time (the latest such time at or before now), and the window
+      # opens a day before that tick, less an hour. A late start widens the window instead of
+      # losing a release, as long as the run starts within a day of its tick; beyond that, and
+      # for a tick with no run, the weekly sweep is the backstop.
       - name: Did better-auth publish on a tag the canary sweeps since the previous tick?
         id: watch
         env:

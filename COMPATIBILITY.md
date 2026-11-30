@@ -47,20 +47,21 @@ test really is that installed wheel. Three of its entries are npm dist-tags, res
 harness is built: `latest` is the newest release, `release-1.6` the newest release on the maintained
 1.6 line, and `beta` the newest pre-release. The canary fires weekly, and again on any day a check
 of npm's registry finds that one of those three tags points at a new version. A version is new when
-it was published after an hour before the previous day's scheduled time. That holds however late
-GitHub starts the run, so a late run still sees a release published just after the run before it. If
-the check itself cannot be answered, the sweep runs anyway rather than assuming upstream stood
-still. The check reads when a version was published, not when a tag moved, so a tag moved to a
-version published before that point, with no new publish, is not seen until the weekly sweep. Before
-any test runs, every leg reads the better-auth version each of its four harness servers actually
-imports and writes it to the run's summary; a leg named for a concrete version fails if the servers
-run anything else, so the leg's name is always what it tested. A failing version on `main` opens an
-issue in this repository automatically, named for the artifact that failed and, for a tag, for the
-version the tag resolved to. A failure on `beta` is information about a release to come: its issue
-says in its title and first line that it is a pre-release of Better Auth, and it never speaks for a
-released version. A failing `beta` leg files that issue and does not turn the run red, so a green
-run means every released-version leg passed. A run dispatched on any other branch files nothing; its
-failures are for whoever dispatched it.
+it was published after an hour before the previous day's scheduled time. That holds when GitHub
+starts the run within a day of its scheduled time, so a late run still sees a release published just
+after the run before it; beyond that, and for a scheduled run GitHub never starts, the weekly sweep
+is the backstop. If the check itself cannot be answered, the sweep runs anyway rather than assuming
+upstream stood still. The check reads when a version was published, not when a tag moved, so a tag
+moved to a version published before that point, with no new publish, is not seen until the weekly
+sweep. Before any test runs, every leg reads the better-auth version each of its four harness
+servers actually imports and writes it to the run's summary; a leg named for a concrete version
+fails if the servers run anything else, so the leg's name is always what it tested. A failing
+version on `main` opens an issue in this repository automatically, named for the artifact that
+failed and, for a tag, for the version the tag resolved to. A failure on `beta` is information about
+a release to come: its issue says in its title and first line that it is a pre-release of Better
+Auth, and it never speaks for a released version. A failing `beta` leg files that issue and does not
+turn the run red, so a green run means every released-version leg passed. A run dispatched on any
+other branch files nothing; its failures are for whoever dispatched it.
 
 Better Auth publishes no wire-format stability contract. Cookie signing, session-store layout and
 the JWT plugin's claims are internal details, and they have moved across minor releases. That is
