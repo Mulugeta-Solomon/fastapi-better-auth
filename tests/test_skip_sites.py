@@ -12,6 +12,8 @@ import ast
 import pathlib
 from typing import NamedTuple
 
+import pytest
+
 TESTS = pathlib.Path(__file__).resolve().parent
 HELPER = TESTS / "skips.py"
 RAW = frozenset({"pytest.skip", "pytest.importorskip", "pytest.mark.skip", "pytest.mark.skipif"})
@@ -304,6 +306,23 @@ class TestTheImportHandlerCheck:
             Use(7, "require_module"),
             Use(8, "platform_lacks"),
         ]
+
+    @pytest.mark.parametrize("classifier_first", [True, False])
+    def test_one_name_bound_to_two_helpers_is_read_as_either(self, classifier_first: bool) -> None:
+        """Two functions may bind one name to different helpers; reusing a name passes nothing."""
+        hides = (
+            "def feature_probe():\n"
+            "    from tests.skips import build_predates as classify\n"
+            "    try:\n"
+            "        import missing\n"
+            "    except ImportError:\n"
+            "        classify('old build')\n"
+        )
+        allowed = "def dependency_probe():\n    from tests.skips import unimportable as classify\n"
+        source = hides + allowed if classifier_first else allowed + hides
+        line = 6 if classifier_first else 8
+
+        assert classified_in_import_handlers(source) == [Use(line, "build_predates")]
 
     def test_unimportable_under_another_name_is_still_allowed(self) -> None:
         source = (
