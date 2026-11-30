@@ -166,3 +166,79 @@ class TestTheCheckItself:
         source = "import unittest\nfrom other import skip\nskip()\nunittest.skip('r')\n"
 
         assert raw_skip_uses(source) == []
+
+
+def test_an_import_error_is_classified_only_by_unimportable() -> None:
+    """The rule that started this: a guard catching `ImportError` may not decide the class itself.
+
+    `except ImportError: build_predates(...)` would hide a missing dependency as an old wheel, as
+    eight live modules did; only `unimportable` reads the missing module's name and decides.
+    """
+    found = {
+        str(path.relative_to(TESTS.parent)): uses
+        for path in python_files()
+        if path != HELPER
+        and (uses := classified_in_import_handlers(path.read_text(encoding="utf-8")))
+    }
+
+    assert not found, f"route a caught ImportError through unimportable(exc, ...): {found}"
+
+
+class TestTheImportHandlerCheck:
+    """Proven against planted sources, like the raw-call check above."""
+
+    def test_a_class_decided_inside_an_import_error_handler_is_found(self) -> None:
+        source = (
+            "from tests.skips import build_predates\n"
+            "try:\n"
+            "    from fastapi_better_auth import New\n"
+            "except ImportError:\n"
+            "    build_predates('this build predates New')\n"
+        )
+
+        assert classified_in_import_handlers(source) == [Use(5, "build_predates")]
+
+    def test_every_entry_point_but_unimportable_is_found_however_it_is_reached(self) -> None:
+        source = (
+            "from tests import skips\n"
+            "from tests.skips import platform_lacks\n"
+            "try:\n"
+            "    import x\n"
+            "except (OSError, ModuleNotFoundError) as exc:\n"
+            "    skips.environment_gap('x', provide='y')\n"
+            "    skips.require_module('x')\n"
+            "    platform_lacks('x')\n"
+            "    skips.build_predates_if(True, reason='x')\n"
+            "    skips.platform_lacks_if(True, reason='x')\n"
+        )
+
+        assert [use.name for use in classified_in_import_handlers(source)] == [
+            "environment_gap",
+            "require_module",
+            "platform_lacks",
+            "build_predates_if",
+            "platform_lacks_if",
+        ]
+
+    def test_unimportable_is_the_one_allowed_classifier(self) -> None:
+        source = (
+            "from tests.skips import unimportable\n"
+            "try:\n"
+            "    import x\n"
+            "except ImportError as exc:\n"
+            "    unimportable(exc, predates='r')\n"
+        )
+
+        assert classified_in_import_handlers(source) == []
+
+    def test_other_handlers_and_code_outside_handlers_are_not_its_business(self) -> None:
+        source = (
+            "from tests.skips import build_predates, environment_gap\n"
+            "try:\n"
+            "    import x\n"
+            "except OSError:\n"
+            "    environment_gap('x', provide='y')\n"
+            "build_predates('r')\n"
+        )
+
+        assert classified_in_import_handlers(source) == []
