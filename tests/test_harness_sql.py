@@ -2,9 +2,15 @@
 a statement psql refused is a defect in the test.
 
 Docker is never run: `subprocess.run` is replaced by a fake that honours `check=` the way the real
-one does. Exit status 3 is what psql returns when a script statement fails with `ON_ERROR_STOP`
-set (psql's documentation); any other non-zero status means psql never ran the statement - the
-docker CLI, Compose or the container is not there.
+one does, and `fake_psql` answers a refused statement the way psql 17 does (REL_17_STABLE):
+
+- a statement given with `-c` that fails exits 1, `ON_ERROR_STOP` or not
+  (`src/bin/psql/startup.c:377-385`, `SendQuery(...) ? EXIT_SUCCESS : EXIT_FAILURE`);
+- a statement read as a script (a file, or standard input) that fails with `ON_ERROR_STOP` set
+  exits 3, `EXIT_USER` (`src/bin/psql/mainloop.c:589-590`);
+- a connection psql cannot make or keep exits 2, `EXIT_BADCONN` (`startup.c:306`).
+
+So only a statement sent on standard input can be told apart from an unreachable database.
 """
 
 from __future__ import annotations
@@ -37,6 +43,22 @@ def fake_run(returncode: int, stderr: str = "", *, missing: bool = False) -> Run
     return run
 
 
+def fake_psql(calls: list[dict[str, Any]], *, refuse: bool) -> Run:
+    """psql inside `docker compose exec`, answering as its source does; records each call."""
+
+    def run(args: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        calls.append({"args": list(args), **kwargs})
+        script = "-c" not in args and "ON_ERROR_STOP=1" in args
+        code = (3 if script else 1) if refuse else 0
+        statement = bytes(kwargs.get("input") or args[-1].encode()).decode()
+        stderr = f"psql:<stdin>:1: {REFUSED}\nLINE 1: {statement}\n".encode() if refuse else b""
+        if kwargs.get("check") and code:
+            raise subprocess.CalledProcessError(code, list(args), b"", stderr)
+        return subprocess.CompletedProcess(list(args), code, b"", stderr)
+
+    return run
+
+
 def outcome_of(sql: str) -> BaseException | None:
     """What `harness_sql` raised, caught here so a skip cannot pass for a red test."""
     try:
@@ -56,9 +78,26 @@ def ci(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> bool:
 
 
 def test_a_statement_that_ran_returns_quietly(monkeypatch: pytest.MonkeyPatch, ci: bool) -> None:
-    monkeypatch.setattr(subprocess, "run", fake_run(0))
+    monkeypatch.setattr(subprocess, "run", fake_psql([], refuse=False))
 
     assert outcome_of(STATEMENT) is None
+
+
+def test_the_statement_goes_to_psql_on_standard_input_never_on_its_command_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Off the command line, a session token in the statement is not in the process list, and a
+    refusal is psql's script exit (3), not the `-c` exit (1) an unreachable database shares."""
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(subprocess, "run", fake_psql(calls, refuse=False))
+
+    conftest.harness_sql(STATEMENT)
+
+    [call] = calls
+    assert call["input"] == STATEMENT.encode()
+    assert not any("secret-token-value" in arg for arg in call["args"])
+    assert "-c" not in call["args"]
+    assert {"-T", "ON_ERROR_STOP=1"} <= set(call["args"])
 
 
 @pytest.mark.parametrize(
@@ -100,7 +139,7 @@ def test_a_statement_psql_refused_fails_everywhere(
 ) -> None:
     """Exit 3 means psql reached the database and the test's own SQL is wrong. Skipping that
     would hide a broken test as an absent harness, so it fails with or without `CI`."""
-    monkeypatch.setattr(subprocess, "run", fake_run(3, f"{REFUSED}\nLINE 1: {STATEMENT}"))
+    monkeypatch.setattr(subprocess, "run", fake_psql([], refuse=True))
 
     failed = outcome_of(STATEMENT)
     assert isinstance(failed, skips.Failed)
