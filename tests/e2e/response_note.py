@@ -10,7 +10,7 @@ message is now `response_note(resp)`.
   `[A-Z][A-Z0-9_]{0,63}`; otherwise a fixed phrase says none could be read.
 - Never any other part of the body, and never a header.
 
-Standard library only, so `test_conformance` can import it on the 0.1.0 wheel.
+Standard library only: `conftest.py` imports it, so it must import on the 0.1.0 wheel.
 """
 
 from __future__ import annotations

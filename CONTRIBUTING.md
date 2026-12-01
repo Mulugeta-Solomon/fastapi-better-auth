@@ -111,14 +111,16 @@ not print one.
   or `json.loads`.
 - **Under `CI`, a failing live test prints no argument values and no locals.** Fixtures and helpers
   carry cookies and tokens as arguments, and pytest's default traceback prints the arguments of the
-  first and last frame (`-l` prints every local, `--full-trace` the arguments of every frame). A
-  hook in `tests/e2e/conftest.py` renders a live test's failure in the short style, without locals
-  and without the full trace, when `CI` is set. Without `CI` the output is unchanged.
-  `tests/test_live_tracebacks.py` proves it, and `tests/e2e/test_traceback_hygiene.py` proves it
-  again on the pytest the canary's published-wheel legs install.
+  first and last frame (`-l` prints every local, `--full-trace` the arguments of every frame).
+  When `CI` is set, a hook in `tests/e2e/conftest.py` turns the default and the long style into
+  the short one and switches locals and the full trace off for a live test's failure. Without `CI`
+  the output is unchanged. `tests/test_live_tracebacks.py` proves it, and
+  `tests/e2e/test_traceback_hygiene.py` proves it again on the pytest the canary's published-wheel
+  legs install.
 - **The hook does not cover** assertion operands, assertion messages, exception text or captured
-  log sections. Those are the test's own job, which is what the first two points are for. Nothing
-  here makes live output free of credentials.
+  log sections. Where pytest's short test summary lists failures, it prints a failing assertion's
+  message and operands a second time. Those are the test's own job, which is what the first two
+  points are for. Nothing here makes live output free of credentials.
 
 ## How to make a change
 

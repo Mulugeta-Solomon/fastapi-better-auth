@@ -124,7 +124,9 @@ def pytest_runtest_makereport(
 
     It does NOT cover assertion operand lines, assertion messages, exception text or captured log
     sections. Those stay the test's own job: bind a verdict to a bare bool before asserting, and
-    describe a response with `response_note`. Nothing here may use more than pytest 8.0 has.
+    describe a response with `response_note`. `CI` is read as each report is built, so a live test
+    must not unset it. Nothing here may use more than pytest 8.0 has: the declared-floors unit job
+    runs the proof on it.
     """
     option = item.config.option
     style, showlocals, fulltrace = option.tbstyle, option.showlocals, option.fulltrace
