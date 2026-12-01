@@ -8,13 +8,18 @@ server, then ask Mode A (`CookieVerifier` over `RedisSessionStore`, which also r
 and upstream's own `get-session`, and compare. No case names a Better Auth version.
 
 - An admin ban deletes the user's sessions on every version, so both refuse.
-- A key that outlived the ban is refused by both where the version writes
-  `revoked-sessions-before-<userId>`, and accepted by both where it does not. Upstream refusing
-  a session the bridge accepts never passes.
+- A key that outlived the ban is refused by both where the server wrote
+  `revoked-sessions-before-<userId>`, and accepted by both where it did not. The test reads
+  whether the key is there, so neither outcome passes on the wrong kind of server, and upstream
+  refusing a session the bridge accepts never passes.
 - "Revoke other sessions" and "revoke one session" delete one key at a time and write no
   watermark. The session left standing is accepted by both and the revoked one refused by both.
-- A ban written straight to the database does not reach the document in Redis. The bridge judges
-  the user that document carries, and the admin route's ban then refuses the session.
+- A ban written straight to the database does not reach the document in Redis. The document still
+  says the user is not banned, so both go on accepting it, and the admin route's ban then refuses
+  the session.
+- The one case with no upstream verdict: a document whose user half says `banned: true`. The
+  bridge refuses it; upstream's `get-session` never reads `banned`, so there is nothing to
+  compare, and only the bridge is asked.
 
 Each verdict is bound to a bare name before it is asserted. A failing operand, and the arguments
 of a synchronous call inside one, would print a cookie or a session body into the CI log.
@@ -51,7 +56,14 @@ from .conftest import (
     sign_in,
     sign_out,
 )
-from .redis_sessions import Signed, gone, put_back, signed_in_session, upstream_accepts
+from .redis_sessions import (
+    Signed,
+    gone,
+    put_back,
+    signed_in_session,
+    upstream_accepts,
+    watermark_written,
+)
 
 try:
     # Every name added after 0.1.0 belongs in here, not above: the canary's published-wheel leg
@@ -59,7 +71,7 @@ try:
     from fastapi_better_auth import CookieVerifier, CsrfDisabled, RedisSessionStore
 
     from .mode_a import bridge_accepts
-    from .stored_ban import document_admits
+    from .stored_ban import document_admits, rewritten
 except ImportError as exc:
     unimportable(
         exc,
@@ -199,9 +211,10 @@ class TestAdminBan:
         admin: str,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """Agreement only. Where the version writes the watermark both refuse the document put
-        back; where it does not, the document still says `banned: false` and both accept. Fails
-        if the two readers disagree, in either direction, or if reading it logged a warning."""
+        """Pinned to what the server wrote, never to a version. Where it wrote the revocation
+        time both refuse the document put back; where it wrote none, the document still says
+        `banned: false` and both accept. Fails if upstream's answer does not follow the key, if
+        the two readers disagree in either direction, or if reading it logged a warning."""
         signed = await signed_in_session(redis_harness, raw, "outlived-ban")
         bridge_before = await bridge_accepts(verifier, signed.cookie)
         upstream_before = upstream_accepts(redis_harness, signed.cookie, signed.token)
@@ -214,11 +227,16 @@ class TestAdminBan:
             with caplog.at_level(logging.WARNING, logger=LIBRARY_LOGGER):
                 bridge = await bridge_accepts(verifier, signed.cookie)
             upstream = upstream_accepts(redis_harness, signed.cookie, signed.token)
+            written = await watermark_written(raw, signed.user_id)
         finally:
             await raw.delete(signed.token)
 
         assert bridge_before, "the control: the bridge refused the session before any ban"
         assert upstream_before, "the control: upstream refused the session before any ban"
+        assert upstream != written, (
+            f"upstream {'accepts' if upstream else 'refuses'} the surviving session on a server"
+            f" that wrote {'a' if written else 'no'} revocation time for its user"
+        )
         assert bridge == upstream, (
             f"upstream {'accepts' if upstream else 'refuses'} the surviving session and the"
             f" bridge {'accepts' if bridge else 'refuses'} it"
@@ -238,8 +256,9 @@ class TestSingleSessionRevocation:
         route: str,
     ) -> None:
         """Fixed on every version: both routes delete one key at a time and write no watermark.
-        Fails if the revoked session is still answered, or if the one that made the request is
-        refused, which is what a watermark or a whole-user revocation would do."""
+        Fails if the revoked session is still answered, if the one that made the request is
+        refused, which is what a watermark or a whole-user revocation would do, or if a
+        revocation time was written for the user at all."""
         kept = await signed_in_session(redis_harness, raw, "single-revocation")
         revoked = sign_in(redis_harness, kept.email, PASSWORD)
         revoked_token = raw_token(revoked)
@@ -253,6 +272,7 @@ class TestSingleSessionRevocation:
             bridge_revoked = await bridge_accepts(verifier, revoked)
         upstream_kept = upstream_accepts(redis_harness, kept.cookie, kept.token)
         upstream_revoked = upstream_accepts(redis_harness, revoked, revoked_token)
+        written = await watermark_written(raw, kept.user_id)
         sign_out(redis_harness, kept.cookie)
 
         assert bridge_before, "the control: the bridge refused the second session at the start"
@@ -261,6 +281,7 @@ class TestSingleSessionRevocation:
         assert upstream_kept, f"upstream refuses the session {route} was sent from"
         assert not bridge_revoked, f"the bridge accepts the session {route} ended"
         assert not upstream_revoked, f"upstream answers the session {route} ended"
+        assert not written, f"{route} wrote a revocation time for the whole user"
         assert caplog.records == [], [entry.getMessage() for entry in caplog.records]
 
 
@@ -302,10 +323,11 @@ class TestDatabaseDirectBan:
         admin: str,
     ) -> None:
         """The bridge reads what the stored document says. A direct `UPDATE "user"` does not
-        touch Redis, so the document still says `banned: false` (SECURITY.md). Fails if the
-        bridge's verdict is not `check_ban` on that document's user, if upstream refuses what
-        the bridge accepts, or if the admin route's ban that follows leaves either reader
-        answering. The row is restored however the test ends."""
+        touch Redis, so the document still says `banned: false` and both readers go on accepting
+        the session (SECURITY.md states this limit). Fails if the document changed or its user
+        is banned, if the bridge's verdict is not `check_ban` on that document's user, if
+        upstream refuses what the bridge accepts, or if the admin route's ban that follows
+        leaves either reader answering. The row is restored however the test ends."""
         signed = await signed_in_session(redis_harness, raw, "database-ban")
         bridge_before = await bridge_accepts(verifier, signed.cookie)
         upstream_before = upstream_accepts(redis_harness, signed.cookie, signed.token)
@@ -322,7 +344,46 @@ class TestDatabaseDirectBan:
         assert upstream_before, "the control: upstream refused the session before any ban"
         assert seen.column is True, "the database ban did not land, so this case proves nothing"
         assert seen.document_unchanged, "the database ban rewrote the session document in Redis"
+        assert seen.document_admits, "the stored user is banned though only the row was written"
         assert seen.bridge == seen.document_admits, "the bridge did not judge the document's user"
         assert seen.upstream or not seen.bridge, "upstream refuses a session the bridge accepts"
         assert not bridge_after, "the bridge accepts a session the admin route banned"
         assert not upstream_after, "upstream answers a session the admin route banned"
+
+
+class TestABannedStoredUser:
+    @pytest.mark.anyio
+    async def test_the_bridge_refuses_a_document_whose_user_is_banned(
+        self,
+        redis_harness: str,
+        raw: aioredis.Redis,
+        verifier: CookieVerifier,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """The bridge alone: upstream's `get-session` never reads `banned`, so it has no verdict
+        here. The document a real server wrote goes back under its key twice, through the same
+        encoder: once as it was, which the bridge must still accept, and once with its user half
+        banned, which it must refuse. Fails if the bridge accepts the banned document, as a
+        bridge that ran no ban check on what Redis holds would; if the re-encoding alone is
+        what it refuses; or if the refusal logged a warning, as an unreadable document does."""
+        signed = await signed_in_session(redis_harness, raw, "banned-document")
+        as_written = rewritten(signed.document)
+        banned = rewritten(signed.document, banned=True, banExpires=None)
+        try:
+            await raw.set(signed.token, as_written, px=signed.lifetime)
+            bridge_as_written = await bridge_accepts(verifier, signed.cookie)
+            await raw.set(signed.token, banned, px=signed.lifetime)
+            stored = await raw.get(signed.token) == banned
+            with caplog.at_level(logging.WARNING, logger=LIBRARY_LOGGER):
+                bridge_banned = await bridge_accepts(verifier, signed.cookie)
+        finally:
+            await raw.delete(signed.token)
+        admits_as_written = document_admits(as_written)
+        admits_banned = document_admits(banned)
+
+        assert admits_as_written, "the control: the server's own document has a banned user"
+        assert not admits_banned, "the control: the ban was not laid over the user half"
+        assert bridge_as_written, "the control: the bridge refuses the document, re-encoded only"
+        assert stored, "the banned document was not stored"
+        assert not bridge_banned, "the bridge accepts a session whose stored user is banned"
+        assert caplog.records == [], [entry.getMessage() for entry in caplog.records]

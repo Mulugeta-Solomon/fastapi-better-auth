@@ -32,7 +32,13 @@ from .conftest import (
     raw_token,
     sign_in,
 )
-from .redis_sessions import gone, put_back, signed_in_session, upstream_accepts
+from .redis_sessions import (
+    gone,
+    put_back,
+    signed_in_session,
+    upstream_accepts,
+    watermark_written,
+)
 
 try:
     from fastapi_better_auth import RedisSessionStore
@@ -104,9 +110,16 @@ class TestRevokeAllSessions:
             with caplog.at_level(logging.WARNING, logger=LIBRARY_LOGGER):
                 bridge = await redis_store.fetch_session_by_token(token) is not None
             upstream = upstream_accepts(redis_harness, cookie, token)
+            written = await watermark_written(raw, signed.user_id)
         finally:
             await raw.delete(token)
 
+        # Pinned to what the server wrote, never to a version: "both accept" passes only where
+        # it wrote no revocation time, and "both refuse" only where it wrote one.
+        assert upstream != written, (
+            f"upstream {'accepts' if upstream else 'refuses'} the surviving session on a server"
+            f" that wrote {'a' if written else 'no'} revocation time for its user"
+        )
         assert bridge == upstream, (
             f"upstream {'accepts' if upstream else 'refuses'} the surviving session and the"
             f" bridge {'accepts' if bridge else 'refuses'} it"
