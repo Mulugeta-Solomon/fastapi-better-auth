@@ -30,6 +30,8 @@ COMPOSE = (
     "strict",
     "--profile",
     "throttled",
+    "--profile",
+    "postures",
 )
 SERVICES = ("auth", "auth-redis", "auth-strict", "auth-throttled", "auth-cookies")
 # `better-auth/package.json` is not in the package's `exports` map, so requiring it by name

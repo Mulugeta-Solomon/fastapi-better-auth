@@ -68,9 +68,9 @@ optional profiles for Redis secondary storage, the strict `bearer` posture and a
 `get-session`. Start every profile, as CI does, then run the marked tests:
 
 ```bash
-docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled up --build -d --wait
+docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled --profile postures up --build -d --wait
 uv run pytest -m e2e -q
-docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled down -v
+docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled --profile postures down -v
 ```
 
 `harness/docker-compose.yml` runs the default backend line, Postgres 18 and Redis 8.10. CI also
@@ -79,7 +79,7 @@ To run one of them locally, add its override file after the base file in the `up
 example the held older line:
 
 ```bash
-docker compose -f harness/docker-compose.yml -f harness/backends/postgres-17-redis-7.4/docker-compose.yml --profile redis --profile strict --profile throttled up --build -d --wait
+docker compose -f harness/docker-compose.yml -f harness/backends/postgres-17-redis-7.4/docker-compose.yml --profile redis --profile strict --profile throttled --profile postures up --build -d --wait
 ```
 
 The `pytest` and `down` commands stay the same. Compose takes the project name from the first

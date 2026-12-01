@@ -9,7 +9,7 @@ compatibility is tested, never assumed. `auth-server/` is also the reference imp
 ## Run
 
 ```bash
-docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled up --build -d --wait
+docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled --profile postures up --build -d --wait
 uv run pytest -m e2e
 ```
 
@@ -26,7 +26,7 @@ images:
 To start the harness on another line, add its override after the base file:
 
 ```bash
-docker compose -f harness/docker-compose.yml -f harness/backends/newest/docker-compose.yml --profile redis --profile strict --profile throttled up --build -d --wait
+docker compose -f harness/docker-compose.yml -f harness/backends/newest/docker-compose.yml --profile redis --profile strict --profile throttled --profile postures up --build -d --wait
 ```
 
 Paths in the files, such as `build.context: ./auth-server`, resolve against the base file's
