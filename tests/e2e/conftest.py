@@ -1,5 +1,6 @@
 """Fixtures for the conformance lane. Requires the harness: docker compose -f harness/docker-compose.yml up -d"""
 
+import functools
 import os
 import pathlib
 import secrets
@@ -108,6 +109,9 @@ def first_stderr_line(stderr: bytes) -> str:
 def harness_sql(sql: str) -> None:
     """Run one statement against the harness database through `docker compose exec psql`.
 
+    The default harness is asked first, as the `harness` fixture asks it: a caller with no harness
+    fixture in front of it must not start Docker on a machine where the harness is down.
+
     The statement goes in on standard input, never on the command line: psql then tells a refused
     statement (exit 3) from an unreachable database, and a session token in it stays out of the
     process list. Each call site passes one statement, so no transaction spans two.
@@ -120,6 +124,7 @@ def harness_sql(sql: str) -> None:
     offers no endpoint that backdates `expiresAt`, and the admin ban route also deletes the
     user's sessions, which would make a ban leg pass for the wrong reason.
     """
+    default_harness_up(HARNESS_URL)
     try:
         completed = subprocess.run(
             PSQL_ON_STDIN, input=sql.encode(), check=False, capture_output=True
@@ -158,6 +163,15 @@ def _reachable(url: str, *, label: str, profile: str | None = None) -> str:
             provide=f"start it with docker compose -f harness/docker-compose.yml{flag} up -d --wait",
         )
     return url
+
+
+@functools.cache
+def default_harness_up(url: str) -> str:
+    """`url`, once the default harness there has answered its /healthz: asked once per session.
+
+    Only an answer is cached. A harness that is down raises the environment gap on every call, so
+    a test that points the URL elsewhere never meets a stale verdict."""
+    return _reachable(url, label="default")
 
 
 @pytest.fixture(scope="session")
