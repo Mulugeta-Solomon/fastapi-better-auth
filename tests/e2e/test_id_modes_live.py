@@ -42,8 +42,10 @@ from .conftest import (
 )
 from .id_modes import (
     DATA_TYPES,
+    NOT_CANONICAL,
     UNUSED_IDS,
     counted_lookup,
+    is_canonical,
     kind_for,
     other_spellings,
 )
@@ -208,10 +210,12 @@ def upstream_ids_are_text(base: str, cookie: str) -> bool:
     return all(isinstance(value, str) for value in values)
 
 
-def fresh_session(base: str, label: str) -> tuple[str, str, str]:
+def fresh_session(server: IdModeServer, label: str) -> tuple[str, str, str]:
     """A user nobody else's test shares, signed in: its id from upstream, its email, its cookie."""
-    user_id, email = sign_up(base, label)
-    return user_id, email, sign_in(base, email, PASSWORD)
+    user_id, email = sign_up(server.base, label)
+    shaped = is_canonical(server.mode, user_id)
+    assert shaped, NOT_CANONICAL
+    return user_id, email, sign_in(server.base, email, PASSWORD)
 
 
 class TestThePostureIsReal:
@@ -257,7 +261,7 @@ class TestModeA:
         self, id_mode_server: IdModeServer, engine: AsyncEngine, store: SqlAlchemySessionStore
     ) -> None:
         base = id_mode_server.base
-        user_id, _email, cookie = fresh_session(base, "id-mode-a")
+        user_id, _email, cookie = fresh_session(id_mode_server, "id-mode-a")
         app, seen = ids_app(BetterAuth(verifiers=[mode_a(store)]))
 
         before = await call(app, cookie)
@@ -283,6 +287,8 @@ class TestModeA:
         the canonical id and for a well-formed id nobody has."""
         mode = id_mode_server.mode
         user_id, email = sign_up(id_mode_server.base, "id-mode-lookup")
+        shaped = is_canonical(mode, user_id)
+        assert shaped, NOT_CANONICAL
         stored = await user_id_text(engine, email)
         assert stored is not None, "the user is not in this server's database"
 
@@ -319,7 +325,7 @@ class TestModeC:
         self, id_mode_server: IdModeServer, store: SqlAlchemySessionStore
     ) -> None:
         base = id_mode_server.base
-        user_id, _email, cookie = fresh_session(base, "id-mode-c")
+        user_id, _email, cookie = fresh_session(id_mode_server, "id-mode-c")
 
         upstream_text = upstream_ids_are_text(base, cookie)
         remote = await read_mode_c(base, cookie)
@@ -332,9 +338,12 @@ class TestModeC:
         assert remote.user.id == user_id
 
 
-def impersonated(base: str) -> tuple[str, str]:
+def impersonated(server: IdModeServer) -> tuple[str, str]:
     """Ask the plugin to impersonate a fresh user. Returns the new session's cookie and the target."""
+    base = server.base
     target, _email = sign_up(base, "id-mode-impersonated")
+    shaped = is_canonical(server.mode, target)
+    assert shaped, NOT_CANONICAL
     admin_cookie = sign_in(base, ADMIN_EMAIL, ADMIN_PASSWORD)
     assumed = admin_post(base, "impersonate-user", {"userId": target}, admin_cookie)
     assert assumed.status_code == 200, response_note(assumed)
@@ -351,7 +360,7 @@ class TestImpersonation:
     async def test_mode_a_names_the_admin_by_its_canonical_id(
         self, id_mode_server: IdModeServer, engine: AsyncEngine, store: SqlAlchemySessionStore
     ) -> None:
-        cookie, target = impersonated(id_mode_server.base)
+        cookie, target = impersonated(id_mode_server)
         admin_id = await user_id_text(engine, ADMIN_EMAIL)
 
         session = await read(mode_a(store), cookie)
@@ -365,7 +374,7 @@ class TestImpersonation:
     async def test_mode_c_names_the_admin_by_its_canonical_id(
         self, id_mode_server: IdModeServer, engine: AsyncEngine
     ) -> None:
-        cookie, target = impersonated(id_mode_server.base)
+        cookie, target = impersonated(id_mode_server)
         admin_id = await user_id_text(engine, ADMIN_EMAIL)
 
         session = await read_mode_c(id_mode_server.base, cookie)
@@ -384,7 +393,7 @@ class TestBan:
         """Driven through the plugin's own endpoint, which takes the user's id as upstream wrote
         it. Upstream also deletes the user's sessions, so the user record carries the ban."""
         base = id_mode_server.base
-        victim, _email, cookie = fresh_session(base, "id-mode-banned")
+        victim, _email, cookie = fresh_session(id_mode_server, "id-mode-banned")
         verifier = mode_a(store)
         accepted_before = await bridge_accepts(verifier, cookie)
         admin = sign_in(base, ADMIN_EMAIL, ADMIN_PASSWORD)

@@ -20,7 +20,7 @@ from sqlalchemy import Engine, text
 from tests.skips import require_module, unimportable
 
 from .conftest import PASSWORD, IdModeServer, raw_token, sign_in, sign_out, sign_up
-from .id_modes import UNUSED_IDS, counted_lookup, other_spellings
+from .id_modes import NOT_CANONICAL, UNUSED_IDS, counted_lookup, is_canonical, other_spellings
 
 try:
     # Post-0.1.0 names belong under the guard: the published-wheel lane must skip, not raise.
@@ -86,6 +86,8 @@ class TestSyncDrivers:
     ) -> None:
         base = id_mode_server.base
         user_id, email = sign_up(base, "id-mode-sync")
+        shaped = is_canonical(id_mode_server.mode, user_id)
+        assert shaped, NOT_CANONICAL
         cookie = sign_in(base, email, PASSWORD)
         token = raw_token(cookie)
         store = SyncStoreAdapter(engine=engine)
@@ -113,6 +115,8 @@ class TestSyncDrivers:
         has. The statements run on worker threads; the log is read after the await."""
         mode = id_mode_server.mode
         user_id, email = sign_up(id_mode_server.base, "id-mode-sync-lookup")
+        shaped = is_canonical(mode, user_id)
+        assert shaped, NOT_CANONICAL
         stored = await in_thread(user_id_text, engine, email)
         assert stored is not None, "the user is not in this server's database"
         store = SyncStoreAdapter(engine=engine)

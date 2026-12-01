@@ -12,6 +12,7 @@ Standard library only, so a live module may import it above its published-wheel 
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from typing import NamedTuple, Protocol
 
@@ -63,6 +64,33 @@ def kind_for(data_type: str | None) -> str | None:
     if data_type == UUID_TYPE:
         return UUID_TYPE
     return TEXT_KIND
+
+
+def is_canonical(mode: str, value: object) -> bool:
+    """Whether `value` is the text Better Auth writes for an id in this mode: a `str` of ASCII
+    decimal digits no longer than an int4 allows, with no leading zero (serial), or lowercase
+    hyphenated (uuid). Anything that is not a `str`, and any malformed string, is `False`."""
+    if mode not in ID_MODES:
+        raise ValueError(f"{mode!r} is not an id mode: {ID_MODES}")
+    if not isinstance(value, str):
+        return False
+    if mode == "serial":
+        return _is_int4_text(value)
+    try:
+        return value == str(uuid.UUID(value))
+    except ValueError:
+        return False
+
+
+def _is_int4_text(value: str) -> bool:
+    # The length cap runs first: `int()` of a very long digit string raises instead of answering.
+    if len(value) > len(str(INT4_MAX)) or not (value.isascii() and value.isdigit()):
+        return False
+    return (value == "0" or not value.startswith("0")) and int(value) <= INT4_MAX
+
+
+NOT_CANONICAL = "upstream's sign-up answered an id that is not this mode's canonical text"
+"""The message of the assertion that every sign-up's id is in the mode's canonical form."""
 
 
 class StatementCount(Protocol):

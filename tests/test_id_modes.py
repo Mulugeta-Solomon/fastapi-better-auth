@@ -254,6 +254,7 @@ def test_a_serial_id_is_canonical_when_it_is_the_text_of_an_int4(value: str) -> 
         "abc",
         str(INT4_MAX + 1),
         str(INT64_MAX + 1),
+        "9" * 5000,
         7,
         7.0,
         True,
@@ -261,7 +262,7 @@ def test_a_serial_id_is_canonical_when_it_is_the_text_of_an_int4(value: str) -> 
         b"7",
         UUID_ID,
     ],
-    ids=repr,
+    ids=lambda value: repr(value)[:40],
 )
 def test_a_serial_id_that_is_not_that_text_is_not_canonical(value: object) -> None:
     assert not is_canonical("serial", value)
