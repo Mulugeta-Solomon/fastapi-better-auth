@@ -13,6 +13,7 @@ backends in the unit lane.
 
 from __future__ import annotations
 
+import hmac
 import logging
 from collections.abc import AsyncIterator
 
@@ -103,7 +104,9 @@ class TestPostgresTopology:
         record = await store.fetch_session_by_token(token)
 
         assert record is not None
-        assert record.token == token
+        # A bool: a failing `record.token == token` would print both live tokens.
+        same_token = hmac.compare_digest(record.token, token)
+        assert same_token, "the record is not the session the token names"
         assert record.expires_at.tzinfo is not None
         assert record.payload["userAgent"]
         assert record.impersonated_by is None
@@ -234,7 +237,9 @@ class TestRedisTopology:
         record = await redis_store.fetch_session_by_token(token)
 
         assert record is not None
-        assert record.token == token
+        # A bool: a failing `record.token == token` would print both live tokens.
+        same_token = hmac.compare_digest(record.token, token)
+        assert same_token, "the record is not the session the token names"
         assert record.expires_at.tzinfo is not None
         assert record.user is not None
         assert record.user.id == record.user_id

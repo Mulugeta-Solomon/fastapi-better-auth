@@ -17,8 +17,13 @@ import pytest
 from tests.skips import build_predates_if
 
 from .conftest import SEED_EMAIL, SEED_PASSWORD, SESSION_COOKIE, harness_sql
+from .null_body import is_null_body
 
 pytestmark = pytest.mark.e2e
+
+# Every assertion below names a bare bool or a length, never a token, a signature or a session
+# body: pytest prints a failing operand, and the arguments of a call inside one, into a public CI
+# log. A token check binds its result to a name first.
 
 # Mode C landed after 0.1.0, and this module is the lane's floor: it must IMPORT cleanly on the
 # oldest published wheel, so the two probe legs below resolve the name at call time and skip.
@@ -47,22 +52,28 @@ def _split(raw_cookie: str) -> tuple[str, str]:
 class TestSessionCookieWireFormat:
     def test_token_is_32_alnum(self, signed_in: dict[str, str]) -> None:
         token, _ = _split(signed_in["cookie"])
-        assert len(token) == 32
-        assert token.isalnum()
+        length = len(token)
+        alphanumeric = token.isalnum()
+        assert length == 32
+        assert alphanumeric
 
     def test_signature_is_44_char_padded_standard_base64(self, signed_in: dict[str, str]) -> None:
         _, sig = _split(signed_in["cookie"])
-        assert len(sig) == 44
-        assert sig.endswith("=")
+        length = len(sig)
+        padded = sig.endswith("=")
         # Standard alphabet: decodes with the non-url alphabet, exactly 32 HMAC bytes.
-        assert len(base64.b64decode(sig, validate=True)) == 32
+        decoded = len(base64.b64decode(sig, validate=True))
+        assert length == 44
+        assert padded
+        assert decoded == 32
 
     def test_signature_is_hmac_sha256_of_token(
         self, signed_in: dict[str, str], secret: bytes
     ) -> None:
         token, sig = _split(signed_in["cookie"])
         expected = base64.b64encode(hmac.new(secret, token.encode(), hashlib.sha256).digest())
-        assert hmac.compare_digest(sig.encode(), expected)
+        signed = hmac.compare_digest(sig.encode(), expected)
+        assert signed, "the cookie's signature is not HMAC-SHA256 of its token"
 
 
 class TestGetSession:
@@ -76,13 +87,15 @@ class TestGetSession:
         assert resp.status_code == 200
         body = resp.json()
         token, _ = _split(signed_in["cookie"])
-        assert body["session"]["token"] == token
+        matching = hmac.compare_digest(body["session"]["token"], token)
+        assert matching, "get-session answered for a different session"
         assert "@" in body["user"]["email"]
 
     def test_anonymous_is_200_with_null_body_not_401(self, harness: str) -> None:
         resp = httpx.get(f"{harness}/api/auth/get-session")
         assert resp.status_code == 200
-        assert json.loads(resp.text) is None
+        answered_null = is_null_body(resp.text)
+        assert answered_null, "get-session answered a session to a request with no cookie"
 
     def test_tampered_signature_yields_null_session(
         self, harness: str, signed_in: dict[str, str]
@@ -95,7 +108,8 @@ class TestGetSession:
             cookies={SESSION_COOKIE: tampered},
         )
         assert resp.status_code == 200
-        assert json.loads(resp.text) is None
+        answered_null = is_null_body(resp.text)
+        assert answered_null, "get-session answered a session to a tampered signature"
 
 
 class TestExpiry:
@@ -114,7 +128,8 @@ class TestExpiry:
         )
         r = httpx.get(f"{harness}/api/auth/get-session", cookies={SESSION_COOKIE: raw})
         assert r.status_code == 200
-        assert json.loads(r.text) is None
+        answered_null = is_null_body(r.text)
+        assert answered_null, "get-session answered an expired session"
 
 
 class TestJwtPlugin:
@@ -196,7 +211,8 @@ class TestBearerPosture:
         )
 
         assert resp.status_code == 200
-        assert json.loads(resp.text) is None, "requireSignature: true ignores a dot-less bearer"
+        answered_null = is_null_body(resp.text)
+        assert answered_null, "requireSignature: true ignores a dot-less bearer"
 
     def test_a_manufactured_bearer_sets_a_cookie_only_in_the_default_posture(
         self, harness: str, strict_harness: str
@@ -214,11 +230,13 @@ class TestBearerPosture:
         permissive = httpx.get(f"{harness}/api/auth/get-session", headers=header)
         strict = httpx.get(f"{strict_harness}/api/auth/get-session", headers=header)
 
+        permissive_null = is_null_body(permissive.text)
+        strict_null = is_null_body(strict.text)
         assert permissive.status_code == 200
-        assert json.loads(permissive.text) is None
+        assert permissive_null, "the default posture answered a session for a manufactured bearer"
         assert "set-cookie" in permissive.headers
         assert strict.status_code == 200
-        assert json.loads(strict.text) is None
+        assert strict_null, "the strict posture answered a session for a manufactured bearer"
         assert "set-cookie" not in strict.headers
         # And the strict server does emit Set-Cookie when it has one to emit, so its absence
         # above is the posture and not a server that never sets cookies at all.
