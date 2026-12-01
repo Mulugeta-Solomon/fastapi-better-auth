@@ -31,7 +31,7 @@ COMPOSE = (
     "--profile",
     "throttled",
 )
-SERVICES = ("auth", "auth-redis", "auth-strict", "auth-throttled")
+SERVICES = ("auth", "auth-redis", "auth-strict", "auth-throttled", "auth-cookies")
 # `better-auth/package.json` is not in the package's `exports` map, so requiring it by name
 # throws; this absolute path is the file the server's own `import "better-auth"` resolves to.
 READ_VERSION = 'require("/app/node_modules/better-auth/package.json").version'

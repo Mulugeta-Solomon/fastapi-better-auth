@@ -148,3 +148,34 @@ services:
         condition: service_healthy
       auth:
         condition: service_healthy
+
+  # Production cookie posture: advanced.useSecureCookies, cookiePrefix and crossSubDomainCookies,
+  # so the session cookie is `__Secure-harness.session_token` with `Domain=harness.test`, the
+  # name a deployment over https sets. BETTER_AUTH_URL stays http like every other server's:
+  # useSecureCookies wins over the URL's scheme. Started only with --profile postures.
+  auth-cookies:
+    profiles: ["postures"]
+    build:
+      context: ./auth-server
+      args:
+        BETTER_AUTH_VERSION: ${BETTER_AUTH_VERSION:-}
+    environment:
+      DATABASE_URL: postgres://harness:harness@postgres:5432/harness
+      BETTER_AUTH_SECRET: harness-secret-do-not-use-in-production
+      BETTER_AUTH_URL: http://localhost:${HARNESS_AUTH_COOKIES_PORT:-3104}
+      PORT: "3104"
+      USE_SECURE_COOKIES: "1"
+      COOKIE_PREFIX: "harness"
+      CROSS_SUBDOMAIN_DOMAIN: "harness.test"
+    ports:
+      - "127.0.0.1:${HARNESS_AUTH_COOKIES_PORT:-3104}:3104"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3104/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      postgres:
+        condition: service_healthy
+      auth:
+        condition: service_healthy
