@@ -435,7 +435,7 @@ def leg_job_problems(job: str) -> list[str]:
     for call in calls:
         if re.search(r"(?<!\S)(-f|--file)(?!\S)", call):
             problems.append(f"overrides COMPOSE_FILE: {call}")
-        if "--profile redis --profile strict --profile throttled" not in call:
+        if "--profile redis --profile strict --profile throttled --profile postures" not in call:
             problems.append(f"leaves out a posture: {call}")
     if "continue-on-error" in job:
         problems.append("the job or a step may fail without failing the leg")
@@ -455,7 +455,7 @@ def leg_job_problems(job: str) -> list[str]:
     return problems
 
 
-START_SUFFIX = "--profile throttled up --build -d --wait"
+START_SUFFIX = "--profile postures up --build -d --wait"
 
 
 def first_step(blocks: Sequence[Sequence[str]], wanted: Callable[[str], bool]) -> int:

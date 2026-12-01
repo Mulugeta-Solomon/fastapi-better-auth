@@ -503,6 +503,36 @@ def test_an_auth_servers_origin_follows_its_host_port() -> None:
         assert f'PORT: "{container}"' in services[service], service
 
 
+DECLARED_PROFILE = re.compile(r'^\s+profiles: \["(?P<name>[a-z]+)"\]$', re.MULTILINE)
+COMPOSE_CALL = re.compile(r"^\s*(?:run: )?docker compose (?P<args>.*)$", re.MULTILINE)
+PROFILE_FLAG = re.compile(r"--profile (\S+)")
+PROFILED_FILES = (TEST, CANARY, ROOT / "CONTRIBUTING.md", ROOT / "harness" / "README.md")
+PROFILED_CALLS = 12
+"""test.yml's up, logs and down, canary.yml's two ups and two logs, CONTRIBUTING.md's up, down and
+override up, and harness/README.md's up and override up: a locator that found fewer is broken."""
+
+
+def declared_profiles() -> set[str]:
+    text = COMPOSE.read_text(encoding="utf-8")
+    return {match["name"] for match in DECLARED_PROFILE.finditer(text)}
+
+
+def test_every_harness_command_starts_every_profile_the_compose_file_declares() -> None:
+    """A posture no command starts is a server no lane tests: its live tests skip locally and fail
+    in CI, or, in a doc, a reader runs a harness that is missing one."""
+    profiles = declared_profiles()
+    calls = [
+        (path.name, call["args"])
+        for path in PROFILED_FILES
+        for call in COMPOSE_CALL.finditer(path.read_text(encoding="utf-8"))
+    ]
+
+    assert profiles, "no profile found in the compose file; this would check nothing"
+    assert len(calls) == PROFILED_CALLS, calls
+    for name, args in calls:
+        assert set(PROFILE_FLAG.findall(args)) == profiles, (name, args)
+
+
 def test_the_e2e_defaults_follow_the_compose_defaults() -> None:
     conftest = E2E_CONFTEST.read_text(encoding="utf-8")
 
