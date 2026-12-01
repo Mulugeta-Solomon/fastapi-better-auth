@@ -100,9 +100,10 @@ in CI it fails. `harness/README.md` describes each server.
 The live tests hold session cookies and tokens, and CI logs are public, so a failing live test must
 not print one.
 
-- **Bind a verdict to a bare name before you assert it.** Write `accepted = await bridge_accepts(...)`
-  and then `assert accepted`. A failing `assert bridge_accepts(verifier, cookie) == upstream` prints
-  both operands, and the arguments of the call inside them.
+- **Bind a verdict to a bare name before you assert it.** Write
+  `accepted = upstream_accepts(base, cookie, token)` and then `assert accepted`. A failing
+  `assert upstream_accepts(base, cookie, token) == expected` prints both operands, and the
+  arguments of the call inside them.
 - **Describe a response with `response_note(resp)`** from `tests/e2e/response_note.py`:
   `assert resp.status_code == 200, response_note(resp)`. It says the status and, from 400 up,
   upstream's error code, and never a body or a header. `tests/test_live_assertion_messages.py`
