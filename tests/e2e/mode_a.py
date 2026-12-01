@@ -3,7 +3,9 @@
 Only a revocation is a refusal: `SessionRevoked`, which is a session the store does not hold, a
 revoked one, or a banned user. An expired session, a bad signature or a store that fails raises,
 so none of them can pass for upstream's `null`. The verdict is a bool, so an assertion on it has
-`True` or `False` for its operand and never the cookie.
+`True` or `False` for its operand and never the cookie. Under `CI` the hook in `conftest.py` also
+drops the cookie from the argument lines of a failing test, but not from an operand line, so callers
+bind the verdict to a bare name before they assert it.
 """
 
 from __future__ import annotations

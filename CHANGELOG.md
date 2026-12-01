@@ -17,6 +17,10 @@ notes". The full release notes for each version are on the
 
 ### Project
 
+- A failing live test now prints no argument values and no locals under `CI`, and its assertion
+  messages carry a response's status and upstream's error code, never its body. Operand lines,
+  exception text and captured logs are not covered; `CONTRIBUTING.md` says how to write a live test
+  around that.
 - The live tests now cover Mode A on `secondaryStorage` when a session ends early: an admin ban,
   a session key that outlived the ban, revoking one session or every other session, a ban written
   straight to the database, and a stored session whose user is banned. Each case compares Mode A's
