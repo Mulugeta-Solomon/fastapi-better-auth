@@ -23,6 +23,7 @@ from typing import NamedTuple, Protocol, cast
 import pytest
 
 from tests.script_loader import load_script_module
+from tests.test_ci_guardrails import declared_profiles
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 COMPOSE_FILE = ROOT / "harness" / "docker-compose.yml"
@@ -115,12 +116,6 @@ def test_every_server_the_harness_builds_is_read(script: EchoScript) -> None:
     """A fifth posture added to the compose file without being read would be an unnamed leg."""
     assert "auth" in script.SERVICES
     assert auth_server_services() == frozenset(script.SERVICES)
-
-
-def declared_profiles() -> frozenset[str]:
-    """Every profile a compose service declares."""
-    text = COMPOSE_FILE.read_text(encoding="utf-8")
-    return frozenset(re.findall(r'^\s+profiles: \["([a-z]+)"\]$', text, re.MULTILINE))
 
 
 def test_the_echo_enables_every_profile_so_it_can_reach_every_server(script: EchoScript) -> None:
