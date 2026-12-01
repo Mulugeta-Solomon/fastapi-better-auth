@@ -44,6 +44,7 @@ from .conftest import (
     sign_out,
     sign_up,
 )
+from .response_note import response_note
 
 try:
     # `AdminUser` is post-0.3.0; every other name here is post-0.1.0. All of them belong under
@@ -83,7 +84,7 @@ def admin_token(harness: str) -> str:
     """The JWT upstream hands the admin's own session, straight from its own endpoint."""
     cookie = sign_in(harness, ADMIN_EMAIL, ADMIN_PASSWORD)
     response = httpx.get(f"{harness}/api/auth/token", cookies={SESSION_COOKIE: cookie})
-    assert response.status_code == 200, response.text
+    assert response.status_code == 200, response_note(response)
     token: str = response.json()["token"]
     sign_out(harness, cookie)
     return token
@@ -124,7 +125,7 @@ def impersonated(base: str) -> tuple[str, str, str]:
     target, _email = sign_up(base, "impersonated")
     admin_cookie = sign_in(base, ADMIN_EMAIL, ADMIN_PASSWORD)
     assumed = admin_post(base, "impersonate-user", {"userId": target}, admin_cookie)
-    assert assumed.status_code == 200, assumed.text
+    assert assumed.status_code == 200, response_note(assumed)
     cookie = assumed.cookies.get(SESSION_COOKIE)
     assert cookie is not None, "no session cookie on impersonate-user"
     admin_id: str = assumed.json()["session"]["impersonatedBy"]

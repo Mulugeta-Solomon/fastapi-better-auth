@@ -33,6 +33,7 @@ from tests.fakes import connection, session_app
 from tests.skips import build_predates, unimportable
 
 from .conftest import HARNESS_SECRET, PASSWORD, POSTGRES_URL, SESSION_COOKIE, headers, sign_up
+from .response_note import response_note
 from .set_cookie import SetCookie, parse_set_cookie
 
 try:
@@ -134,7 +135,7 @@ def posture_sign_in(base: str, email: str) -> list[SetCookie]:
         json={"email": email, "password": PASSWORD},
         headers=headers(base),
     )
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code == 200, response_note(resp)
     return [parse_set_cookie(header) for header in resp.headers.get_list("set-cookie")]
 
 
@@ -157,7 +158,7 @@ def posture_sign_out(base: str, value: str) -> None:
         json={},
         headers={**headers(base), **cookie_header(POSTURE_COOKIE, value)},
     )
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code == 200, response_note(resp)
 
 
 async def upstream_user_id(base: str, name: str, value: str) -> str | None:
@@ -235,7 +236,7 @@ class TestModeA:
         after = await answered(verifier, POSTURE_COOKIE, value)
         upstream_after = await upstream_user_id(cookies_harness, POSTURE_COOKIE, value)
 
-        assert before.status_code == 200, before.text
+        assert before.status_code == 200, response_note(before)
         assert before.json()["id"] == user_id
         assert upstream_after is None
         assert after.status_code == 401
@@ -260,7 +261,7 @@ class TestModeC:
             with pytest.raises(InvalidCredential) as refused:
                 await verifier.verify(credential, User)
 
-        assert before.status_code == 200, before.text
+        assert before.status_code == 200, response_note(before)
         assert before.json()["id"] == user_id
         assert after.status_code == 401
         assert NO_SESSION in refused.value.reason, "the 401 must be upstream's answer"
@@ -285,7 +286,7 @@ class TestExactlyOneName:
         posture_sign_out(cookies_harness, value)
 
         # Bare names only: a failing `assert not reads(..., value)` prints its arguments.
-        assert right.status_code == 200, right.text
+        assert right.status_code == 200, response_note(right)
         assert upstream_right == user_id
         assert not wrong_is_read
         assert wrong.status_code == 401
@@ -311,6 +312,6 @@ class TestExactlyOneName:
         real_is_read = reads(verifier, POSTURE_COOKIE, value)
         posture_sign_out(cookies_harness, value)
 
-        assert accepted.status_code == 200, accepted.text
+        assert accepted.status_code == 200, response_note(accepted)
         assert not real_is_read
         assert refused.status_code == 401

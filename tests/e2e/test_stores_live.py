@@ -38,6 +38,7 @@ from .conftest import (
     sign_out,
     sign_up,
 )
+from .response_note import response_note
 
 try:
     from fastapi_better_auth import RedisSessionStore, SqlAlchemySessionStore
@@ -194,7 +195,7 @@ class TestAdminPlugin:
             harness, "ban-user", {"userId": victim, "banReason": "conformance"}, admin
         )
 
-        assert banned.status_code == 200, banned.text
+        assert banned.status_code == 200, response_note(banned)
         record = await store.fetch_user_by_id(victim)
         assert record is not None
         assert record.banned is True
@@ -213,7 +214,7 @@ class TestAdminPlugin:
 
         assumed = admin_post(harness, "impersonate-user", {"userId": target}, admin)
 
-        assert assumed.status_code == 200, assumed.text
+        assert assumed.status_code == 200, response_note(assumed)
         cookie = assumed.cookies.get("better-auth.session_token")
         assert cookie is not None
         record = await store.fetch_session_by_token(raw_token(cookie))

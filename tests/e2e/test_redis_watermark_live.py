@@ -39,6 +39,7 @@ from .redis_sessions import (
     upstream_accepts,
     watermark_written,
 )
+from .response_note import response_note
 
 try:
     from fastapi_better_auth import RedisSessionStore
@@ -83,7 +84,7 @@ def revoke_all(base: str, cookie: str) -> None:
         cookies={SESSION_COOKIE: cookie},
         headers=headers(base),
     )
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code == 200, response_note(resp)
 
 
 class TestRevokeAllSessions:

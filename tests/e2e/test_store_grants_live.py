@@ -48,6 +48,7 @@ from .conftest import (
     sign_out,
     sign_up,
 )
+from .response_note import response_note
 from .roles import READ_BOTH, READ_SESSION_ONLY, engine_as, login_granted
 
 try:
@@ -161,7 +162,7 @@ async def test_select_on_both_tables_is_all_a_real_session_needs(
     assert record.user.id == user_id
     assert user is not None
     assert user.id == user_id
-    assert answer.status_code == 200, answer.text
+    assert answer.status_code == 200, response_note(answer)
     assert answer.json() == {"id": user_id}
     assert refusals == []
 

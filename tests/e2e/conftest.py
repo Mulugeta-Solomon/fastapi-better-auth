@@ -13,6 +13,8 @@ import pytest
 
 from tests.skips import ci_enabled, environment_gap
 
+from .response_note import response_note
+
 
 def harness_port(variable: str, default: str) -> str:
     """A host port from its HARNESS_*_PORT variable, unset or empty meaning the default.
@@ -266,7 +268,7 @@ def signed_in(harness: str) -> dict[str, str]:
         f"{harness}/api/auth/sign-in/email",
         json={"email": SEED_EMAIL, "password": SEED_PASSWORD},
     )
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code == 200, response_note(resp)
     raw = resp.cookies.get(SESSION_COOKIE)
     assert raw is not None, f"no {SESSION_COOKIE} cookie on sign-in"
     return {"cookie": raw}
@@ -294,7 +296,7 @@ def sign_in(base: str, email: str, password: str) -> str:
         json={"email": email, "password": password},
         headers=headers(base),
     )
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code == 200, response_note(resp)
     cookie = resp.cookies.get(SESSION_COOKIE)
     assert cookie is not None, f"no {SESSION_COOKIE} cookie on sign-in"
     return cookie
@@ -308,7 +310,7 @@ def sign_up(base: str, label: str) -> tuple[str, str]:
         json={"name": f"{label} user", "email": email, "password": PASSWORD},
         headers=headers(base),
     )
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code == 200, response_note(resp)
     identifier: str = resp.json()["user"]["id"]
     return identifier, email
 
@@ -320,7 +322,7 @@ def sign_out(base: str, cookie: str) -> None:
         cookies={SESSION_COOKIE: cookie},
         headers=headers(base),
     )
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code == 200, response_note(resp)
 
 
 def admin_post(base: str, path: str, body: dict[str, str], cookie: str) -> httpx.Response:

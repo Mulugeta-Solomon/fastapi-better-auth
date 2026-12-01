@@ -17,6 +17,7 @@ from fastapi_better_auth._internal.jwt_verifier import JwtVerifier
 from tests.fakes import session_app
 
 from .conftest import SESSION_COOKIE
+from .response_note import response_note
 
 pytestmark = pytest.mark.e2e
 
@@ -29,7 +30,7 @@ BEARER_DEFINITION = {"type": "http", "scheme": "bearer"}
 def live_token(harness: str, signed_in: dict[str, str]) -> str:
     """The JWT upstream hands a signed-in session, straight from its own endpoint."""
     response = httpx.get(f"{harness}/api/auth/token", cookies={SESSION_COOKIE: signed_in["cookie"]})
-    assert response.status_code == 200, response.text
+    assert response.status_code == 200, response_note(response)
     token: str = response.json()["token"]
     return token
 
@@ -43,8 +44,10 @@ async def test_a_live_token_verifies_against_the_live_key_set(
 
         session = await verifier.verify(live_token, User)
 
+    token_withheld = session.token is None  # a bare bool: an operand that failed would print it
+
     assert session.user.id
-    assert session.token is None
+    assert token_withheld
     assert session.expires_at is not None
     assert session.expires_at.tzinfo is not None
     assert session.raw["iss"] == harness
