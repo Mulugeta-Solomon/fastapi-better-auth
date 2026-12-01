@@ -41,6 +41,7 @@ from .conftest import (
     sign_up,
 )
 from .id_modes import (
+    BRIDGE_ID_COLUMNS,
     DATA_TYPES,
     NOT_CANONICAL,
     UNUSED_IDS,
@@ -240,7 +241,11 @@ class TestThePostureIsReal:
         the next test still says whether the bridge reads it as the database types it."""
         types = await stored_types(engine)
 
-        assert types.get(IMPERSONATED_BY) == IMPERSONATED_BY_TYPE
+        impersonated_by_type = types.get(IMPERSONATED_BY)
+        assert impersonated_by_type == IMPERSONATED_BY_TYPE, (
+            f"{IMPERSONATED_BY[0]}.{IMPERSONATED_BY[1]} is not text on the {id_mode_server.mode}"
+            " server: upstream's admin plugin has typed the column, an upstream change"
+        )
 
     @pytest.mark.anyio
     async def test_the_bridge_reflects_each_id_column_as_the_database_types_it(
@@ -251,7 +256,7 @@ class TestThePostureIsReal:
         bridge = await reflected_kinds(store)
         database = {column: kind_for(types.get(column)) for column in bridge}
 
-        assert len(bridge) == len(SESSION_IDS) + len(USER_IDS)
+        assert set(bridge) == BRIDGE_ID_COLUMNS
         assert bridge == database
 
 
@@ -269,12 +274,14 @@ class TestModeA:
         sign_out(base, cookie)
         after = await call(app, cookie)
 
+        sessions_seen = len(seen)
         assert before.status_code == 200, response_note(before)
         assert stored is not None, "the session is not in this server's database"
+        assert after.status_code == 401, response_note(after)
+        assert sessions_seen == 1, "the route was handed a session after sign-out, or none before"
         (session,) = seen
         assert (session.id, session.user.id) == stored
         assert session.user.id == user_id
-        assert after.status_code == 401, response_note(after)
 
     @pytest.mark.anyio
     async def test_fetch_user_by_id_finds_the_canonical_id_and_no_other_spelling(

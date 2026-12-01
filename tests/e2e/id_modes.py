@@ -31,6 +31,17 @@ UNUSED_IDS = {"serial": str(INT4_MAX), "uuid": "0f8a3c6e-5b2d-4e19-8a7c-6d1b9e4f
 Serial: the largest int4, which a serial column never reaches in a test run. Uuid: a fixed,
 lowercase, valid uuid; Postgres generates version 4 uuids at random, so any fixed one will do."""
 
+BRIDGE_ID_COLUMNS = frozenset(
+    {
+        ("session", "id"),
+        ("session", "userId"),
+        ("session", "impersonatedBy"),
+        ("user", "id"),
+    }
+)
+"""The id columns the store reads a kind for: written out here, so a column added to or dropped from
+the library's lists is a failure, not a quiet change in what the live test compares."""
+
 INTEGER_TYPES = frozenset({"smallint", "integer", "bigint"})
 UUID_TYPE = "uuid"
 TEXT_KIND = "text"
