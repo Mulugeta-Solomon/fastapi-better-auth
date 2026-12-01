@@ -91,9 +91,9 @@ published on `127.0.0.1` only. If a default port is taken on your machine, set t
 `HARNESS_*_PORT` variable (for example `HARNESS_POSTGRES_PORT`) before both commands: Compose and
 the tests read the same variables. The tests can also be pointed at other servers with
 `HARNESS_URL`, `REDIS_HARNESS_URL`, `STRICT_HARNESS_URL`, `THROTTLED_HARNESS_URL`,
-`COOKIES_HARNESS_URL`, `HARNESS_POSTGRES_URL` and `HARNESS_REDIS_URL` (defaults in `tests/e2e/conftest.py`). Locally, a
-test whose profile is not running is skipped with a reason; in CI it fails. `harness/README.md`
-describes each server.
+`COOKIES_HARNESS_URL`, `HARNESS_POSTGRES_URL` and `HARNESS_REDIS_URL` (defaults in
+`tests/e2e/conftest.py`). Locally, a test whose profile is not running is skipped with a reason;
+in CI it fails. `harness/README.md` describes each server.
 
 ## How to make a change
 

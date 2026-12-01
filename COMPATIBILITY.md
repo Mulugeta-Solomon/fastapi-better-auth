@@ -42,8 +42,8 @@ one upstream header most likely to drift — a `429` carries `X-Retry-After` and
 against a real server rather than a scripted one. The cookie posture sets the session cookie a
 deployment over https sets, `__Secure-harness.session_token` with `Domain=harness.test`, so both
 cookie modes are run against that name with `secure_cookies` at its default, and the same value
-under every other name is refused by the bridge and by the server alike. Every canary lane runs
-all five.
+under three other names (the name without `__Secure-`, and Better Auth's default name with and
+without it) is refused by the bridge and by the server alike. Every canary lane runs all five.
 
 The gating lane pins `better-auth@1.7.29`, so no change lands without passing against it. The canary
 runs the same suite twice against the matrix above — once from the repository HEAD, and once against

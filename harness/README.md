@@ -69,8 +69,9 @@ Every port is published on `127.0.0.1` only: the harness ships a fixed database 
 secret, so it must not be reachable from another machine.
 Each host port can be moved with `HARNESS_POSTGRES_PORT`, `HARNESS_REDIS_PORT`, `HARNESS_AUTH_PORT`,
 `HARNESS_AUTH_REDIS_PORT`, `HARNESS_AUTH_STRICT_PORT`, `HARNESS_AUTH_THROTTLED_PORT` or
-`HARNESS_AUTH_COOKIES_PORT`; the e2e fixtures read the same variables. The defaults sit below 32768, outside Linux's ephemeral range and
-Windows' Hyper-V-reserved dynamic range, where another process can already hold a port.
+`HARNESS_AUTH_COOKIES_PORT`; the e2e fixtures read the same variables. The defaults sit below
+32768, outside Linux's ephemeral range and Windows' Hyper-V-reserved dynamic range, where another
+process can already hold a port.
 
 Every auth container runs `auth migrate` against the same database on start, so the four optional
 ones wait for `auth` to be healthy rather than racing it.
@@ -102,10 +103,9 @@ Each is driven by environment variables `src/auth.mjs` reads, and each defaults 
   a switch that is not `1`, `true`, `yes`, `on`, `0`, `false`, `no` or `off`, stops the server at
   start. A value that parses but is wrong, or one left empty, brings up another cookie, and the
   live test that reads the cookie on sign-in fails naming the cookies it found. A
-  `Domain=harness.test` cookie is dropped by an HTTP
-  client's cookie jar on `localhost`, and a `Secure` one is never sent back over http, so
-  `tests/e2e/test_cookie_posture_live.py` reads the raw `Set-Cookie` header and sends a raw
-  `Cookie` header.
+  `Domain=harness.test` cookie is dropped by an HTTP client's cookie jar on `localhost`, and a
+  `Secure` one is never sent back over http, so `tests/e2e/test_cookie_posture_live.py` reads the
+  raw `Set-Cookie` header and sends a raw `Cookie` header.
 
 ### Secondary storage
 

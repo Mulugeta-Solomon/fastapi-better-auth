@@ -20,7 +20,7 @@ notes". The full release notes for each version are on the
 - The live tests now also run against a fifth Better Auth server with production cookie settings:
   `useSecureCookies`, a custom `cookiePrefix` and `crossSubDomainCookies`, so its session cookie
   is `__Secure-harness.session_token` with `Domain=harness.test`. Both cookie modes read it with
-  `secure_cookies` at its default, and refuse the same value under any other name. Every live
+  `secure_cookies` at its default, and refuse the same value under three other names. Every live
   server before ran upstream's default cookie settings over http. Start the harness with
   `--profile postures` as well.
 - The required uv range now starts at 0.13.7, the uv Dependabot ships. It started at 0.13.8, so
