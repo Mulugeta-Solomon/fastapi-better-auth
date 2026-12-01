@@ -102,6 +102,7 @@ where table_schema = current_schema() and table_name in ('user', 'session', 'acc
 """
 SESSION_ROW = 'select "id"::text, "userId"::text from "session" where "token" = :token'
 USER_ID = 'select "id"::text from "user" where "email" = :email'
+USER_BANNED = 'select "banned" from "user" where "email" = :email'
 
 
 @pytest.fixture
@@ -142,6 +143,13 @@ async def user_id_text(engine: AsyncEngine, email: str) -> str | None:
     async with engine.connect() as conn:
         found = (await conn.execute(text(USER_ID), {"email": email})).scalar()
     return None if found is None else str(found)
+
+
+async def row_says_banned(engine: AsyncEngine, email: str) -> bool:
+    """Whether this user's row holds `banned = true`; `False` for no row, null or false."""
+    async with engine.connect() as conn:
+        found = (await conn.execute(text(USER_BANNED), {"email": email})).scalar()
+    return found is True
 
 
 async def reflected_kinds(store: SqlAlchemySessionStore) -> dict[Column, str]:
@@ -435,13 +443,16 @@ class TestBan:
         """The ban leg that proves the bridge and not upstream: `banned` is written straight to
         the user's row, so the session row stays and the only thing that can make Mode A refuse
         the cookie is its read of `banned` on the session path, joined to a user keyed by an
-        integer or a uuid. Selected by the test's own email, so no id is quoted per mode."""
+        integer or a uuid. Selected by the test's own email, so no id is quoted per mode. The row
+        is read back first: psql exits 0 on an UPDATE that matched no row, and the bridge would
+        then be blamed for accepting a user nobody banned."""
         database = ID_MODE_DATABASES[id_mode_server.mode]
         _user_id, email, cookie = fresh_session(id_mode_server, "id-mode-row-ban")
         verifier = mode_a(store)
         accepted_before = await bridge_accepts(verifier, cookie)
         try:
             harness_sql(BAN_ROW.format(reason=BAN_REASON, email=email), database=database)
+            ban_written = await row_says_banned(engine, email)
             session_kept = await session_row_ids(engine, cookie) is not None
             accepted_after = await bridge_accepts(verifier, cookie)
         finally:
@@ -451,6 +462,7 @@ class TestBan:
                 sign_out(id_mode_server.base, cookie)
 
         assert accepted_before, "Mode A refused the cookie before the ban"
+        assert ban_written, "the UPDATE left the user's row not banned: the ban was never written"
         assert session_kept, (
             "the ban removed the session row, so this proves nothing about `banned`"
         )
