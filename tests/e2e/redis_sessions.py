@@ -29,6 +29,9 @@ putting the document back before that delete lands would test nothing at all."""
 POLL_SECONDS = 0.05
 FRESH_READ = {"disableCookieCache": "true", "disableRefresh": "true"}
 """Upstream's own read, with neither its cookie cache nor a refresh write in the way."""
+WATERMARK_KEY = "revoked-sessions-before-{user_id}"
+"""Where a server that writes a user's revocation time puts it. Spelled out here and not taken
+from the library: the name is part of what the differentials check."""
 
 
 def upstream_accepts(base: str, cookie: str, token: str) -> bool:
@@ -81,3 +84,11 @@ async def put_back(raw: aioredis.Redis, signed: Signed) -> bool:
     """Write the session's saved document back under its key; whether Redis now holds it."""
     await raw.set(signed.token, signed.document, px=signed.lifetime)
     return await raw.get(signed.token) == signed.document
+
+
+async def watermark_written(raw: aioredis.Redis, user_id: str) -> bool:
+    """Whether the running server wrote a revocation time for this user.
+
+    It pins a "both accept" verdict to a server that wrote none, with no version named: where
+    the key is there, upstream must refuse a session created before it, and the bridge with it."""
+    return bool(await raw.exists(WATERMARK_KEY.format(user_id=user_id)))

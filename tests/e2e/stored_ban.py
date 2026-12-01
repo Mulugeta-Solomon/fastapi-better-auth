@@ -19,6 +19,8 @@ from fastapi_better_auth._internal.stores.session_document import USER_KEY, pars
 SUBJECT = "the stored document"
 """What a parse warning names; never the document, which carries the session token."""
 OWNER = "document_admits"
+JSON_STRINGIFY = (",", ":")
+"""`json.dumps` separators that give `JSON.stringify`'s output: no space after either."""
 
 
 def document_admits(document: bytes) -> bool:
@@ -34,3 +36,13 @@ def document_admits(document: bytes) -> bool:
     except SessionRevoked:
         return False
     return True
+
+
+def rewritten(document: bytes, **user: Any) -> bytes:
+    """`document` re-encoded as `JSON.stringify` encodes, with `user` laid over its user half.
+
+    With no field it is the control: the same document through this encoder, so a refusal of the
+    banned copy is the ban and not the re-encoding. The session half is never touched."""
+    stored: dict[str, Any] = json.loads(document)
+    changed = {**stored, USER_KEY: {**stored[USER_KEY], **user}}
+    return json.dumps(changed, separators=JSON_STRINGIFY, ensure_ascii=False).encode()
