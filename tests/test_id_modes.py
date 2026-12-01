@@ -1,10 +1,10 @@
 """`tests/e2e/id_modes.py`, offline: the other spellings the id-mode live tests look a user up by.
 
 Each spelling must be another way of writing the *same* id, so that a store which parsed it
-leniently (`int(" 7")`, `uuid.UUID("{...}")`) would find the row: a live miss on it then proves the
-bridge refused the spelling, not that the database had no such row. The out-of-range integers are
-the other half: no int4 or int64 column holds them, so on asyncpg binding one is a driver error,
-not a miss.
+leniently (`int(" 7")`, `uuid.UUID("{...}")`) would find the row, so a live lookup that sent no
+statement for it proves the bridge refused the spelling, not that the database had no such row. The
+out-of-range integers are the other half: no int4 or int64 column holds them, and no statement is
+sent for either.
 """
 
 from __future__ import annotations
@@ -215,9 +215,11 @@ class TestOnARealStore:
         re-check rejects it, and the lookup still answers a miss. Only the statement gives it away."""
         store, log = build(**serial_schema())
         assert await store.fetch_user_by_id(SERIAL_ID) is not None
-        monkeypatch.setattr(
-            sqlalchemy_core, "bind_id", lambda _kind, candidate, *_range: int(candidate)
-        )
+
+        def parse_leniently(_kind: object, candidate: str, *_range: object) -> int:
+            return int(candidate)
+
+        monkeypatch.setattr(sqlalchemy_core, "bind_id", parse_leniently)
 
         result = await counted_lookup(store.fetch_user_by_id, log, f"0{SERIAL_ID}")
 

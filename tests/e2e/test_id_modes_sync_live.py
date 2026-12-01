@@ -20,13 +20,18 @@ from sqlalchemy import Engine, text
 from tests.skips import require_module, unimportable
 
 from .conftest import PASSWORD, IdModeServer, raw_token, sign_in, sign_out, sign_up
-from .id_modes import other_spellings
+from .id_modes import UNUSED_IDS, counted_lookup, other_spellings
 
 try:
     # Post-0.1.0 names belong under the guard: the published-wheel lane must skip, not raise.
     from fastapi_better_auth import SyncStoreAdapter
     from fastapi_better_auth._internal.stores.sql_ids import IdKind
-    from tests.stores import SYNC_DRIVER_ABSENT, SYNC_DRIVERS, sync_postgres_engine
+    from tests.stores import (
+        SYNC_DRIVER_ABSENT,
+        SYNC_DRIVERS,
+        StatementLog,
+        sync_postgres_engine,
+    )
 
     from .sync_postgres import in_thread
 except ImportError as exc:
@@ -101,24 +106,42 @@ class TestSyncDrivers:
     async def test_fetch_user_by_id_finds_the_canonical_id_and_no_other_spelling(
         self, id_mode_server: IdModeServer, engine: Engine
     ) -> None:
-        """Bound through this driver: a lenient spelling it sent would find the row. The two
-        out-of-range integers show only that the lookup does not raise here; the asyncpg module is
-        where a miss on them proves they are never sent."""
+        """Each other spelling names the same row to a lenient parser, so a miss alone would not
+        say the store refused it: the store's identity re-check would turn a found row into a miss.
+        The engine's own statement count does: no statement is sent for another spelling or an
+        out-of-range integer, and one is sent for the canonical id and for a well-formed id nobody
+        has. The statements run on worker threads; the log is read after the await."""
+        mode = id_mode_server.mode
         user_id, email = sign_up(id_mode_server.base, "id-mode-sync-lookup")
         stored = await in_thread(user_id_text, engine, email)
         assert stored is not None, "the user is not in this server's database"
         store = SyncStoreAdapter(engine=engine)
 
+        # First and unlogged: it runs the store's discovery, which sends statements of its own.
         record = await store.fetch_user_by_id(stored)
         plan = store._plan  # pyright: ignore[reportPrivateUsage]
-        misses = {
-            spelling: await store.fetch_user_by_id(spelling) is None
-            for spelling in other_spellings(id_mode_server.mode, stored)
-        }
+        log = StatementLog()
+        log.attach(engine)
+        try:
+            control = await counted_lookup(store.fetch_user_by_id, log, stored)
+            unused = await counted_lookup(store.fetch_user_by_id, log, UNUSED_IDS[mode])
+            others = {
+                spelling: await counted_lookup(store.fetch_user_by_id, log, spelling)
+                for spelling in other_spellings(mode, stored)
+            }
+        finally:
+            log.detach(engine)
 
         found = record is not None and record.id == stored and record.payload["email"] == email
         kind = None if plan is None else plan.user_id().kind.value
+        control_counted = control.found and control.sent > 0
+        unused_counted = not unused.found and unused.sent > 0
+        missed = {spelling: not result.found for spelling, result in others.items()}
+        sent = {spelling: result.sent for spelling, result in others.items()}
         assert stored == user_id
-        assert kind == EXPECTED_KINDS[id_mode_server.mode], "user.id was reflected as another kind"
+        assert kind == EXPECTED_KINDS[mode], "user.id was reflected as another kind"
         assert found, "the canonical id did not find its own user"
-        assert misses == dict.fromkeys(misses, True)
+        assert control_counted, "the canonical id, looked up again, was not found by a statement"
+        assert unused_counted, "a well-formed id nobody has was not a miss that sent a statement"
+        assert missed == dict.fromkeys(missed, True)
+        assert sent == dict.fromkeys(sent, 0)

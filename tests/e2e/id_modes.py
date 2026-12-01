@@ -3,13 +3,17 @@
 Under `advanced.database.generateId: "serial"` the migrator makes every id column `integer` (an
 int4 identity column), and under `"uuid"` Postgres's own `uuid`. `fetch_user_by_id` must find a
 user only by the id's canonical text - what Postgres's `id::text` answers - and read every other
-spelling as missing without the driver raising. `other_spellings` builds those from a real id.
+spelling as a miss for which no statement is sent. `other_spellings` builds those from a real id,
+and `counted_lookup` measures the statements a lookup sent.
 
 Standard library only, so a live module may import it above its published-wheel guard.
 `tests/test_id_modes.py` tests it offline.
 """
 
 from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Sequence
+from typing import NamedTuple, Protocol
 
 ID_MODES = ("serial", "uuid")
 DATA_TYPES = {"serial": "integer", "uuid": "uuid"}
@@ -19,9 +23,12 @@ INT4_MAX = 2**31 - 1
 INT64_MAX = 2**63 - 1
 OUT_OF_RANGE = (str(INT4_MAX + 1), str(INT64_MAX + 1))
 """Integer text no serial id column holds: one past int4, the column's type, and one past int64.
-asyncpg refuses to bind either to an int4 or uuid column, so a miss on asyncpg proves it was never
-sent. The synchronous drivers are not known to refuse, so on them a miss shows only that the lookup
-does not raise."""
+No statement is sent for either."""
+
+UNUSED_IDS = {"serial": str(INT4_MAX), "uuid": "0f8a3c6e-5b2d-4e19-8a7c-6d1b9e4f2a35"}
+"""A well-formed id no row holds, per mode: a lookup of it is a miss that does send a statement.
+Serial: the largest int4, which a serial column never reaches in a test run. Uuid: a fixed,
+lowercase, valid uuid; Postgres generates version 4 uuids at random, so any fixed one will do."""
 
 INTEGER_TYPES = frozenset({"smallint", "integer", "bigint"})
 UUID_TYPE = "uuid"
@@ -56,3 +63,26 @@ def kind_for(data_type: str | None) -> str | None:
     if data_type == UUID_TYPE:
         return UUID_TYPE
     return TEXT_KIND
+
+
+class StatementCount(Protocol):
+    """A log of the statements an engine sent. Only its length is read, never a statement."""
+
+    @property
+    def statements(self) -> Sequence[str]: ...
+
+
+class Lookup(NamedTuple):
+    """A lookup's verdict and the number of statements it sent: plain values, no row, no bind."""
+
+    found: bool
+    sent: int
+
+
+async def counted_lookup(
+    fetch: Callable[[str], Awaitable[object | None]], log: StatementCount, spelling: str
+) -> Lookup:
+    """Look `spelling` up and count the statements `log` gained while it ran."""
+    before = len(log.statements)
+    record = await fetch(spelling)
+    return Lookup(found=record is not None, sent=len(log.statements) - before)

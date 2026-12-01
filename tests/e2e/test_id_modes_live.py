@@ -40,7 +40,13 @@ from .conftest import (
     sign_out,
     sign_up,
 )
-from .id_modes import DATA_TYPES, kind_for, other_spellings
+from .id_modes import (
+    DATA_TYPES,
+    UNUSED_IDS,
+    counted_lookup,
+    kind_for,
+    other_spellings,
+)
 from .response_note import response_note
 
 try:
@@ -54,6 +60,7 @@ try:
     )
     from fastapi_better_auth._internal.stores.sqlalchemy_core import SESSION_IDS, USER_IDS
     from tests.fakes import connection
+    from tests.stores import StatementLog
 
     from .mode_a import bridge_accepts
 except ImportError as exc:
@@ -269,22 +276,41 @@ class TestModeA:
     async def test_fetch_user_by_id_finds_the_canonical_id_and_no_other_spelling(
         self, id_mode_server: IdModeServer, engine: AsyncEngine, store: SqlAlchemySessionStore
     ) -> None:
-        """Each other spelling names the same row to a lenient parser, and binding it to an int4
-        or uuid column raises in asyncpg: a miss proves the store never sent it."""
+        """Each other spelling names the same row to a lenient parser, so a miss alone would not
+        say the store refused it: a lookup that parsed it would find the row and the store's
+        identity re-check would turn that into a miss too. The engine's own statement count does:
+        no statement is sent for another spelling or an out-of-range integer, and one is sent for
+        the canonical id and for a well-formed id nobody has."""
+        mode = id_mode_server.mode
         user_id, email = sign_up(id_mode_server.base, "id-mode-lookup")
         stored = await user_id_text(engine, email)
         assert stored is not None, "the user is not in this server's database"
 
+        # First and unlogged: it runs the store's discovery, which sends statements of its own.
         record = await store.fetch_user_by_id(stored)
-        misses = {
-            spelling: await store.fetch_user_by_id(spelling) is None
-            for spelling in other_spellings(id_mode_server.mode, stored)
-        }
+        log = StatementLog()
+        log.attach(engine)
+        try:
+            control = await counted_lookup(store.fetch_user_by_id, log, stored)
+            unused = await counted_lookup(store.fetch_user_by_id, log, UNUSED_IDS[mode])
+            others = {
+                spelling: await counted_lookup(store.fetch_user_by_id, log, spelling)
+                for spelling in other_spellings(mode, stored)
+            }
+        finally:
+            log.detach(engine)
 
         found = record is not None and record.id == stored and record.payload["email"] == email
+        control_counted = control.found and control.sent > 0
+        unused_counted = not unused.found and unused.sent > 0
+        missed = {spelling: not result.found for spelling, result in others.items()}
+        sent = {spelling: result.sent for spelling, result in others.items()}
         assert stored == user_id
         assert found, "the canonical id did not find its own user"
-        assert misses == dict.fromkeys(misses, True)
+        assert control_counted, "the canonical id, looked up again, was not found by a statement"
+        assert unused_counted, "a well-formed id nobody has was not a miss that sent a statement"
+        assert missed == dict.fromkeys(missed, True)
+        assert sent == dict.fromkeys(sent, 0)
 
 
 class TestModeC:
