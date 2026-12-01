@@ -5,6 +5,11 @@ leniently (`int(" 7")`, `uuid.UUID("{...}")`) would find the row, so a live look
 statement for it proves the bridge refused the spelling, not that the database had no such row. The
 out-of-range integers are the other half: no int4 or int64 column holds them, and no statement is
 sent for either.
+
+The library's private names are imported below with no guard, on purpose. The live modules import
+the same names inside a guard that reads a missing library name as "this build predates the
+feature" and skips the module on every leg, so a rename nobody noticed would skip them for good.
+Imported here, in the unit lane, it is a collection error instead.
 """
 
 from __future__ import annotations
@@ -17,7 +22,10 @@ from typing import Any
 import pytest
 
 from fastapi_better_auth._internal.stores import sqlalchemy_core
+from fastapi_better_auth._internal.stores.sql_ids import IdKind
+from fastapi_better_auth._internal.stores.sqlalchemy_core import SESSION_IDS, USER_IDS
 from tests.e2e.id_modes import (
+    BRIDGE_ID_COLUMNS,
     DATA_TYPES,
     ID_MODES,
     INT4_MAX,
@@ -299,3 +307,15 @@ def test_a_uuid_that_is_not_lowercase_hyphenated_text_is_not_canonical(value: ob
 def test_an_unknown_mode_is_refused_by_is_canonical() -> None:
     with pytest.raises(ValueError, match="not an id mode"):
         is_canonical("text", SERIAL_ID)
+
+
+def test_kind_for_answers_only_the_bridges_kinds_one_per_family() -> None:
+    families = ("integer", "uuid", "text")
+
+    assert {kind_for(family) for family in families} == {kind.value for kind in IdKind}
+
+
+def test_the_live_modules_name_exactly_the_id_columns_the_store_reads_a_kind_for() -> None:
+    named = {("session", name) for name in SESSION_IDS} | {("user", name) for name in USER_IDS}
+
+    assert named == BRIDGE_ID_COLUMNS
