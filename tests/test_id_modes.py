@@ -9,19 +9,28 @@ not a miss.
 
 from __future__ import annotations
 
+import pathlib
 import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any
 
 import pytest
 
+from fastapi_better_auth._internal.stores import sqlalchemy_core
 from tests.e2e.id_modes import (
     DATA_TYPES,
     ID_MODES,
     INT4_MAX,
     INT64_MAX,
     OUT_OF_RANGE,
+    UNUSED_IDS,
+    Lookup,
+    counted_lookup,
     kind_for,
     other_spellings,
 )
+from tests.stores import FLAVOURS, StoreFixture
+from tests.test_sqlalchemy_store_ids import serial_schema
 
 SERIAL_ID = "7"
 UUID_ID = "3f2b8c4e-9a1d-4c7e-8b5f-0d6e2a9c1b7f"
@@ -100,3 +109,117 @@ def test_a_reported_data_type_maps_to_the_kind_the_bridge_names_it(
     """The bridge's own kinds (`IdKind` values): integer and uuid by family, everything else text.
     A column the database does not report has no kind, so it cannot pass for text."""
     assert kind_for(data_type) == kind
+
+
+class FakeLog:
+    """What `counted_lookup` reads of a statement log: a list of statements, nothing else."""
+
+    def __init__(self, statements: int = 0) -> None:
+        self.statements = ["SELECT 1"] * statements
+
+
+def fetch_sending(log: FakeLog, statements: int, answer: object) -> Callable[[str], Awaitable[Any]]:
+    async def fetch(_spelling: str) -> object:
+        log.statements.extend(["SELECT 1"] * statements)
+        return answer
+
+    return fetch
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+@pytest.mark.anyio
+async def test_a_lookup_counts_only_the_statements_sent_during_it() -> None:
+    log = FakeLog(statements=3)
+
+    result = await counted_lookup(fetch_sending(log, 2, object()), log, SERIAL_ID)
+
+    assert result == Lookup(found=True, sent=2)
+
+
+@pytest.mark.anyio
+async def test_a_miss_that_sent_nothing_is_a_miss_with_zero_statements() -> None:
+    log = FakeLog()
+
+    result = await counted_lookup(fetch_sending(log, 0, None), log, SERIAL_ID)
+
+    assert result == Lookup(found=False, sent=0)
+
+
+@pytest.mark.anyio
+async def test_a_miss_that_sent_a_query_is_told_from_one_that_did_not() -> None:
+    log = FakeLog()
+
+    result = await counted_lookup(fetch_sending(log, 1, None), log, SERIAL_ID)
+
+    assert result == Lookup(found=False, sent=1)
+
+
+@pytest.mark.parametrize("mode", ID_MODES)
+def test_the_id_nobody_has_is_a_well_formed_id(mode: str) -> None:
+    """A control that was refused before any statement would show zero sent, and the live test
+    would then say nothing about the lookups it is compared with."""
+    unused = UNUSED_IDS[mode]
+
+    assert other_spellings(mode, unused)
+    if mode == "serial":
+        assert unused == str(INT4_MAX)
+    else:
+        assert str(uuid.UUID(unused)) == unused
+
+
+@pytest.fixture(params=FLAVOURS)
+def flavour(request: pytest.FixtureRequest) -> str:
+    kind = request.param
+    assert isinstance(kind, str)
+    return kind
+
+
+@pytest.fixture
+async def build(tmp_path: pathlib.Path, flavour: str) -> AsyncIterator[StoreFixture]:
+    fixture = StoreFixture(tmp_path, flavour)
+    yield fixture
+    await fixture.aclose()
+
+
+class TestOnARealStore:
+    """The count on SQLite's engines, both flavours. SQLite's integer range is int64, so only the
+    int64 overflow is refused here; the Postgres int4 bound is the live lane's."""
+
+    @pytest.mark.anyio
+    async def test_a_refused_spelling_sends_nothing_and_a_well_formed_miss_sends_a_query(
+        self, build: StoreFixture
+    ) -> None:
+        store, log = build(**serial_schema())
+        assert await store.fetch_user_by_id(SERIAL_ID) is not None
+
+        control = await counted_lookup(store.fetch_user_by_id, log, SERIAL_ID)
+        unused = await counted_lookup(store.fetch_user_by_id, log, UNUSED_IDS["serial"])
+        refused = {
+            spelling: await counted_lookup(store.fetch_user_by_id, log, spelling)
+            for spelling in (*lenient_spellings("serial", SERIAL_ID), OUT_OF_RANGE[1])
+        }
+
+        assert control.found and control.sent > 0
+        assert not unused.found and unused.sent > 0
+        assert refused == dict.fromkeys(refused, Lookup(found=False, sent=0))
+
+    @pytest.mark.anyio
+    async def test_a_bind_that_parsed_leniently_is_caught_by_the_count_not_the_miss(
+        self, build: StoreFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The regression the count exists for: `int("07")` finds row 7, the store's identity
+        re-check rejects it, and the lookup still answers a miss. Only the statement gives it away."""
+        store, log = build(**serial_schema())
+        assert await store.fetch_user_by_id(SERIAL_ID) is not None
+        monkeypatch.setattr(
+            sqlalchemy_core, "bind_id", lambda _kind, candidate, *_range: int(candidate)
+        )
+
+        result = await counted_lookup(store.fetch_user_by_id, log, f"0{SERIAL_ID}")
+
+        assert not result.found
+        assert result.sent > 0
