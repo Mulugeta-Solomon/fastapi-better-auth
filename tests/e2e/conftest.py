@@ -225,11 +225,12 @@ def harness_sql(sql: str, *, database: str = DEFAULT_DATABASE) -> None:
         )
 
 
-def _reachable(url: str, *, label: str, profile: str | None = None) -> str:
+def _reachable(url: str, *, label: str, profile: str | None = None, note: str = "") -> str:
     """Skip locally when a harness posture is down; fail in CI, where a silent skip is worse.
 
     The message names the posture and the exception's type, never the URL, which an operator
-    may have set to one carrying credentials."""
+    may have set to one carrying credentials. `note` follows the start command in the CI failure's
+    text; `environment_gap` puts nothing of `provide` in a local skip."""
     try:
         resp = httpx.get(f"{url}/healthz", timeout=5)
         resp.raise_for_status()
@@ -237,7 +238,10 @@ def _reachable(url: str, *, label: str, profile: str | None = None) -> str:
         flag = "" if profile is None else f" --profile {profile}"
         environment_gap(
             f"{label} harness not reachable at its /healthz ({type(exc).__name__})",
-            provide=f"start it with docker compose -f harness/docker-compose.yml{flag} up -d --wait",
+            provide=(
+                f"start it with docker compose -f harness/docker-compose.yml{flag} up -d --wait"
+                + (f"; {note}" if note else "")
+            ),
         )
     return url
 
@@ -295,6 +299,26 @@ def cookies_harness() -> str:
     return _reachable(COOKIES_HARNESS_URL, label="cookie-posture", profile="postures")
 
 
+LEFT_OVER_VOLUME_NOTE = (
+    "if the Postgres volume predates the serial and uuid databases, take the harness down with"
+    " down -v first"
+)
+"""A Postgres volume made before `harness/postgres/databases.sql` existed never runs it, so these
+two servers cannot start and the start command alone does not help. No compose command in it:
+`PROFILED_CALLS` in `tests/test_ci_guardrails.py` counts them."""
+ID_MODE_HARNESS = {
+    "serial": (SERIAL_HARNESS_URL, "serial-id"),
+    "uuid": (UUID_HARNESS_URL, "uuid-id"),
+}
+"""Each id mode's server: its base URL and the label its failure message carries."""
+
+
+def _id_mode_reachable(mode: str) -> str:
+    """The base URL of an id-mode server once its /healthz has answered; both fixtures run this."""
+    url, label = ID_MODE_HARNESS[mode]
+    return _reachable(url, label=label, profile="postures", note=LEFT_OVER_VOLUME_NOTE)
+
+
 @pytest.fixture(scope="session")
 def serial_harness() -> str:
     """Database-generated serial ids: `docker compose --profile postures up -d --wait`.
@@ -302,7 +326,7 @@ def serial_harness() -> str:
     `advanced: { database: { generateId: "serial" } }`, on the `harness_serial` database, so every
     id column is an integer. Its store URL is `SERIAL_POSTGRES_URL`.
     """
-    return _reachable(SERIAL_HARNESS_URL, label="serial-id", profile="postures")
+    return _id_mode_reachable("serial")
 
 
 @pytest.fixture(scope="session")
@@ -312,7 +336,7 @@ def uuid_harness() -> str:
     `advanced: { database: { generateId: "uuid" } }`, on the `harness_uuid` database, so every id
     column is Postgres's `uuid`. Its store URL is `UUID_POSTGRES_URL`.
     """
-    return _reachable(UUID_HARNESS_URL, label="uuid-id", profile="postures")
+    return _id_mode_reachable("uuid")
 
 
 @dataclass(frozen=True)
