@@ -2,7 +2,7 @@
 
 A session body carries the session token, and a failing `assert json.loads(resp.text) is None`
 prints the body it parsed into the CI log of a public repository. Callers bind this bool to a bare
-name and assert that, so a failure prints `False` and nothing else.
+name and assert that, so the failing operand is `False` and not the body.
 
 Standard library only: `test_conformance` imports it and must import cleanly on the 0.1.0 wheel.
 """

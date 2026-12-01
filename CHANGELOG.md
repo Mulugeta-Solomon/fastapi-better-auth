@@ -18,9 +18,10 @@ notes". The full release notes for each version are on the
 ### Project
 
 - The live tests now cover Mode A on `secondaryStorage` when a session ends early: an admin ban,
-  a session key that outlived the ban, revoking one session or every other session, and a ban
-  written straight to the database. Each case compares Mode A's answer through `RedisSessionStore`
-  with Better Auth's own `get-session`.
+  a session key that outlived the ban, revoking one session or every other session, a ban written
+  straight to the database, and a stored session whose user is banned. Each case compares Mode A's
+  answer through `RedisSessionStore` with Better Auth's own `get-session`, except the last, which
+  Better Auth does not check.
 - The live tests now also run against a fifth Better Auth server with production cookie settings:
   `useSecureCookies`, a custom `cookiePrefix` and `crossSubDomainCookies`, so its session cookie
   is `__Secure-harness.session_token` with `Domain=harness.test`. Both cookie modes read it with

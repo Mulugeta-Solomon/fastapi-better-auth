@@ -156,7 +156,10 @@ What moved that this library reads or depends on:
   release 0.7.0 of this library, and was run live against 1.7.27 and 1.7.28
   (`tests/e2e/test_redis_watermark_live.py`). For an admin ban,
   `tests/e2e/test_redis_revoke_ban_live.py` puts back a session key the ban deleted and requires
-  `RedisSessionStore` and Better Auth's own `get-session` to give the same answer.
+  `RedisSessionStore` and Better Auth's own `get-session` to give the same answer: a refusal
+  where the running server wrote the key, an acceptance where it wrote none. Both tests read
+  whether the key is there; neither names a version, so a Better Auth that stopped writing the
+  key would pass them as an older one does.
 - **Cookie signing kept its behaviour.** The peer package `better-call` moved from `1.4.0` to
   `1.4.6`, and every cookie-mode leg ran green against 1.7.28 (run 45535204980).
 
@@ -263,8 +266,9 @@ with SQLAlchemy 2.0.24 and 2.1.9). See
   from better-auth 1.7.16, the key `revoked-sessions-before-<userId>` (a time in milliseconds,
   as digits). The first three are asserted against a running better-auth in the conformance lane, in
   both of its topologies. The fourth is asserted, after "revoke all sessions" and after an admin
-  ban, wherever the running version writes it: the gating lane's 1.7.29, and the canary's 1.7.28,
-  1.7.29 and `latest` legs. 1.7.1, 1.7.5 and 1.7.6 do not write it.
+  ban, wherever the running server has written it: a session key put back there must be refused
+  by Better Auth and by this library alike. That is the gating lane's 1.7.29, and the canary's
+  1.7.28, 1.7.29 and `latest` legs. 1.7.1, 1.7.5 and 1.7.6 do not write it.
 - **Mode C (remote get-session)** couples to *less*, and the honest word for it is "less", never
   "format-independent". It is **tested against better-auth 1.7.29**, which canary run 46204074780
   ran green on **2026-11-28** as `latest`, across all four harness postures. Its dependencies are

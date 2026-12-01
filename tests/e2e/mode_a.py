@@ -2,8 +2,8 @@
 
 Only a revocation is a refusal: `SessionRevoked`, which is a session the store does not hold, a
 revoked one, or a banned user. An expired session, a bad signature or a store that fails raises,
-so none of them can pass for upstream's `null`. The verdict is a bool and the cookie stays in this
-frame, so a failing assertion on it prints `False` and nothing a log should not hold.
+so none of them can pass for upstream's `null`. The verdict is a bool, so an assertion on it has
+`True` or `False` for its operand and never the cookie.
 """
 
 from __future__ import annotations
