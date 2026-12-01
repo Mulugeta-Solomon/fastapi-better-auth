@@ -6,11 +6,12 @@ import pathlib
 import secrets
 import subprocess
 import urllib.parse
+from collections.abc import Generator
 
 import httpx
 import pytest
 
-from tests.skips import environment_gap
+from tests.skips import ci_enabled, environment_gap
 
 
 def harness_port(variable: str, default: str) -> str:
@@ -98,6 +99,41 @@ START_THE_HARNESS = (
     "start it with docker compose -f harness/docker-compose.yml up -d --wait, with the docker CLI"
     " on PATH"
 )
+
+
+PRINTS_VALUES = frozenset({"auto", "long"})
+"""The traceback styles that print the arguments of a frame. `short`, `line`, `native` and `no`
+print none."""
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item, call: pytest.CallInfo[None]
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """Under `CI`, render a failing live test without argument values or locals.
+
+    Live fixtures and helpers hold session cookies and tokens, and a CI log is public: pytest's
+    default style prints the arguments of a failing test's first and last frame, `-l` prints every
+    local, and both would carry one. The two options are set for the moment the report is built and
+    put back after, so the test's own state and a developer's terminal are untouched. This conftest
+    only reaches tests under `tests/e2e/`. `tests/test_live_tracebacks.py` and
+    `tests/e2e/test_traceback_hygiene.py` prove it, on the pinned pytest and on the canary's.
+
+    It does NOT cover assertion operand lines, assertion messages, exception text, captured log
+    sections, or `--full-trace`, which pytest renders in the long style whatever `--tb` says.
+    Those stay the test's own job: bind a verdict to a bare bool before asserting, and describe a
+    response with `response_note`. Nothing here may use more than pytest 8.0 has.
+    """
+    option = item.config.option
+    style, showlocals = option.tbstyle, option.showlocals
+    if ci_enabled():
+        if style in PRINTS_VALUES:
+            option.tbstyle = "short"
+        option.showlocals = False
+    try:
+        return (yield)
+    finally:
+        option.tbstyle, option.showlocals = style, showlocals
 
 
 def first_stderr_line(stderr: bytes) -> str:
