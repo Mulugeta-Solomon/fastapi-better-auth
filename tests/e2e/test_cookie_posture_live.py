@@ -144,7 +144,7 @@ def the_posture_cookie(cookies: list[SetCookie]) -> SetCookie:
     return found[0]
 
 
-def signed_in(base: str, label: str) -> tuple[str, str]:
+def fresh_session(base: str, label: str) -> tuple[str, str]:
     """A user nobody else's test shares, signed in here: its id, and the cookie value as set."""
     user_id, email = sign_up(base, label)
     return user_id, the_posture_cookie(posture_sign_in(base, email)).value
@@ -227,7 +227,7 @@ class TestModeA:
         self, cookies_harness: str, engine: AsyncEngine
     ) -> None:
         """`secure_cookies` is left at its default: the bridge's default meets a real server."""
-        user_id, value = signed_in(cookies_harness, "posture-mode-a")
+        user_id, value = fresh_session(cookies_harness, "posture-mode-a")
         verifier = cookie_verifier(engine, cookie_name=COOKIE_NAME)
 
         before = await answered(verifier, POSTURE_COOKIE, value)
@@ -248,7 +248,7 @@ class TestModeC:
     ) -> None:
         """Mode C forwards the cookie under the name the browser sent; upstream reads only this
         one, so an acceptance here is upstream's own answer for the production name."""
-        user_id, value = signed_in(cookies_harness, "posture-mode-c")
+        user_id, value = fresh_session(cookies_harness, "posture-mode-c")
 
         async with HttpxTransport() as transport:
             verifier = remote_verifier(cookies_harness, transport, cookie_name=COOKIE_NAME)
@@ -274,7 +274,7 @@ class TestExactlyOneName:
     ) -> None:
         """The same live value: accepted under the server's name (the control), and refused under
         each other name by the verifier configured for this server and by upstream itself."""
-        user_id, value = signed_in(cookies_harness, "posture-wrong-name")
+        user_id, value = fresh_session(cookies_harness, "posture-wrong-name")
         verifier = build_verifier(cookie_name=COOKIE_NAME)
 
         right = await answered(verifier, POSTURE_COOKIE, value)
@@ -302,7 +302,7 @@ class TestExactlyOneName:
     ) -> None:
         """The reverse: `secure_cookies=False` reads only `harness.session_token`, and the default
         `cookie_name` reads only `__Secure-better-auth.session_token`. Neither is this server's."""
-        _, value = signed_in(cookies_harness, "posture-other-name")
+        _, value = fresh_session(cookies_harness, "posture-other-name")
         control = build_verifier(cookie_name=COOKIE_NAME)
         verifier = build_verifier(**options)
 
