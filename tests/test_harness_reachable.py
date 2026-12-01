@@ -129,7 +129,27 @@ def test_the_left_over_volume_note_adds_no_compose_command(
     assert message.count("docker compose") == 1
 
 
-def test_a_note_follows_the_start_command(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("mode", conftest.ID_MODE_DATABASES)
+def test_locally_the_skip_of_an_id_mode_server_carries_the_same_advice(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """A left-over volume is a developer's machine, never CI's fresh one, and a skip shows nothing
+    of the start command: the advice has to be in the skip's own text."""
+    monkeypatch.delenv("CI", raising=False)
+
+    outcome = outcome_of(lambda: conftest._id_mode_reachable(mode))  # pyright: ignore[reportPrivateUsage]
+
+    assert isinstance(outcome, skips.Skipped)
+    assert f"{mode}-id harness not reachable" in str(outcome)
+    assert LEFT_OVER_VOLUME in str(outcome)
+    assert FIRST_START_ADVICE in str(outcome)
+    assert "docker compose" not in str(outcome)
+
+
+def test_a_note_follows_the_posture_and_comes_before_the_start_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read in order, the failure says to take the harness down first and then how to start it."""
     monkeypatch.setenv("CI", "true")
 
     message = gap_message(
@@ -138,7 +158,8 @@ def test_a_note_follows_the_start_command(monkeypatch: pytest.MonkeyPatch) -> No
         )
     )
 
-    assert message.endswith("up -d --wait; mind the gap")
+    assert "(ConnectError); mind the gap; start it with" in message
+    assert message.endswith("up -d --wait")
 
 
 @pytest.mark.parametrize(
