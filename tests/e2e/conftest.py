@@ -116,26 +116,27 @@ def pytest_runtest_makereport(
 
     Live fixtures and helpers hold session cookies and tokens, and a CI log is public: pytest's
     default style prints the arguments of a failing test's first and last frame, `-l` prints every
-    local, and both would carry one. The two options are set for the moment the report is built and
-    put back after, so the test's own state and a developer's terminal are untouched. This conftest
-    only reaches tests under `tests/e2e/`. `tests/test_live_tracebacks.py` and
+    local, `--full-trace` prints the arguments of every frame whatever `--tb` says, and each would
+    carry one. The three options are set for the moment the report is built and put back after, so
+    a test outside `tests/e2e/` in the same run and a developer's terminal are untouched. This
+    conftest only reaches tests under `tests/e2e/`. `tests/test_live_tracebacks.py` and
     `tests/e2e/test_traceback_hygiene.py` prove it, on the pinned pytest and on the canary's.
 
-    It does NOT cover assertion operand lines, assertion messages, exception text, captured log
-    sections, or `--full-trace`, which pytest renders in the long style whatever `--tb` says.
-    Those stay the test's own job: bind a verdict to a bare bool before asserting, and describe a
-    response with `response_note`. Nothing here may use more than pytest 8.0 has.
+    It does NOT cover assertion operand lines, assertion messages, exception text or captured log
+    sections. Those stay the test's own job: bind a verdict to a bare bool before asserting, and
+    describe a response with `response_note`. Nothing here may use more than pytest 8.0 has.
     """
     option = item.config.option
-    style, showlocals = option.tbstyle, option.showlocals
+    style, showlocals, fulltrace = option.tbstyle, option.showlocals, option.fulltrace
     if ci_enabled():
         if style in PRINTS_VALUES:
             option.tbstyle = "short"
         option.showlocals = False
+        option.fulltrace = False
     try:
         return (yield)
     finally:
-        option.tbstyle, option.showlocals = style, showlocals
+        option.tbstyle, option.showlocals, option.fulltrace = style, showlocals, fulltrace
 
 
 def first_stderr_line(stderr: bytes) -> str:
