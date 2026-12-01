@@ -96,7 +96,9 @@ def anyio_backend() -> str:
 
 @pytest.fixture
 async def engine(id_mode_server: IdModeServer) -> AsyncIterator[AsyncEngine]:
-    built = create_async_engine(id_mode_server.store_url)
+    """`hide_parameters`: a statement here binds a session token, and a failing one would carry
+    its parameters in the error's text."""
+    built = create_async_engine(id_mode_server.store_url, hide_parameters=True)
     yield built
     await built.dispose()
 
@@ -369,6 +371,9 @@ class TestBan:
         assert accepted_before, "Mode A refused the cookie before the ban"
         assert banned.status_code == 200, response_note(banned)
         assert record is not None, "the banned user is not found by its id"
-        assert record.banned is True
-        assert record.payload.get("banReason") == BAN_REASON
+        # Bare names: a failing `record.payload.get(...)` would print the whole stored row.
+        is_banned = record.banned
+        reason = record.payload.get("banReason")
+        assert is_banned is True
+        assert reason == BAN_REASON
         assert not accepted_after, "Mode A accepted a banned user's cookie"

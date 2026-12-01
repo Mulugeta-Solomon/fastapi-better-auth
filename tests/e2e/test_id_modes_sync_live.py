@@ -52,8 +52,10 @@ def driver(request: pytest.FixtureRequest) -> str:
 
 @pytest.fixture
 def engine(id_mode_server: IdModeServer, driver: str) -> Iterator[Engine]:
-    """The id-mode server's database through `driver`; its harness fixture has answered first."""
-    built = sync_postgres_engine(driver, id_mode_server.store_url)
+    """The id-mode server's database through `driver`; its harness fixture has answered first.
+    `hide_parameters`: a statement here binds a session token, and a failing one would carry its
+    parameters in the error's text."""
+    built = sync_postgres_engine(driver, id_mode_server.store_url, hide_parameters=True)
     yield built
     built.dispose()
 
