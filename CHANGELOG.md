@@ -19,8 +19,9 @@ notes". The full release notes for each version are on the
 
 - The live tests now also run against two Better Auth servers whose database generates the ids,
   `generateId: "serial"` and `"uuid"`, so native Postgres `integer` and `uuid` id columns are
-  tested: the SQL stores on `asyncpg`, `psycopg` and `psycopg2`, Mode C, impersonation and a ban.
-  Secondary storage with those ids is not covered.
+  tested: the SQL stores on `asyncpg`, `psycopg` and `psycopg2`, Mode C, impersonation, and bans: a
+  ban is read by the user's id after the admin plugin's route, and Mode A refuses a banned user
+  whose session still exists. Secondary storage with those ids is not covered.
 - A failing live test now prints no argument values and no locals under `CI`, and its assertion
   messages carry a response's status and upstream's error code, never its body. Operand lines,
   exception text and captured logs are not covered; `CONTRIBUTING.md` says how to write a live test

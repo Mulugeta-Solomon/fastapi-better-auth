@@ -349,11 +349,12 @@ are `integer`, and under `"uuid"` Postgres's `uuid`. Under both, `session.impers
 
 - the column types, and that the store reads each id column as the type the database reports;
 - `SqlAlchemySessionStore` on `asyncpg`, behind a FastAPI route, until sign-out;
-- `fetch_user_by_id` on the canonical id, and on other spellings and out-of-range integers, which
-  are misses;
+- `fetch_user_by_id` on the canonical id, which is found, and on other spellings and out-of-range
+  integers, which are misses for which no statement is sent;
 - the same reads through `SyncStoreAdapter` on `psycopg` and on `psycopg2`;
 - Mode C, whose ids are strings equal to Mode A's;
 - an impersonated session, in Mode A and Mode C;
-- a ban through the admin plugin's route.
+- a ban through the admin plugin's route, read by the user's id, and a ban written to the user's
+  row, which Mode A refuses while the user's session still exists.
 
 Not tested live: `secondaryStorage` with serial or uuid ids, and any database but Postgres.
