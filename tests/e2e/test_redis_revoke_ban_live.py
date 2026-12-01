@@ -33,8 +33,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from fastapi_better_auth import SessionRevoked, SharedSecret, User
-from tests.fakes import connection
+from fastapi_better_auth import SharedSecret
 from tests.skips import build_predates, unimportable
 
 from .conftest import (
@@ -59,6 +58,7 @@ try:
     # installs the last release, and one unguarded post-release import kills the lane.
     from fastapi_better_auth import CookieVerifier, CsrfDisabled, RedisSessionStore
 
+    from .mode_a import bridge_accepts
     from .stored_ban import document_admits
 except ImportError as exc:
     unimportable(
@@ -129,24 +129,6 @@ def admin(redis_harness: str) -> Iterator[str]:
         yield cookie
     finally:
         sign_out(redis_harness, cookie)
-
-
-async def bridge_accepts(verifier: CookieVerifier, cookie: str) -> bool:
-    """Whether Mode A accepts this cookie.
-
-    Only `SessionRevoked` counts as a refusal: a missing or revoked session, or a banned user. Any
-    other error propagates, so an outage or a bad signature never passes for a revocation."""
-    credential = verifier.extract(connection(cookie=f"{SESSION_COOKIE}={cookie}"))
-    assert credential is not None, "the verifier did not read the session cookie"
-    try:
-        await verifier.verify(credential, User)
-    except SessionRevoked:
-        return False
-    return True
-
-
-def verdict(accepts: bool) -> str:
-    return "accepts" if accepts else "refuses"
 
 
 def ban(base: str, user_id: str, admin: str) -> None:
@@ -238,8 +220,8 @@ class TestAdminBan:
         assert bridge_before, "the control: the bridge refused the session before any ban"
         assert upstream_before, "the control: upstream refused the session before any ban"
         assert bridge == upstream, (
-            f"upstream {verdict(upstream)} the surviving session and the"
-            f" bridge {verdict(bridge)} it"
+            f"upstream {'accepts' if upstream else 'refuses'} the surviving session and the"
+            f" bridge {'accepts' if bridge else 'refuses'} it"
         )
         assert caplog.records == [], [entry.getMessage() for entry in caplog.records]
 

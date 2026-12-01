@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import urllib.parse
+from typing import Any
 
 import pytest
 
@@ -34,7 +35,7 @@ def cookie(secret: bytes = b"") -> str:
     return urllib.parse.quote(signed(CAPTURED_TOKEN, secret))
 
 
-def store_with(**session: object) -> FakeStore:
+def store_with(**session: Any) -> FakeStore:
     return FakeStore(sessions={CAPTURED_TOKEN: stored_session(CAPTURED_TOKEN, **session)})
 
 
