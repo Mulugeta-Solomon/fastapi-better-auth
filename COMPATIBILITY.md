@@ -6,9 +6,9 @@ that runs in CI; nothing appears here because it is expected to work.
 ## Better Auth
 
 The server this library bridges to. The conformance suite runs against real Better Auth servers
-(Hono/Node, Postgres, Redis) started from `harness/docker-compose.yml` — five of them, because three
-of the behaviours this library documents are *server postures* rather than server versions, and a
-posture asserted in only one direction is not asserted at all.
+(Hono/Node, Postgres, Redis) started from `harness/docker-compose.yml` — seven of them, because
+several of the behaviours this library documents depend on how the server is configured rather
+than on its version, and a posture asserted in only one direction is not asserted at all.
 
 | better-auth | Lane | When | Last green on the published wheel |
 |---|---|---|---|
@@ -45,7 +45,11 @@ against a real server rather than a scripted one. The cookie posture sets the se
 deployment over https sets, `__Secure-harness.session_token` with `Domain=harness.test`, so both
 cookie modes are run against that name with `secure_cookies` at its default, and the same value
 under three other names (the name without `__Secure-`, and Better Auth's default name with and
-without it) is refused by the bridge and by the server alike. Every canary lane runs all five.
+without it) is refused by the bridge and by the server alike. The two id-mode servers let the
+database generate ids, `generateId: "serial"` and `"uuid"`, each on a database of its own, so the
+SQL stores (on `asyncpg`, `psycopg` and `psycopg2`) and both cookie modes run against native
+Postgres `integer` and `uuid` id columns; secondary storage with those ids is not covered. Every
+canary lane runs all seven.
 
 The gating lane pins `better-auth@1.7.29`, so no change lands without passing against it. The canary
 runs the same suite twice against the matrix above — once from the repository HEAD, and once against
@@ -60,7 +64,7 @@ after the run before it; beyond that, and for a scheduled run GitHub never start
 is the backstop. If the check itself cannot be answered, the sweep runs anyway rather than assuming
 upstream stood still. The check reads when a version was published, not when a tag moved, so a tag
 moved to a version published before that point, with no new publish, is not seen until the weekly
-sweep. Before any test runs, every leg reads the better-auth version each of its five harness
+sweep. Before any test runs, every leg reads the better-auth version each of its seven harness
 servers actually imports and writes it to the run's summary; a leg named for a concrete version
 fails if the servers run anything else, so the leg's name is always what it tested. A failing
 version on `main` opens an issue in this repository automatically, named for the artifact that
@@ -168,7 +172,7 @@ What moved that this library reads or depends on:
 ## Backend lines
 
 The live job runs once per backend line: a Postgres major and a Redis major.minor, because Redis
-minors add features. Each leg runs the whole live suite, all five server postures, and the
+minors add features. Each leg runs the whole live suite, all seven servers, and the
 required check `e2e conformance + combined coverage` passes only when every leg passed.
 
 | Line | Postgres | Redis | Compose files | Job | When |

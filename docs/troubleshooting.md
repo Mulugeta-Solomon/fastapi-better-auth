@@ -101,8 +101,9 @@ carries the token.
 ## SQL store: every request is `401`, and ids are integers or uuids
 
 Releases up to 0.6.0 read only text ids. With `advanced.database.generateId: "serial"` or
-`"uuid"`, every valid session read as unusable. Release 0.7.0 reads them: upgrade, and see
-[Session stores](stores.md#integer-and-uuid-ids).
+`"uuid"`, every valid session read as unusable. Release 0.7.0 reads them: upgrade. Both modes are
+tested against a live Postgres, on `asyncpg`, `psycopg` and `psycopg2`; see
+[Session stores](stores.md#integer-and-uuid-ids) for what is covered and what is not.
 
 ## Redis store: a signed-in user is `401` after "revoke all sessions" or a ban
 

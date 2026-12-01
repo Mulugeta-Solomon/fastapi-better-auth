@@ -342,5 +342,18 @@ Better Auth can let the database generate ids (`advanced.database.generateId: "s
   `"07"`, `" 7"` or upper-case hex is a miss, and no query runs.
 
 Text ids, Better Auth's default, are read exactly as before. Integer ids and uuids stored as text
-are tested on SQLite. The live Postgres lane uses text ids, so native Postgres `serial` and `uuid`
-columns are not yet tested against a live database.
+are tested on SQLite. Native Postgres ids are tested against live Better Auth servers that run
+`generateId: "serial"` and `"uuid"`, each on a database of its own. Under `"serial"` the id columns
+are `integer`, and under `"uuid"` Postgres's `uuid`. Under both, `session.impersonatedBy` stays
+`text`, so one session row holds two kinds of id. The live tests cover:
+
+- the column types, and that the store reads each id column as the type the database reports;
+- `SqlAlchemySessionStore` on `asyncpg`, behind a FastAPI route, until sign-out;
+- `fetch_user_by_id` on the canonical id, and on other spellings and out-of-range integers, which
+  are misses;
+- the same reads through `SyncStoreAdapter` on `psycopg` and on `psycopg2`;
+- Mode C, whose ids are strings equal to Mode A's;
+- an impersonated session, in Mode A and Mode C;
+- a ban through the admin plugin's route.
+
+Not tested live: `secondaryStorage` with serial or uuid ids, and any database but Postgres.

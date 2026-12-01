@@ -62,19 +62,22 @@ schema](../docs/better-auth-server.md#who-owns-the-database-schema) for the rule
 | `auth-strict` | 3102 | `--profile strict`: `bearer({ requireSignature: true })` |
 | `auth-throttled` | 3103 | `--profile throttled`: a real rate limit on `/get-session` (3 per 10 s) |
 | `auth-cookies` | 3104 | `--profile postures`: production cookie settings, so the session cookie is `__Secure-harness.session_token` with `Domain=harness.test` |
-| `postgres` | 15432 | Exposed for vector capture and session manipulation in tests |
+| `auth-serial` | 3105 | `--profile postures`: `generateId: "serial"`, on the `harness_serial` database, so every id column is an integer |
+| `auth-uuid` | 3106 | `--profile postures`: `generateId: "uuid"`, on the `harness_uuid` database, so every id column is Postgres's `uuid` |
+| `postgres` | 15432 | Exposed for vector capture and session manipulation in tests; holds the `harness`, `harness_serial` and `harness_uuid` databases |
 | `redis` | 16379 | Used only by the `redis` profile |
 
 Every port is published on `127.0.0.1` only: the harness ships a fixed database password and auth
 secret, so it must not be reachable from another machine.
 Each host port can be moved with `HARNESS_POSTGRES_PORT`, `HARNESS_REDIS_PORT`, `HARNESS_AUTH_PORT`,
-`HARNESS_AUTH_REDIS_PORT`, `HARNESS_AUTH_STRICT_PORT`, `HARNESS_AUTH_THROTTLED_PORT` or
-`HARNESS_AUTH_COOKIES_PORT`; the e2e fixtures read the same variables. The defaults sit below
-32768, outside Linux's ephemeral range and Windows' Hyper-V-reserved dynamic range, where another
-process can already hold a port.
+`HARNESS_AUTH_REDIS_PORT`, `HARNESS_AUTH_STRICT_PORT`, `HARNESS_AUTH_THROTTLED_PORT`,
+`HARNESS_AUTH_COOKIES_PORT`, `HARNESS_AUTH_SERIAL_PORT` or `HARNESS_AUTH_UUID_PORT`; the e2e
+fixtures read the same variables. The defaults sit below 32768, outside Linux's ephemeral range and
+Windows' Hyper-V-reserved dynamic range, where another process can already hold a port.
 
-Every auth container runs `auth migrate` against the same database on start, so the four optional
-ones wait for `auth` to be healthy rather than racing it.
+Every auth container runs `auth migrate` on start. The five text-id servers share the `harness`
+database, so the four optional ones wait for `auth` to be healthy rather than racing it. The two
+id-mode servers each migrate a database of their own, so they wait only for Postgres.
 
 ### The three postures
 
@@ -106,6 +109,30 @@ Each is driven by environment variables `src/auth.mjs` reads, and each defaults 
   `Domain=harness.test` cookie is dropped by an HTTP client's cookie jar on `localhost`, and a
   `Secure` one is never sent back over http, so `tests/e2e/test_cookie_posture_live.py` reads the
   raw `Set-Cookie` header and sends a raw `Cookie` header.
+
+### The id modes
+
+`GENERATE_ID=serial` or `GENERATE_ID=uuid` → `advanced: { database: { generateId } }`, so the
+database generates every id and `auth migrate` types the id columns to match: `integer` (an
+identity column) under `serial`, and Postgres's `uuid` under `uuid`. Unset or empty leaves the
+option out and keeps upstream's random text ids. Any other value stops the server at start, so a
+typo cannot bring up a text-id server that the id-mode tests would pass for the wrong reason.
+
+`auth-serial` and `auth-uuid` cannot share the `harness` database, whose id columns are text, so
+each migrates one of its own. `postgres/databases.sql` creates `harness_serial` and `harness_uuid`.
+The Postgres image runs it from `/docker-entrypoint-initdb.d/` once, on an empty data directory. A
+Postgres volume left over from before this file existed has neither database: take the harness
+down once with `down -v` (the teardown command in CONTRIBUTING.md, every profile included) before
+the next `up`. While the image runs its init files, a temporary server listens on its Unix socket
+only, so the Postgres healthcheck asks over TCP (`pg_isready -h 127.0.0.1`): it answers only once
+the real server is up, and the init file has run by then. The healthcheck also names
+`harness_uuid`, the last database the file creates, but `pg_isready` does not check that a named
+database exists. The TCP address is what waits for the databases.
+
+The e2e fixtures are `serial_harness` and `uuid_harness` (`SERIAL_HARNESS_URL`,
+`UUID_HARNESS_URL`), and the stores read `HARNESS_SERIAL_POSTGRES_URL` and
+`HARNESS_UUID_POSTGRES_URL`. No server combines an id mode with secondary storage, so that pairing
+is not tested.
 
 ### Secondary storage
 
