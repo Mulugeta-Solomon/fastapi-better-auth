@@ -7,6 +7,8 @@ import secrets
 import subprocess
 import urllib.parse
 from collections.abc import Generator
+from dataclasses import dataclass, field
+from typing import cast
 
 import httpx
 import pytest
@@ -311,6 +313,34 @@ def uuid_harness() -> str:
     column is Postgres's `uuid`. Its store URL is `UUID_POSTGRES_URL`.
     """
     return _reachable(UUID_HARNESS_URL, label="uuid-id", profile="postures")
+
+
+@dataclass(frozen=True)
+class IdModeServer:
+    """One id-mode server: its mode, its base URL once its /healthz answered, and its store's URL.
+
+    The URL stays out of the repr: an operator may set it to one carrying real credentials."""
+
+    mode: str
+    base: str
+    store_url: str = field(repr=False)
+
+
+ID_MODE_SERVERS = {
+    "serial": ("serial_harness", SERIAL_POSTGRES_URL),
+    "uuid": ("uuid_harness", UUID_POSTGRES_URL),
+}
+"""Each id mode's harness fixture, and the URL of the database that server migrates."""
+
+
+@pytest.fixture(params=tuple(ID_MODE_SERVERS), ids=tuple(ID_MODE_SERVERS))
+def id_mode_server(request: pytest.FixtureRequest) -> IdModeServer:
+    """Each id-mode server in turn. Its harness fixture runs first, so a test that takes this one
+    reaches no database while that server is down."""
+    mode = cast("str", request.param)
+    fixture, store_url = ID_MODE_SERVERS[mode]
+    base = cast("str", request.getfixturevalue(fixture))
+    return IdModeServer(mode, base, store_url)
 
 
 @pytest.fixture(scope="session")
