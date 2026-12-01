@@ -229,19 +229,18 @@ def _reachable(url: str, *, label: str, profile: str | None = None, note: str = 
     """Skip locally when a harness posture is down; fail in CI, where a silent skip is worse.
 
     The message names the posture and the exception's type, never the URL, which an operator
-    may have set to one carrying credentials. `note` follows the start command in the CI failure's
-    text; `environment_gap` puts nothing of `provide` in a local skip."""
+    may have set to one carrying credentials. `note` follows the posture, in the local skip and in
+    the CI failure alike: `environment_gap` puts nothing of `provide` in a skip, and a note is for
+    a developer's machine."""
     try:
         resp = httpx.get(f"{url}/healthz", timeout=5)
         resp.raise_for_status()
     except Exception as exc:  # noqa: BLE001 - any failure means that posture is down
         flag = "" if profile is None else f" --profile {profile}"
+        gap = f"{label} harness not reachable at its /healthz ({type(exc).__name__})"
         environment_gap(
-            f"{label} harness not reachable at its /healthz ({type(exc).__name__})",
-            provide=(
-                f"start it with docker compose -f harness/docker-compose.yml{flag} up -d --wait"
-                + (f"; {note}" if note else "")
-            ),
+            f"{gap}; {note}" if note else gap,
+            provide=f"start it with docker compose -f harness/docker-compose.yml{flag} up -d --wait",
         )
     return url
 
@@ -304,8 +303,9 @@ LEFT_OVER_VOLUME_NOTE = (
     " down -v first"
 )
 """A Postgres volume made before `harness/postgres/databases.sql` existed never runs it, so these
-two servers cannot start and the start command alone does not help. No compose command in it:
-`PROFILED_CALLS` in `tests/test_ci_guardrails.py` counts them."""
+two servers cannot start and the start command alone does not help. It is in the skip a developer
+sees, where that volume lives, and in the CI failure. No compose command in it: `PROFILED_CALLS`
+in `tests/test_ci_guardrails.py` counts them."""
 ID_MODE_HARNESS = {
     "serial": (SERIAL_HARNESS_URL, "serial-id"),
     "uuid": (UUID_HARNESS_URL, "uuid-id"),
