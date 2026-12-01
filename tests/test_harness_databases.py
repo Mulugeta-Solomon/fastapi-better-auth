@@ -27,6 +27,10 @@ DEFAULT_DATABASE = "harness"
 ID_MODE_SERVERS = {"auth-serial": "serial", "auth-uuid": "uuid"}
 """Each id-mode server, and the `generateId` it runs with."""
 PROFILE = 'profiles: ["postures"]'
+HEALTHCHECK = 'test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U harness"]'
+"""The whole command, closing quote included, so an added option fails here."""
+MARKER = "made-up-store-password"
+STORE_URL = f"postgresql+asyncpg://operator:{MARKER}@db.invalid:5432/harness_serial"
 
 CREATE = re.compile(r"CREATE DATABASE (?P<name>[a-z_]+);")
 DATABASE_URL = re.compile(
@@ -67,12 +71,25 @@ def test_postgres_mounts_the_init_file_read_only_into_the_init_directory() -> No
     assert INIT_MOUNT in postgres
 
 
-def test_the_healthcheck_asks_the_real_server_over_tcp_naming_the_last_database() -> None:
+def test_the_healthcheck_asks_the_real_server_over_tcp() -> None:
     """`-h 127.0.0.1` is what waits for the init file: the image's temporary server, which runs it,
-    listens on no TCP address. `pg_isready` does not check that the named database exists."""
+    listens on no TCP address. No `-d`: `pg_isready` does not check that a named database exists,
+    so naming one would only look like a check."""
     postgres = compose_services()["postgres"]
 
-    assert f"pg_isready -h 127.0.0.1 -U harness -d {created_databases()[-1]}" in postgres
+    assert HEALTHCHECK in postgres
+
+
+def test_an_id_mode_servers_repr_leaves_its_store_url_out() -> None:
+    """pytest prints a failing test's arguments, and an operator may point the store URL at a
+    database with real credentials."""
+    server = conftest.IdModeServer("serial", "http://127.0.0.1:1", STORE_URL)
+
+    shown = repr(server)
+
+    assert server.store_url == STORE_URL
+    assert "serial" in shown
+    assert MARKER not in shown
 
 
 def test_each_id_mode_server_migrates_its_own_database_with_its_own_mode() -> None:
