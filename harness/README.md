@@ -98,9 +98,11 @@ Each is driven by environment variables `src/auth.mjs` reads, and each defaults 
   `__Secure-harness.session_token` with `Secure`, `HttpOnly`, `Path=/`, `SameSite=Lax` and
   `Domain=harness.test`: the name and scope of a deployment over https with its own prefix and one
   cookie across subdomains. `BETTER_AUTH_URL` stays http, because `useSecureCookies` wins over the
-  URL's scheme. A variable that is set but unusable (blank, or a switch that is not `1`, `true`,
-  `yes`, `on`, `0`, `false`, `no` or `off`) stops the server at start, so a typo cannot bring up
-  the default posture under this name. A `Domain=harness.test` cookie is dropped by an HTTP
+  URL's scheme. An unset or empty variable leaves its option out. One that is only whitespace, or
+  a switch that is not `1`, `true`, `yes`, `on`, `0`, `false`, `no` or `off`, stops the server at
+  start. A value that parses but is wrong, or one left empty, brings up another cookie, and the
+  live test that reads the cookie on sign-in fails naming the cookies it found. A
+  `Domain=harness.test` cookie is dropped by an HTTP
   client's cookie jar on `localhost`, and a `Secure` one is never sent back over http, so
   `tests/e2e/test_cookie_posture_live.py` reads the raw `Set-Cookie` header and sends a raw
   `Cookie` header.

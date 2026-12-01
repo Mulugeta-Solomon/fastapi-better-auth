@@ -20,9 +20,10 @@ const rateLimit = Number.isInteger(getSessionMax) && getSessionMax > 0
   : null;
 
 // The cookie posture (:3104). Each variable sets one upstream `advanced` option, and with none
-// set there is no `advanced` key at all, so the other servers keep upstream's defaults. A value
-// that is set but unusable throws here, at load, so that container never turns healthy: upstream
-// itself would quietly fall back to the default cookie for a blank prefix or domain.
+// set there is no `advanced` key at all, so the other servers keep upstream's defaults. Unset or
+// empty leaves an option out. Whitespace only, or a switch that is not one of the words below,
+// throws here at load, so that container never turns healthy. A value that parses but is wrong
+// is caught by the live test that reads the cookie the server sets.
 const SWITCH = new Map([
   ["1", true], ["true", true], ["yes", true], ["on", true],
   ["0", false], ["false", false], ["no", false], ["off", false],

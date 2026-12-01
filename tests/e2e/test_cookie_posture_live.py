@@ -195,8 +195,8 @@ def reads(verifier: PostureVerifier, name: str, value: str) -> bool:
 
 
 class TestThePostureIsReal:
-    """Without this, a server that silently started on upstream's defaults would pass every other
-    test here for the wrong reason: the bridge configured for the plain name would read it."""
+    """The only test here that reads the cookie's attributes, and that sign-in sets no other
+    session-token name beside it. Every other test only finds the cookie by its name."""
 
     def test_sign_in_sets_only_the_production_cookie_with_its_five_attributes(
         self, cookies_harness: str
@@ -233,10 +233,11 @@ class TestModeA:
         before = await answered(verifier, POSTURE_COOKIE, value)
         posture_sign_out(cookies_harness, value)
         after = await answered(verifier, POSTURE_COOKIE, value)
+        upstream_after = await upstream_user_id(cookies_harness, POSTURE_COOKIE, value)
 
         assert before.status_code == 200, before.text
         assert before.json()["id"] == user_id
-        assert await upstream_user_id(cookies_harness, POSTURE_COOKIE, value) is None
+        assert upstream_after is None
         assert after.status_code == 401
 
 
@@ -278,13 +279,15 @@ class TestExactlyOneName:
 
         right = await answered(verifier, POSTURE_COOKIE, value)
         wrong = await answered(verifier, wrong_name, value)
+        wrong_is_read = reads(verifier, wrong_name, value)
         upstream_right = await upstream_user_id(cookies_harness, POSTURE_COOKIE, value)
         upstream_wrong = await upstream_user_id(cookies_harness, wrong_name, value)
         posture_sign_out(cookies_harness, value)
 
+        # Bare names only: a failing `assert not reads(..., value)` prints its arguments.
         assert right.status_code == 200, right.text
         assert upstream_right == user_id
-        assert not reads(verifier, wrong_name, value)
+        assert not wrong_is_read
         assert wrong.status_code == 401
         assert upstream_wrong is None
 
@@ -305,8 +308,9 @@ class TestExactlyOneName:
 
         accepted = await answered(control, POSTURE_COOKIE, value)
         refused = await answered(verifier, POSTURE_COOKIE, value)
+        real_is_read = reads(verifier, POSTURE_COOKIE, value)
         posture_sign_out(cookies_harness, value)
 
         assert accepted.status_code == 200, accepted.text
-        assert not reads(verifier, POSTURE_COOKIE, value)
+        assert not real_is_read
         assert refused.status_code == 401
