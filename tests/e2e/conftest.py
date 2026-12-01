@@ -32,6 +32,8 @@ AUTH_REDIS_PORT = harness_port("HARNESS_AUTH_REDIS_PORT", "3101")
 AUTH_STRICT_PORT = harness_port("HARNESS_AUTH_STRICT_PORT", "3102")
 AUTH_THROTTLED_PORT = harness_port("HARNESS_AUTH_THROTTLED_PORT", "3103")
 AUTH_COOKIES_PORT = harness_port("HARNESS_AUTH_COOKIES_PORT", "3104")
+AUTH_SERIAL_PORT = harness_port("HARNESS_AUTH_SERIAL_PORT", "3105")
+AUTH_UUID_PORT = harness_port("HARNESS_AUTH_UUID_PORT", "3106")
 POSTGRES_PORT = harness_port("HARNESS_POSTGRES_PORT", "15432")
 REDIS_PORT = harness_port("HARNESS_REDIS_PORT", "16379")
 
@@ -42,15 +44,30 @@ THROTTLED_HARNESS_URL = os.environ.get(
     "THROTTLED_HARNESS_URL", f"http://localhost:{AUTH_THROTTLED_PORT}"
 )
 COOKIES_HARNESS_URL = os.environ.get("COOKIES_HARNESS_URL", f"http://localhost:{AUTH_COOKIES_PORT}")
+SERIAL_HARNESS_URL = os.environ.get("SERIAL_HARNESS_URL", f"http://localhost:{AUTH_SERIAL_PORT}")
+UUID_HARNESS_URL = os.environ.get("UUID_HARNESS_URL", f"http://localhost:{AUTH_UUID_PORT}")
 HARNESS_SECRET = os.environ.get("HARNESS_SECRET", "harness-secret-do-not-use-in-production")
 SEED_EMAIL = os.environ.get("SEED_EMAIL", "seed@example.com")
 SEED_PASSWORD = os.environ.get("SEED_PASSWORD", "seed-password-123")
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@example.com")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "admin-password-123")
 
-POSTGRES_URL = os.environ.get(
-    "HARNESS_POSTGRES_URL",
-    f"postgresql+asyncpg://harness:harness@localhost:{POSTGRES_PORT}/harness",
+
+def postgres_url(database: str) -> str:
+    """The asyncpg URL of one database on the harness's Postgres, at its published port."""
+    return f"postgresql+asyncpg://harness:harness@localhost:{POSTGRES_PORT}/{database}"
+
+
+DEFAULT_DATABASE = "harness"
+ID_MODE_DATABASES = {"serial": "harness_serial", "uuid": "harness_uuid"}
+"""The database each id-mode server migrates: `harness/postgres/databases.sql` creates them."""
+
+POSTGRES_URL = os.environ.get("HARNESS_POSTGRES_URL", postgres_url(DEFAULT_DATABASE))
+SERIAL_POSTGRES_URL = os.environ.get(
+    "HARNESS_SERIAL_POSTGRES_URL", postgres_url(ID_MODE_DATABASES["serial"])
+)
+UUID_POSTGRES_URL = os.environ.get(
+    "HARNESS_UUID_POSTGRES_URL", postgres_url(ID_MODE_DATABASES["uuid"])
 )
 REDIS_URL = os.environ.get("HARNESS_REDIS_URL", f"redis://localhost:{REDIS_PORT}/0")
 
@@ -257,6 +274,26 @@ def cookies_harness() -> str:
     is `__Secure-harness.session_token` with `Domain=harness.test`.
     """
     return _reachable(COOKIES_HARNESS_URL, label="cookie-posture", profile="postures")
+
+
+@pytest.fixture(scope="session")
+def serial_harness() -> str:
+    """Database-generated serial ids: `docker compose --profile postures up -d --wait`.
+
+    `advanced: { database: { generateId: "serial" } }`, on the `harness_serial` database, so every
+    id column is an integer. Its store URL is `SERIAL_POSTGRES_URL`.
+    """
+    return _reachable(SERIAL_HARNESS_URL, label="serial-id", profile="postures")
+
+
+@pytest.fixture(scope="session")
+def uuid_harness() -> str:
+    """Database-generated uuids: `docker compose --profile postures up -d --wait`.
+
+    `advanced: { database: { generateId: "uuid" } }`, on the `harness_uuid` database, so every id
+    column is Postgres's `uuid`. Its store URL is `UUID_POSTGRES_URL`.
+    """
+    return _reachable(UUID_HARNESS_URL, label="uuid-id", profile="postures")
 
 
 @pytest.fixture(scope="session")

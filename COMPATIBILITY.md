@@ -17,6 +17,8 @@ posture asserted in only one direction is not asserted at all.
 | 1.7.29 with `bearer({ requireSignature: true })` | conformance (strict posture), gating | every pull request, and every push to `main` | — (HEAD only) |
 | 1.7.29 with `rateLimit: { enabled: true, customRules: { "/get-session": { window: 10, max: 3 } } }` | conformance (throttled posture), gating | every pull request, and every push to `main` | — (HEAD only) |
 | 1.7.29 with `advanced: { useSecureCookies: true, cookiePrefix: "harness", crossSubDomainCookies: { enabled: true, domain: "harness.test" } }` | conformance (cookie posture), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.29 with `advanced: { database: { generateId: "serial" } }` | conformance (serial ids), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.29 with `advanced: { database: { generateId: "uuid" } }` | conformance (uuid ids), gating | every pull request, and every push to `main` | — (HEAD only) |
 | 1.6.30 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46366887889) |
 | 1.7.1 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46366887889) |
 | 1.7.5 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46366887889) |
