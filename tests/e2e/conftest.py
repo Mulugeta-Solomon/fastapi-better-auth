@@ -6,11 +6,14 @@ import pathlib
 import secrets
 import subprocess
 import urllib.parse
+from collections.abc import Generator
 
 import httpx
 import pytest
 
-from tests.skips import environment_gap
+from tests.skips import ci_enabled, environment_gap
+
+from .response_note import response_note
 
 
 def harness_port(variable: str, default: str) -> str:
@@ -98,6 +101,44 @@ START_THE_HARNESS = (
     "start it with docker compose -f harness/docker-compose.yml up -d --wait, with the docker CLI"
     " on PATH"
 )
+
+
+PRINTS_VALUES = frozenset({"auto", "long"})
+"""The traceback styles that print the arguments of a frame. `short`, `line`, `native` and `no`
+print none."""
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item, call: pytest.CallInfo[None]
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """Under `CI`, render a failing live test without argument values or locals.
+
+    Live fixtures and helpers hold session cookies and tokens, and a CI log is public: pytest's
+    default style prints the arguments of a failing test's first and last frame, `-l` prints every
+    local, `--full-trace` prints the arguments of every frame whatever `--tb` says, and each would
+    carry one. The three options are set for the moment the report is built and put back after, so
+    a test outside `tests/e2e/` in the same run and a developer's terminal are untouched. This
+    conftest only reaches tests under `tests/e2e/`. `tests/test_live_tracebacks.py` and
+    `tests/e2e/test_traceback_hygiene.py` prove it, on the pinned pytest and on the canary's.
+
+    It does NOT cover assertion operand lines, assertion messages, exception text or captured log
+    sections. Those stay the test's own job: bind a verdict to a bare bool before asserting, and
+    describe a response with `response_note`. `CI` is read as each report is built, so a live test
+    must not unset it. Nothing here may use more than pytest 8.0 has: the declared-floors unit job
+    runs the proof on it.
+    """
+    option = item.config.option
+    style, showlocals, fulltrace = option.tbstyle, option.showlocals, option.fulltrace
+    if ci_enabled():
+        if style in PRINTS_VALUES:
+            option.tbstyle = "short"
+        option.showlocals = False
+        option.fulltrace = False
+    try:
+        return (yield)
+    finally:
+        option.tbstyle, option.showlocals, option.fulltrace = style, showlocals, fulltrace
 
 
 def first_stderr_line(stderr: bytes) -> str:
@@ -230,7 +271,7 @@ def signed_in(harness: str) -> dict[str, str]:
         f"{harness}/api/auth/sign-in/email",
         json={"email": SEED_EMAIL, "password": SEED_PASSWORD},
     )
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code == 200, response_note(resp)
     raw = resp.cookies.get(SESSION_COOKIE)
     assert raw is not None, f"no {SESSION_COOKIE} cookie on sign-in"
     return {"cookie": raw}
@@ -258,7 +299,7 @@ def sign_in(base: str, email: str, password: str) -> str:
         json={"email": email, "password": password},
         headers=headers(base),
     )
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code == 200, response_note(resp)
     cookie = resp.cookies.get(SESSION_COOKIE)
     assert cookie is not None, f"no {SESSION_COOKIE} cookie on sign-in"
     return cookie
@@ -272,7 +313,7 @@ def sign_up(base: str, label: str) -> tuple[str, str]:
         json={"name": f"{label} user", "email": email, "password": PASSWORD},
         headers=headers(base),
     )
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code == 200, response_note(resp)
     identifier: str = resp.json()["user"]["id"]
     return identifier, email
 
@@ -284,7 +325,7 @@ def sign_out(base: str, cookie: str) -> None:
         cookies={SESSION_COOKIE: cookie},
         headers=headers(base),
     )
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code == 200, response_note(resp)
 
 
 def admin_post(base: str, path: str, body: dict[str, str], cookie: str) -> httpx.Response:

@@ -4,7 +4,10 @@
 server, then ask upstream's `get-session` and the bridge about the same session. These are the
 pieces both use. Each verdict and check comes back as a bool, never as a body, a document or a
 token: pytest prints a failing operand, and the arguments of a call inside one, into a public CI
-log, so callers bind these to a bare name before they assert.
+log, so callers bind these to a bare name before they assert. Under `CI` the hook in `conftest.py`
+keeps the arguments of a failing test's own frames (`cookie`, `token`) out of the log too, but it
+does not reach an operand, an assertion message or exception text; a message describes a response
+with `response_note`.
 
 No library name is imported here, so a module that imports this above its own guard still
 imports on the published wheel.

@@ -77,6 +77,7 @@ from .conftest import (
     sign_up,
 )
 from .cookie_scheme import cookie_scheme
+from .response_note import response_note
 
 try:
     # Every name Mode C added after 0.1.0 belongs in here, not above: the canary's
@@ -232,7 +233,7 @@ async def fetch(url: str, **request: Any) -> httpx.Response:
 async def upstream_user_id(base: str, cookie: str) -> str:
     """Who upstream says this cookie is, read straight off the server, for the equality check."""
     resp = await fetch(f"{base}/api/auth/get-session", headers=cookie_header(cookie))
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code == 200, response_note(resp)
     identifier: str = resp.json()["user"]["id"]
     return identifier
 
@@ -250,7 +251,7 @@ class TestLiveSession:
             authorized = await drive(app, headers=cookie_header(cookie))
             anonymous = await drive(app)
 
-        assert authorized.status_code == 200, authorized.text
+        assert authorized.status_code == 200, response_note(authorized)
         assert authorized.json()["id"] == expected
         assert anonymous.status_code == 401
         sign_out(topology, cookie)
@@ -270,7 +271,7 @@ class TestLiveSession:
             after = await drive(app, headers=cookie_header(cookie))
             refusal = await refused_with(verifier, cookie)
 
-        assert before.status_code == 200, before.text
+        assert before.status_code == 200, response_note(before)
         assert after.status_code == 401
         assert isinstance(refusal, InvalidCredential), refusal
         assert NO_SESSION in refusal.reason, "the 401 must be upstream's answer, not an outage"
@@ -351,10 +352,10 @@ class TestZeroOutbound:
             blocked = counting.calls
             same_site = await post(app, allowed, cookie)
 
-        assert cross_site.status_code == 403, cross_site.text
+        assert cross_site.status_code == 403, response_note(cross_site)
         assert cross_site.json() == {"detail": "Forbidden"}
         assert blocked == 0, "a cross-site request must never reach get-session"
-        assert same_site.status_code == 200, same_site.text
+        assert same_site.status_code == 200, response_note(same_site)
         sign_out(harness, cookie)
 
     @pytest.mark.anyio
@@ -385,7 +386,7 @@ class TestZeroOutbound:
 
         assert refused.status_code == 401
         assert after_refusal == probed, "a non-octet cookie must never reach get-session"
-        assert accepted.status_code == 200, accepted.text
+        assert accepted.status_code == 200, response_note(accepted)
         assert counting.calls == probed + 1
         sign_out(harness, cookie)
 
@@ -417,7 +418,7 @@ class TestUpstreamState:
             after = await drive(app, headers=cookie_header(cookie))
             refusal = await refused_with(verifier, cookie)
 
-        assert before.status_code == 200, before.text
+        assert before.status_code == 200, response_note(before)
         assert after.status_code == 401
         assert isinstance(refusal, InvalidCredential), refusal
         assert NO_SESSION in refusal.reason, "the 401 must be upstream's answer, not an outage"
@@ -458,7 +459,7 @@ class TestUpstreamState:
                 f"""UPDATE "user" SET banned = false, "banReason" = NULL WHERE id = '{victim}'"""
             )
 
-        assert before.status_code == 200, before.text
+        assert before.status_code == 200, response_note(before)
         assert banned_upstream, "upstream should still answer a session, with banned: true"
         assert after.status_code == 401
         assert "banned" in refusal.value.reason
@@ -498,9 +499,9 @@ class TestUpstreamState:
             )
             sign_out(redis_harness, admin)
 
-        assert before.status_code == 200, before.text
+        assert before.status_code == 200, response_note(before)
         assert invisible.status_code == 200, "a database ban does not reach secondary storage"
-        assert banned.status_code == 200, banned.text
+        assert banned.status_code == 200, response_note(banned)
         assert after.status_code == 401
 
 
@@ -524,7 +525,7 @@ class TestComposition:
     async def test_bearer_alone_cookie_alone_and_both_at_once(self, harness: str) -> None:
         cookie = sign_in(harness, SEED_EMAIL, SEED_PASSWORD)
         issued = await fetch(f"{harness}/api/auth/token", headers=cookie_header(cookie))
-        assert issued.status_code == 200, issued.text
+        assert issued.status_code == 200, response_note(issued)
         bearer = issued.json()["token"]
 
         async with HttpxTransport() as transport:
@@ -535,8 +536,8 @@ class TestComposition:
                 app, headers={"Authorization": f"Bearer {bearer}", **cookie_header(cookie)}
             )
 
-        assert bearer_only.status_code == 200, bearer_only.text
-        assert cookie_only.status_code == 200, cookie_only.text
+        assert bearer_only.status_code == 200, response_note(bearer_only)
+        assert cookie_only.status_code == 200, response_note(cookie_only)
         assert both.status_code == 400, "two credentials at once must be AmbiguousCredentials"
         assert bearer_only.json()["id"] == cookie_only.json()["id"]
         sign_out(harness, cookie)
@@ -662,7 +663,7 @@ class TestProbe:
             answered_nobody = json.loads(bare.content) is None
             await verifier.probe()
 
-        assert authorized.status_code == 200, authorized.text
+        assert authorized.status_code == 200, response_note(authorized)
         assert refreshed.status_code == 200
         assert refreshed_a_session, "the aged session should still verify"
         assert "set-cookie" in refreshed.headers, "no refresh: the jar was never offered a cookie"

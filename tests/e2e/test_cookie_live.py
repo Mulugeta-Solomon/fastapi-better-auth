@@ -47,6 +47,7 @@ from .conftest import (
     sign_out,
 )
 from .cookie_scheme import cookie_scheme
+from .response_note import response_note
 
 try:
     # Every name Mode A added after 0.1.0 belongs in here, not above: the canary's
@@ -129,7 +130,7 @@ class TestPostgresTopology:
         authorized = await drive(app, headers=cookie_header(cookie))
         anonymous = await drive(app)
 
-        assert authorized.status_code == 200, authorized.text
+        assert authorized.status_code == 200, response_note(authorized)
         assert authorized.json()["id"]
         assert anonymous.status_code == 401
         sign_out(harness, cookie)
@@ -186,7 +187,7 @@ class TestRedisTopology:
 
         authorized = await drive(app, headers=cookie_header(cookie))
 
-        assert authorized.status_code == 200, authorized.text
+        assert authorized.status_code == 200, response_note(authorized)
         assert authorized.json()["id"]
         sign_out(redis_harness, cookie)
 
@@ -221,7 +222,7 @@ class TestComposition:
         response = httpx.get(
             f"{harness}/api/auth/token", cookies={SESSION_COOKIE: signed_in["cookie"]}
         )
-        assert response.status_code == 200, response.text
+        assert response.status_code == 200, response_note(response)
         token: str = response.json()["token"]
         return token
 
@@ -257,8 +258,8 @@ class TestComposition:
                 headers={"Authorization": f"Bearer {live_token}", **cookie_header(cookie)},
             )
 
-        assert bearer_only.status_code == 200, bearer_only.text
-        assert cookie_only.status_code == 200, cookie_only.text
+        assert bearer_only.status_code == 200, response_note(bearer_only)
+        assert cookie_only.status_code == 200, response_note(cookie_only)
         assert both.status_code == 400, "two credentials at once must be AmbiguousCredentials"
         assert bearer_only.json()["id"] == cookie_only.json()["id"]
 
@@ -343,10 +344,10 @@ class TestCsrf:
         cross_site = await self.post(app, self.CROSS, cookie)
         no_origin = await self.post(app, None, cookie)
 
-        assert same_site.status_code == 200, same_site.text
+        assert same_site.status_code == 200, response_note(same_site)
         assert same_site.json()["id"]
-        assert cross_site.status_code == 403, cross_site.text
+        assert cross_site.status_code == 403, response_note(cross_site)
         assert cross_site.json() == {"detail": "Forbidden"}
         assert "www-authenticate" not in cross_site.headers
-        assert no_origin.status_code == 403, no_origin.text
+        assert no_origin.status_code == 403, response_note(no_origin)
         sign_out(harness, cookie)

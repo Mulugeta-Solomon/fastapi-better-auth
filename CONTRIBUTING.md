@@ -95,6 +95,33 @@ the tests read the same variables. The tests can also be pointed at other server
 `tests/e2e/conftest.py`). Locally, a test whose profile is not running is skipped with a reason;
 in CI it fails. `harness/README.md` describes each server.
 
+### Writing a live test
+
+The live tests hold session cookies and tokens, and CI logs are public, so a failing live test must
+not print one.
+
+- **Bind a verdict to a bare name before you assert it.** Write
+  `accepted = upstream_accepts(base, cookie, token)` and then `assert accepted`. A failing
+  `assert upstream_accepts(base, cookie, token) == expected` prints both operands, and the
+  arguments of the call inside them.
+- **Describe a response with `response_note(resp)`** from `tests/e2e/response_note.py`:
+  `assert resp.status_code == 200, response_note(resp)`. It says the status and, from 400 up,
+  upstream's error code, and never a body or a header. `tests/test_live_assertion_messages.py`
+  fails on an assertion message that reads `.text`, `.content`, `.headers`, `.cookies`, `.json()`
+  or `json.loads`.
+- **Under `CI`, a failing live test prints no argument values and no locals.** Fixtures and helpers
+  carry cookies and tokens as arguments, and pytest's default traceback prints the arguments of the
+  first and last frame (`-l` prints every local, `--full-trace` the arguments of every frame).
+  When `CI` is set, a hook in `tests/e2e/conftest.py` turns the default and the long style into
+  the short one and switches locals and the full trace off for a live test's failure. Without `CI`
+  the output is unchanged. `tests/test_live_tracebacks.py` proves it, and
+  `tests/e2e/test_traceback_hygiene.py` proves it again on the pytest the canary's published-wheel
+  legs install.
+- **The hook does not cover** assertion operands, assertion messages, exception text or captured
+  log sections. Where pytest's short test summary lists failures, it prints a failing assertion's
+  message and operands a second time. Those are the test's own job, which is what the first two
+  points are for. Nothing here makes live output free of credentials.
+
 ## How to make a change
 
 - **A bug fix starts with a failing test.** Commit the test that reproduces the bug, see it fail,
