@@ -49,6 +49,8 @@ LIVE_SUMMARY = re.compile(r"^3 failed, 1 passed, 2 errors in [0-9.]+s$", re.MULT
 BOTH_SUMMARY = re.compile(r"^4 failed, 1 passed, 2 errors in [0-9.]+s$", re.MULTILINE)
 """The live probe's six outcomes and the one failing test of the probe outside the live lane."""
 FAILED_EXIT = 1
+ENDING_LINES = 8
+LINE_CUT = 200
 
 HIDING_OPTIONS: Mapping[str, tuple[str, ...]] = {
     "default": (),
@@ -66,6 +68,7 @@ PRINTING_OPTIONS: Mapping[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "-l": (("-l",), CARRIERS),
     "--tb=long": (("--tb=long",), ("argument",)),
     "--tb=long -l": (("--tb=long", "-l"), CARRIERS),
+    "--full-trace": (("--full-trace",), ("argument",)),
 }
 """Without `CI`: the options, and the carriers pytest prints under them. The default style prints
 the arguments of the first and last frame, so only the helper's argument is certain there; with
@@ -117,12 +120,23 @@ def carriers_printed(output: str) -> tuple[str, ...]:
     return tuple(carrier for carrier in CARRIERS if probe_value(carrier) in output)
 
 
+def ending(output: str) -> str:
+    """The last lines of a probe run, for the message of a check that failed. A probe holds made-up
+    values only, so this is safe in a public log, and it is what says why a canary leg went red."""
+    lines = [line[:LINE_CUT] for line in output.splitlines() if line.strip()]
+    return " | ".join(lines[-ENDING_LINES:]) or "(no output)"
+
+
 def assert_ran_and_failed(run: ProbeRun, summary: re.Pattern[str], messages: Sequence[str]) -> None:
     """The run really failed the way the probe says: exit code, summary line and every message.
 
     Without this a probe that never ran, or broke on an import, would also print no values."""
-    assert run.returncode == FAILED_EXIT, f"the probe exited {run.returncode}, not a failed run"
-    assert summary.search(run.output), f"the summary line is not {summary.pattern!r}"
+    assert run.returncode == FAILED_EXIT, (
+        f"the probe exited {run.returncode}, not a failed run; it ended: {ending(run.output)}"
+    )
+    assert summary.search(run.output), (
+        f"the summary line is not {summary.pattern!r}; it ended: {ending(run.output)}"
+    )
     absent = [message for message in messages if message not in run.output]
     assert not absent, f"these failure messages are not in the output: {absent}"
 
