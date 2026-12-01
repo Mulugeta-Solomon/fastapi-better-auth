@@ -46,7 +46,8 @@ MESSAGES: Mapping[str, str] = {
 LIVE_MESSAGE_KEYS = ("helper", "local", "async", "setup", "teardown")
 
 LIVE_SUMMARY = re.compile(r"^3 failed, 1 passed, 2 errors in [0-9.]+s$", re.MULTILINE)
-OUTSIDE_SUMMARY = re.compile(r"^1 failed in [0-9.]+s$", re.MULTILINE)
+BOTH_SUMMARY = re.compile(r"^4 failed, 1 passed, 2 errors in [0-9.]+s$", re.MULTILINE)
+"""The live probe's six outcomes and the one failing test of the probe outside the live lane."""
 FAILED_EXIT = 1
 
 HIDING_OPTIONS: Mapping[str, tuple[str, ...]] = {
@@ -94,10 +95,11 @@ def probe_environment(*, ci: bool) -> dict[str, str]:
     return kept
 
 
-def run_probe(path: pathlib.Path, *, ci: bool, options: Sequence[str] = ()) -> ProbeRun:
-    """pytest on one probe file, from the repository root, as this interpreter's own pytest."""
+def run_probe(*paths: pathlib.Path, ci: bool, options: Sequence[str] = ()) -> ProbeRun:
+    """pytest on the probe files, in this order, from the repository root, as this interpreter's
+    own pytest."""
     completed = subprocess.run(
-        [sys.executable, "-m", "pytest", str(path), *PROBE_OPTIONS, *options],
+        [sys.executable, "-m", "pytest", *map(str, paths), *PROBE_OPTIONS, *options],
         cwd=ROOT,
         env=probe_environment(ci=ci),
         capture_output=True,
@@ -143,7 +145,17 @@ def check_without_ci_prints_values(options: Sequence[str], expected: Sequence[st
 
 
 def check_outside_the_live_lane_ci_changes_nothing() -> None:
-    run = run_probe(OUTSIDE_PROBE, ci=True)
+    """Both probes in one run, the live one first, as the unit lane loads both folders at once.
 
-    assert_ran_and_failed(run, OUTSIDE_SUMMARY, [MESSAGES["outside"]])
-    assert probe_value("outside") in run.output, "the hook reached a test outside tests/e2e/"
+    The test outside `tests/e2e/` runs after six live reports were built. Its value prints only if
+    the hook is not called for it and put every option back after each of those reports."""
+    run = run_probe(LIVE_PROBE, OUTSIDE_PROBE, ci=True)
+
+    messages = [MESSAGES[key] for key in (*LIVE_MESSAGE_KEYS, "outside")]
+    assert_ran_and_failed(run, BOTH_SUMMARY, messages)
+    assert carriers_printed(run.output) == (), (
+        f"under CI these values reached the output: {carriers_printed(run.output)}"
+    )
+    assert probe_value("outside") in run.output, (
+        "the hook changed how a test outside tests/e2e/ is rendered in the same run"
+    )
