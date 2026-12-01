@@ -29,7 +29,9 @@ DIGITS_ONLY_UUID = "12345678-1234-4234-8234-123456789012"
 
 
 def lenient_spellings(mode: str, canonical: str) -> list[str]:
-    return [spelling for spelling in other_spellings(mode, canonical) if spelling not in OUT_OF_RANGE]
+    return [
+        spelling for spelling in other_spellings(mode, canonical) if spelling not in OUT_OF_RANGE
+    ]
 
 
 def test_the_modes_are_the_two_the_harness_runs() -> None:
