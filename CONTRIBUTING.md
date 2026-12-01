@@ -7,7 +7,10 @@ conformance tests, and prepare a change the way the maintainer reviews it.
 
 The project uses [uv](https://docs.astral.sh/uv/). `pyproject.toml` pins the uv version
 (`[tool.uv] required-version`), and the build backend `uv_build` is pinned to the same release
-line, so use a uv inside that range. Install the locked development environment:
+line, so use a uv inside that range. The range starts at the uv Dependabot ships, not at the
+newest one: uv refuses to run outside it, and Dependabot could not update the Python dependencies
+with a uv older than the floor. A test fails if the floor rises past that version. Install the
+locked development environment:
 
 ```bash
 uv sync --locked

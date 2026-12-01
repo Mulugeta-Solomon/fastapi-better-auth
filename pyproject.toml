@@ -4,8 +4,10 @@ build-backend = "uv_build"
 
 [tool.uv]
 # The build backend above is the same release line, so the frontend that locks and builds
-# this project and the backend it builds with never drift apart.
-required-version = ">=0.13.8,<0.14"
+# this project and the backend it builds with never drift apart. The floor stays at or below
+# the uv Dependabot ships: uv refuses to run outside this range, so a higher floor fails every
+# Python update Dependabot tries (tests/test_ci_guardrails.py holds that version).
+required-version = ">=0.13.7,<0.14"
 
 [tool.uv.build-backend]
 # Distribution name is fastapi-better-auth-bridge; the import package stays fastapi_better_auth.
