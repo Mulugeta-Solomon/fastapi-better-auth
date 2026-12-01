@@ -26,6 +26,7 @@ from tests.e2e.id_modes import (
     UNUSED_IDS,
     Lookup,
     counted_lookup,
+    is_canonical,
     kind_for,
     other_spellings,
 )
@@ -36,6 +37,8 @@ SERIAL_ID = "7"
 UUID_ID = "3f2b8c4e-9a1d-4c7e-8b5f-0d6e2a9c1b7f"
 DIGITS_ONLY_UUID = "12345678-1234-4234-8234-123456789012"
 """A uuid with no hex letter in it: upper-casing it changes nothing."""
+ARABIC_INDIC_SEVEN = "\N{ARABIC-INDIC DIGIT SEVEN}"
+"""`str.isdigit()` and `int()` accept it; it is not an ASCII digit."""
 
 
 def lenient_spellings(mode: str, canonical: str) -> list[str]:
@@ -225,3 +228,73 @@ class TestOnARealStore:
 
         assert not result.found
         assert result.sent > 0
+
+
+@pytest.mark.parametrize(
+    "value", ["0", "7", "10", "123456789", str(INT4_MAX)], ids=lambda value: f"serial-{value}"
+)
+def test_a_serial_id_is_canonical_when_it_is_the_text_of_an_int4(value: str) -> None:
+    assert is_canonical("serial", value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "07",
+        "00",
+        "+7",
+        "-1",
+        " 7",
+        "7 ",
+        "7.0",
+        "0x7",
+        "7_0",
+        ARABIC_INDIC_SEVEN,
+        "",
+        "abc",
+        str(INT4_MAX + 1),
+        str(INT64_MAX + 1),
+        7,
+        7.0,
+        True,
+        None,
+        b"7",
+        UUID_ID,
+    ],
+    ids=repr,
+)
+def test_a_serial_id_that_is_not_that_text_is_not_canonical(value: object) -> None:
+    assert not is_canonical("serial", value)
+
+
+def test_a_uuid_is_canonical_when_it_is_lowercase_hyphenated() -> None:
+    assert is_canonical("uuid", UUID_ID)
+    assert is_canonical("uuid", UNUSED_IDS["uuid"])
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        UUID_ID.upper(),
+        f"{{{UUID_ID}}}",
+        UUID_ID.replace("-", ""),
+        f"urn:uuid:{UUID_ID}",
+        f" {UUID_ID}",
+        "",
+        "not-a-uuid",
+        SERIAL_ID,
+        7,
+        None,
+        uuid.UUID(UUID_ID),
+        UUID_ID.encode(),
+    ],
+    ids=repr,
+)
+def test_a_uuid_that_is_not_lowercase_hyphenated_text_is_not_canonical(value: object) -> None:
+    """A malformed string is `False`, never an exception, and a `uuid.UUID` object is not text."""
+    assert not is_canonical("uuid", value)
+
+
+def test_an_unknown_mode_is_refused_by_is_canonical() -> None:
+    with pytest.raises(ValueError, match="not an id mode"):
+        is_canonical("text", SERIAL_ID)
