@@ -6,7 +6,7 @@ that runs in CI; nothing appears here because it is expected to work.
 ## Better Auth
 
 The server this library bridges to. The conformance suite runs against real Better Auth servers
-(Hono/Node, Postgres, Redis) started from `harness/docker-compose.yml` — four of them, because two
+(Hono/Node, Postgres, Redis) started from `harness/docker-compose.yml` — five of them, because three
 of the behaviours this library documents are *server postures* rather than server versions, and a
 posture asserted in only one direction is not asserted at all.
 
@@ -16,6 +16,7 @@ posture asserted in only one direction is not asserted at all.
 | 1.7.29 with `secondaryStorage` (Redis) | conformance, gating | every pull request, and every push to `main` | — (HEAD only) |
 | 1.7.29 with `bearer({ requireSignature: true })` | conformance (strict posture), gating | every pull request, and every push to `main` | — (HEAD only) |
 | 1.7.29 with `rateLimit: { enabled: true, customRules: { "/get-session": { window: 10, max: 3 } } }` | conformance (throttled posture), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.29 with `advanced: { useSecureCookies: true, cookiePrefix: "harness", crossSubDomainCookies: { enabled: true, domain: "harness.test" } }` | conformance (cookie posture), gating | every pull request, and every push to `main` | — (HEAD only) |
 | 1.6.30 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46366887889) |
 | 1.7.1 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46366887889) |
 | 1.7.5 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.0 on 2026-11-30 (run 46366887889) |
@@ -38,7 +39,11 @@ The strict posture is what makes "`bearer({ requireSignature: true })` is the fi
 rather than a reading of the source: the default-permissive server and the strict one are driven
 with the same credentials and asserted to answer differently. The throttled posture is what pins the
 one upstream header most likely to drift — a `429` carries `X-Retry-After` and never `Retry-After` —
-against a real server rather than a scripted one. Every canary lane runs all four.
+against a real server rather than a scripted one. The cookie posture sets the session cookie a
+deployment over https sets, `__Secure-harness.session_token` with `Domain=harness.test`, so both
+cookie modes are run against that name with `secure_cookies` at its default, and the same value
+under every other name is refused by the bridge and by the server alike. Every canary lane runs
+all five.
 
 The gating lane pins `better-auth@1.7.29`, so no change lands without passing against it. The canary
 runs the same suite twice against the matrix above — once from the repository HEAD, and once against
@@ -53,7 +58,7 @@ after the run before it; beyond that, and for a scheduled run GitHub never start
 is the backstop. If the check itself cannot be answered, the sweep runs anyway rather than assuming
 upstream stood still. The check reads when a version was published, not when a tag moved, so a tag
 moved to a version published before that point, with no new publish, is not seen until the weekly
-sweep. Before any test runs, every leg reads the better-auth version each of its four harness
+sweep. Before any test runs, every leg reads the better-auth version each of its five harness
 servers actually imports and writes it to the run's summary; a leg named for a concrete version
 fails if the servers run anything else, so the leg's name is always what it tested. A failing
 version on `main` opens an issue in this repository automatically, named for the artifact that
@@ -156,7 +161,7 @@ What moved that this library reads or depends on:
 ## Backend lines
 
 The live job runs once per backend line: a Postgres major and a Redis major.minor, because Redis
-minors add features. Each leg runs the whole live suite, all four server postures, and the
+minors add features. Each leg runs the whole live suite, all five server postures, and the
 required check `e2e conformance + combined coverage` passes only when every leg passed.
 
 | Line | Postgres | Redis | Compose files | Job | When |

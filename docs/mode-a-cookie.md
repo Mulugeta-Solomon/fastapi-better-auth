@@ -208,7 +208,7 @@ Every parameter is keyword-only. An unusable value is a `ConfigurationError` at 
 | `secrets` | `None` | A list of `SharedSecret` for a rotation. A cookie signed with any of them is accepted. |
 | `store` | required | The `SessionStore` to read sessions from. See [Session stores](stores.md). |
 | `csrf` | required | The CSRF policy. There is no default. See [CSRF](csrf.md). |
-| `cookie_name` | `"better-auth.session_token"` | The cookie name without its prefix. |
+| `cookie_name` | `"better-auth.session_token"` | The cookie name without its prefix. A Better Auth server with a custom `advanced.cookiePrefix` is read with `cookie_name="<prefix>.session_token"`; the `__Secure-` in front of it stays `secure_prefix`'s. |
 | `secure_prefix` | `"__Secure-"` | The prefix read when `secure_cookies` is `True`. `"__Host-"` is the only prefix a sibling subdomain cannot plant; prefer it where Better Auth can emit it. |
 | `secure_cookies` | `True` | `True` reads only `{secure_prefix}{cookie_name}`, Better Auth's production default; `False` reads only `cookie_name`, for a development server over HTTP. Never both. |
 | `now` | `None` | The clock for the expiry and ban checks, for tests. It can only make the verifier stricter. See [Testing](testing.md#moving-the-verifiers-clock). |

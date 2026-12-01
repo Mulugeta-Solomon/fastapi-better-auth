@@ -61,22 +61,23 @@ schema](../docs/better-auth-server.md#who-owns-the-database-schema) for the rule
 | `auth-redis` | 3101 | `--profile redis`: sessions in Redis secondary storage — the Postgres session table may stay empty |
 | `auth-strict` | 3102 | `--profile strict`: `bearer({ requireSignature: true })` |
 | `auth-throttled` | 3103 | `--profile throttled`: a real rate limit on `/get-session` (3 per 10 s) |
+| `auth-cookies` | 3104 | `--profile postures`: production cookie settings, so the session cookie is `__Secure-harness.session_token` with `Domain=harness.test` |
 | `postgres` | 15432 | Exposed for vector capture and session manipulation in tests |
 | `redis` | 16379 | Used only by the `redis` profile |
 
 Every port is published on `127.0.0.1` only: the harness ships a fixed database password and auth
 secret, so it must not be reachable from another machine.
 Each host port can be moved with `HARNESS_POSTGRES_PORT`, `HARNESS_REDIS_PORT`, `HARNESS_AUTH_PORT`,
-`HARNESS_AUTH_REDIS_PORT`, `HARNESS_AUTH_STRICT_PORT` or `HARNESS_AUTH_THROTTLED_PORT`; the e2e
-fixtures read the same variables. The defaults sit below 32768, outside Linux's ephemeral range and
+`HARNESS_AUTH_REDIS_PORT`, `HARNESS_AUTH_STRICT_PORT`, `HARNESS_AUTH_THROTTLED_PORT` or
+`HARNESS_AUTH_COOKIES_PORT`; the e2e fixtures read the same variables. The defaults sit below 32768, outside Linux's ephemeral range and
 Windows' Hyper-V-reserved dynamic range, where another process can already hold a port.
 
-Every auth container runs `auth migrate` against the same database on start, so the three optional
+Every auth container runs `auth migrate` against the same database on start, so the four optional
 ones wait for `auth` to be healthy rather than racing it.
 
-### The two postures
+### The three postures
 
-Both are driven by an environment variable `src/auth.mjs` reads, and both default **off**, so
+Each is driven by environment variables `src/auth.mjs` reads, and each defaults **off**, so
 `auth` and `auth-redis` keep exactly the posture every existing test pins.
 
 - `BEARER_REQUIRE_SIGNATURE=1` → `bearer({ requireSignature: true })`. The default is `false`,
@@ -90,6 +91,19 @@ Both are driven by an environment variable `src/auth.mjs` reads, and both defaul
   `__Secure-` name over http, which would make `:3103` a different server rather than the same
   one under a rate limit. Upstream answers a refused request `429` with **`X-Retry-After`** in
   whole seconds — not the standard `Retry-After` — which is exactly what the live 429 leg pins.
+- `USE_SECURE_COOKIES=1`, `COOKIE_PREFIX=harness` and `CROSS_SUBDOMAIN_DOMAIN=harness.test` →
+  `advanced: { useSecureCookies: true, cookiePrefix: "harness", crossSubDomainCookies:
+  { enabled: true, domain: "harness.test" } }`, one upstream option per variable and no
+  `advanced` key when none is set. The session cookie on `:3104` is then
+  `__Secure-harness.session_token` with `Secure`, `HttpOnly`, `Path=/`, `SameSite=Lax` and
+  `Domain=harness.test`: the name and scope of a deployment over https with its own prefix and one
+  cookie across subdomains. `BETTER_AUTH_URL` stays http, because `useSecureCookies` wins over the
+  URL's scheme. A variable that is set but unusable (blank, or a switch that is not `1`, `true`,
+  `yes`, `on`, `0`, `false`, `no` or `off`) stops the server at start, so a typo cannot bring up
+  the default posture under this name. A `Domain=harness.test` cookie is dropped by an HTTP
+  client's cookie jar on `localhost`, and a `Secure` one is never sent back over http, so
+  `tests/e2e/test_cookie_posture_live.py` reads the raw `Set-Cookie` header and sends a raw
+  `Cookie` header.
 
 ### Secondary storage
 
