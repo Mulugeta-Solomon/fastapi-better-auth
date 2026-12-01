@@ -230,14 +230,17 @@ class TestBearerPosture:
         permissive = httpx.get(f"{harness}/api/auth/get-session", headers=header)
         strict = httpx.get(f"{strict_harness}/api/auth/get-session", headers=header)
 
+        # The statuses first: a body that is not JSON would otherwise fail as a decode error.
+        assert permissive.status_code == 200
+        assert strict.status_code == 200
         permissive_null = is_null_body(permissive.text)
         strict_null = is_null_body(strict.text)
-        assert permissive.status_code == 200
+        permissive_sets_cookie = "set-cookie" in permissive.headers
+        strict_sets_cookie = "set-cookie" in strict.headers
         assert permissive_null, "the default posture answered a session for a manufactured bearer"
-        assert "set-cookie" in permissive.headers
-        assert strict.status_code == 200
+        assert permissive_sets_cookie, "the default posture set no cookie for a manufactured bearer"
         assert strict_null, "the strict posture answered a session for a manufactured bearer"
-        assert "set-cookie" not in strict.headers
+        assert not strict_sets_cookie, "the strict posture set a cookie for a manufactured bearer"
         # And the strict server does emit Set-Cookie when it has one to emit, so its absence
         # above is the posture and not a server that never sets cookies at all.
         signed_in = httpx.post(
