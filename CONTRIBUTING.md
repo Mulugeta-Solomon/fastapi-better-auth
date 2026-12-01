@@ -94,8 +94,8 @@ the tests read the same variables. The tests can also be pointed at other server
 `COOKIES_HARNESS_URL`, `SERIAL_HARNESS_URL`, `UUID_HARNESS_URL`, `HARNESS_POSTGRES_URL`,
 `HARNESS_SERIAL_POSTGRES_URL`, `HARNESS_UUID_POSTGRES_URL` and `HARNESS_REDIS_URL` (defaults in
 `tests/e2e/conftest.py`). A Postgres volume created before the serial and uuid databases existed
-lacks them: take the harness down with `down -v` once. Locally, a test whose profile is not running is skipped with a reason;
-in CI it fails. `harness/README.md` describes each server.
+lacks them: take the harness down with `down -v` once. Locally, a test whose profile is not
+running is skipped with a reason; in CI it fails. `harness/README.md` describes each server.
 
 ### Writing a live test
 

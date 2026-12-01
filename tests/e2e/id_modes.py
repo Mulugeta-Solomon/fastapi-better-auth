@@ -19,7 +19,9 @@ INT4_MAX = 2**31 - 1
 INT64_MAX = 2**63 - 1
 OUT_OF_RANGE = (str(INT4_MAX + 1), str(INT64_MAX + 1))
 """Integer text no serial id column holds: one past int4, the column's type, and one past int64.
-Bound to an int4 or uuid column, each is a driver error, so a miss proves it was never sent."""
+asyncpg refuses to bind either to an int4 or uuid column, so a miss on asyncpg proves it was never
+sent. The synchronous drivers are not known to refuse, so on them a miss shows only that the lookup
+does not raise."""
 
 INTEGER_TYPES = frozenset({"smallint", "integer", "bigint"})
 UUID_TYPE = "uuid"

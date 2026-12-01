@@ -101,7 +101,9 @@ class TestSyncDrivers:
     async def test_fetch_user_by_id_finds_the_canonical_id_and_no_other_spelling(
         self, id_mode_server: IdModeServer, engine: Engine
     ) -> None:
-        """Bound through this driver: a spelling it sent would find the row or raise, not miss."""
+        """Bound through this driver: a lenient spelling it sent would find the row. The two
+        out-of-range integers show only that the lookup does not raise here; the asyncpg module is
+        where a miss on them proves they are never sent."""
         user_id, email = sign_up(id_mode_server.base, "id-mode-sync-lookup")
         stored = await in_thread(user_id_text, engine, email)
         assert stored is not None, "the user is not in this server's database"

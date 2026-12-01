@@ -3,7 +3,8 @@
 Each spelling must be another way of writing the *same* id, so that a store which parsed it
 leniently (`int(" 7")`, `uuid.UUID("{...}")`) would find the row: a live miss on it then proves the
 bridge refused the spelling, not that the database had no such row. The out-of-range integers are
-the other half: no int4 or int64 column holds them, so binding one is a driver error, not a miss.
+the other half: no int4 or int64 column holds them, so on asyncpg binding one is a driver error,
+not a miss.
 """
 
 from __future__ import annotations

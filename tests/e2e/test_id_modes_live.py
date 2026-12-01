@@ -289,7 +289,7 @@ class TestModeA:
 
 class TestModeC:
     @pytest.mark.anyio
-    async def test_the_ids_are_strings_and_mode_as(
+    async def test_the_ids_are_strings_and_equal_mode_as(
         self, id_mode_server: IdModeServer, store: SqlAlchemySessionStore
     ) -> None:
         base = id_mode_server.base
