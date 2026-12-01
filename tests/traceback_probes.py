@@ -55,8 +55,11 @@ HIDING_OPTIONS: Mapping[str, tuple[str, ...]] = {
     "--tb=long": ("--tb=long",),
     "--tb=long -l": ("--tb=long", "-l"),
     "--tb=native -l": ("--tb=native", "-l"),
+    "--full-trace": ("--full-trace",),
+    "--full-trace -l": ("--full-trace", "-l"),
 }
-"""Every way a developer or the workflow asks for a different traceback, under `CI=true`."""
+"""Every way a developer or the workflow asks for a different traceback, under `CI=true`.
+`--full-trace` is its own option: pytest renders it in the long style whatever `--tb` says."""
 PRINTING_OPTIONS: Mapping[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "default": ((), ("argument",)),
     "-l": (("-l",), CARRIERS),
