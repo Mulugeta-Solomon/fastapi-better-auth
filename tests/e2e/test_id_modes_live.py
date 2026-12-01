@@ -31,10 +31,12 @@ from .conftest import (
     ADMIN_EMAIL,
     ADMIN_PASSWORD,
     HARNESS_SECRET,
+    ID_MODE_DATABASES,
     PASSWORD,
     SESSION_COOKIE,
     IdModeServer,
     admin_post,
+    harness_sql,
     raw_token,
     sign_in,
     sign_out,
@@ -78,6 +80,9 @@ CSRF_REASON = "a GET carries no CSRF risk; the rung is unit-tested"
 FRESH_READ = {"disableCookieCache": "true", "disableRefresh": "true"}
 """Upstream's own read, with neither its cookie cache nor a refresh write in the way."""
 BAN_REASON = "conformance"
+BAN_ROW = """UPDATE "user" SET banned = true, "banReason" = '{reason}' WHERE email = '{email}'"""
+LIFT_BAN_ROW = """UPDATE "user" SET banned = false, "banReason" = NULL WHERE email = '{email}'"""
+"""Written to a user's row by `harness_sql`; the email is the test's own, hex from `sign_up`."""
 
 Column = tuple[str, str]
 MIGRATED_IDS: tuple[Column, ...] = (
@@ -394,11 +399,14 @@ class TestImpersonation:
 
 class TestBan:
     @pytest.mark.anyio
-    async def test_a_ban_through_the_admin_route_is_refused_by_mode_a(
+    async def test_a_ban_through_the_admin_route_is_read_by_the_users_id(
         self, id_mode_server: IdModeServer, store: SqlAlchemySessionStore
     ) -> None:
         """Driven through the plugin's own endpoint, which takes the user's id as upstream wrote
-        it. Upstream also deletes the user's sessions, so the user record carries the ban."""
+        it, and the user is then read by that id. The route also deletes the user's sessions, so
+        the last assertion cannot tell a deleted session from a banned user: it passes if the
+        bridge ignored `banned`. `test_a_ban_written_to_the_row_is_refused_while_the_session_exists`
+        is the one that can."""
         base = id_mode_server.base
         victim, _email, cookie = fresh_session(id_mode_server, "id-mode-banned")
         verifier = mode_a(store)
@@ -419,3 +427,31 @@ class TestBan:
         assert is_banned is True
         assert reason == BAN_REASON
         assert not accepted_after, "Mode A accepted a banned user's cookie"
+
+    @pytest.mark.anyio
+    async def test_a_ban_written_to_the_row_is_refused_while_the_session_exists(
+        self, id_mode_server: IdModeServer, engine: AsyncEngine, store: SqlAlchemySessionStore
+    ) -> None:
+        """The ban leg that proves the bridge and not upstream: `banned` is written straight to
+        the user's row, so the session row stays and the only thing that can make Mode A refuse
+        the cookie is its read of `banned` on the session path, joined to a user keyed by an
+        integer or a uuid. Selected by the test's own email, so no id is quoted per mode."""
+        database = ID_MODE_DATABASES[id_mode_server.mode]
+        _user_id, email, cookie = fresh_session(id_mode_server, "id-mode-row-ban")
+        verifier = mode_a(store)
+        accepted_before = await bridge_accepts(verifier, cookie)
+        try:
+            harness_sql(BAN_ROW.format(reason=BAN_REASON, email=email), database=database)
+            session_kept = await session_row_ids(engine, cookie) is not None
+            accepted_after = await bridge_accepts(verifier, cookie)
+        finally:
+            try:
+                harness_sql(LIFT_BAN_ROW.format(email=email), database=database)
+            finally:
+                sign_out(id_mode_server.base, cookie)
+
+        assert accepted_before, "Mode A refused the cookie before the ban"
+        assert session_kept, (
+            "the ban removed the session row, so this proves nothing about `banned`"
+        )
+        assert not accepted_after, "Mode A accepted the cookie of a user whose row says banned"
