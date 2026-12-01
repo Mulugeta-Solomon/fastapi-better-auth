@@ -28,10 +28,10 @@ services:
     ports:
       - "127.0.0.1:${HARNESS_POSTGRES_PORT:-15432}:5432"
     # Over TCP: while the image runs its init files, a temporary server listens on the Unix socket
-    # only, so a socket check can pass before those databases exist. -d names the last one the
-    # init file creates; pg_isready does not check that a database exists, the TCP address does.
+    # only (listen_addresses='' in the image's docker-entrypoint.sh), so a socket check can pass
+    # before those databases exist. No -d: pg_isready does not check that a database exists.
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U harness -d harness_uuid"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U harness"]
       interval: 2s
       timeout: 3s
       retries: 15

@@ -125,9 +125,9 @@ Postgres volume left over from before this file existed has neither database: ta
 down once with `down -v` (the teardown command in CONTRIBUTING.md, every profile included) before
 the next `up`. While the image runs its init files, a temporary server listens on its Unix socket
 only, so the Postgres healthcheck asks over TCP (`pg_isready -h 127.0.0.1`): it answers only once
-the real server is up, and the init file has run by then. The healthcheck also names
-`harness_uuid`, the last database the file creates, but `pg_isready` does not check that a named
-database exists. The TCP address is what waits for the databases.
+the real server is up, and the init file has run by then. `pg_isready` does not check that a
+database exists, so on a left-over volume Postgres still reports healthy, and what fails to start
+is `auth-serial` and `auth-uuid`, whose databases are not there.
 
 The e2e fixtures are `serial_harness` and `uuid_harness` (`SERIAL_HARNESS_URL`,
 `UUID_HARNESS_URL`), and the stores read `HARNESS_SERIAL_POSTGRES_URL` and
