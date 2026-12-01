@@ -17,6 +17,9 @@ notes". The full release notes for each version are on the
 
 ### Project
 
+- The required uv range now starts at 0.13.7, the uv Dependabot ships. It started at 0.13.8, so
+  uv refused to run in Dependabot's updater and its Python update failed. A test holds the
+  version Dependabot ships and fails if the floor rises past it.
 - The live tests now run on three backend lines on every pull request: Postgres 18 with Redis
   8.10 (the default, in `harness/docker-compose.yml`), Postgres 17 with Redis 7.4, and the newest
   Postgres and Redis Dependabot brings (Postgres 19 with Redis 8.12 when this was written). They
