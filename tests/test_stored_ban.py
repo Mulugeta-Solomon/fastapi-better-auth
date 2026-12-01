@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from tests.e2e.stored_ban import document_admits
+from tests.e2e.stored_ban import document_admits, rewritten
 
 PAST = "2020-01-01T00:00:00.000Z"
 FUTURE = "2999-01-01T00:00:00.000Z"
@@ -52,3 +52,38 @@ def test_a_user_half_that_does_not_parse_is_no_verdict() -> None:
     so loudly rather than inventing a ban verdict for it."""
     with pytest.raises(AssertionError, match="does not parse"):
         document_admits(document(banned="yes"))
+
+
+class TestRewritten:
+    """`rewritten`: a stored document re-encoded, with fields laid over its user half only."""
+
+    def test_with_no_field_it_is_the_same_document_and_still_admitted(self) -> None:
+        original = document(banned=False, name="Ada")
+
+        again = rewritten(original)
+
+        assert json.loads(again) == json.loads(original)
+        assert document_admits(again)
+
+    def test_a_ban_laid_over_the_user_half_is_refused(self) -> None:
+        original = document(banned=False, name="Ada")
+
+        banned = rewritten(original, banned=True, banExpires=None)
+
+        assert document_admits(original)
+        assert not document_admits(banned)
+
+    def test_only_the_user_half_changes(self) -> None:
+        original = json.loads(document(banned=False, name="Ada"))
+
+        banned = json.loads(rewritten(json.dumps(original).encode(), banned=True))
+
+        assert banned["session"] == original["session"]
+        assert banned["user"] == {**original["user"], "banned": True}
+
+    def test_it_is_encoded_as_json_stringify_encodes(self) -> None:
+        """No space after a separator, as upstream writes it: the bridge is then shown the same
+        bytes a server would hold, apart from the field laid over."""
+        again = rewritten(b'{"session": {"token": "t"}, "user": {"id": "u1"}}')
+
+        assert again == b'{"session":{"token":"t"},"user":{"id":"u1"}}'
