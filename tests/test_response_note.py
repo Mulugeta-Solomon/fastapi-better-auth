@@ -147,11 +147,18 @@ def test_a_body_that_is_not_json_gives_the_fixed_phrase(text: str) -> None:
     assert note == f"status 500, {NO_CODE_READ}"
 
 
-@pytest.mark.reaches_recursion_limit
-def test_a_body_nested_past_the_parsers_limit_gives_the_fixed_phrase() -> None:
-    depth = 100_000
+def test_a_body_the_json_parser_gives_up_on_gives_the_fixed_phrase(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """By construction, as `tests/test_jwks_client.py` does it, so it holds on every interpreter:
+    a body nested past the scanner's limit makes `json.loads` raise `RecursionError`."""
 
-    assert response_note(Answer(500, "[" * depth + "]" * depth)) == f"status 500, {NO_CODE_READ}"
+    def exhausted(_text: str) -> object:
+        raise RecursionError("maximum recursion depth exceeded while decoding a JSON array")
+
+    monkeypatch.setattr(json, "loads", exhausted)
+
+    assert response_note(Answer(500, "[]")) == f"status 500, {NO_CODE_READ}"
 
 
 def test_the_note_never_carries_any_other_part_of_the_body() -> None:
