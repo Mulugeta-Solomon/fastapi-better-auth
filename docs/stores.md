@@ -133,7 +133,9 @@ reads `revoked-sessions-before-<userId>`. Better Auth 1.7.16 and later writes th
 a user's sessions are revoked, or when the user is banned through the admin plugin. A session
 created before the time it holds is a miss, as it is for Better Auth itself, even when the
 session's own key is still in Redis. An earlier Better Auth does not write the key, and nothing
-changes there.
+changes there. Revoking one session, or every session but the current one, writes no such time:
+Better Auth deletes only those sessions' keys, and the user's other sessions stay valid, for
+Better Auth and for this store alike.
 
 **A Redis ACL must let the store read that key too.** Its full name is
 `<key_prefix>revoked-sessions-before-<userId>`, so an ACL that allows `GET` on the whole prefix

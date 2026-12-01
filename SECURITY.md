@@ -131,8 +131,10 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   so run 1.7.16 or later with `secondaryStorage` (the Better Auth maintainers' advisory is
   GHSA-fvxx-76fc-893x). On a SQL topology the record is read live and a database-direct ban is
   caught. Verified live against better-auth 1.7.1 in both topologies for Mode C
-  (`tests/e2e/test_remote_live.py`); Mode A reads the same stored document through its stores and has
-  not been driven through a database-direct ban live.
+  (`tests/e2e/test_remote_live.py`). Mode A with `RedisSessionStore` is driven through the same
+  database-direct ban in `tests/e2e/test_redis_revoke_ban_live.py`: the session document in Redis
+  is unchanged, Mode A judges the user that document carries, and after the admin route's ban
+  both Mode A and Better Auth refuse the session.
 - **Mode C forwards one cookie and nothing else.** The outbound request is built at construction —
   a fixed URI, and exactly two headers, `cookie` and `accept`. The inbound `Authorization`, `Origin`,
   `Host` and `X-Forwarded-*` headers are never forwarded, and this is not tidiness: the `bearer`
