@@ -117,8 +117,9 @@ class TestRevokeAllSessions:
         # Pinned to what the server wrote, never to a version: "both accept" passes only where
         # it wrote no revocation time, and "both refuse" only where it wrote one.
         assert upstream != written, (
-            f"upstream {'accepts' if upstream else 'refuses'} the surviving session on a server"
-            f" that wrote {'a' if written else 'no'} revocation time for its user"
+            f"upstream {'accepts' if upstream else 'refuses'} the surviving session, and Redis"
+            f" holds {'a' if written else 'no'} revocation time for its user under the key name"
+            " this test reads"
         )
         assert bridge == upstream, (
             f"upstream {'accepts' if upstream else 'refuses'} the surviving session and the"

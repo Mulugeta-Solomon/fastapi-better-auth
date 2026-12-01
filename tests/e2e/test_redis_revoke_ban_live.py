@@ -234,8 +234,9 @@ class TestAdminBan:
         assert bridge_before, "the control: the bridge refused the session before any ban"
         assert upstream_before, "the control: upstream refused the session before any ban"
         assert upstream != written, (
-            f"upstream {'accepts' if upstream else 'refuses'} the surviving session on a server"
-            f" that wrote {'a' if written else 'no'} revocation time for its user"
+            f"upstream {'accepts' if upstream else 'refuses'} the surviving session, and Redis"
+            f" holds {'a' if written else 'no'} revocation time for its user under the key name"
+            " this test reads"
         )
         assert bridge == upstream, (
             f"upstream {'accepts' if upstream else 'refuses'} the surviving session and the"
@@ -365,16 +366,16 @@ class TestABannedStoredUser:
         encoder: once as it was, which the bridge must still accept, and once with its user half
         banned, which it must refuse. Fails if the bridge accepts the banned document, as a
         bridge that ran no ban check on what Redis holds would; if the re-encoding alone is
-        what it refuses; or if the refusal logged a warning, as an unreadable document does."""
+        what it refuses; or if either read logged a warning, as an unreadable document does."""
         signed = await signed_in_session(redis_harness, raw, "banned-document")
         as_written = rewritten(signed.document)
         banned = rewritten(signed.document, banned=True, banExpires=None)
         try:
-            await raw.set(signed.token, as_written, px=signed.lifetime)
-            bridge_as_written = await bridge_accepts(verifier, signed.cookie)
-            await raw.set(signed.token, banned, px=signed.lifetime)
-            stored = await raw.get(signed.token) == banned
             with caplog.at_level(logging.WARNING, logger=LIBRARY_LOGGER):
+                await raw.set(signed.token, as_written, px=signed.lifetime)
+                bridge_as_written = await bridge_accepts(verifier, signed.cookie)
+                await raw.set(signed.token, banned, px=signed.lifetime)
+                stored = await raw.get(signed.token) == banned
                 bridge_banned = await bridge_accepts(verifier, signed.cookie)
         finally:
             await raw.delete(signed.token)
