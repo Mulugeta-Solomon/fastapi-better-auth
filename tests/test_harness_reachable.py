@@ -86,3 +86,79 @@ def test_the_message_names_the_posture_and_how_to_start_it(
 
     assert "strict-profile" in str(outcome)
     assert "--profile strict" in str(outcome)
+
+
+UP_COMMAND = "start it with docker compose -f harness/docker-compose.yml"
+LEFT_OVER_VOLUME = "predates the serial and uuid databases"
+FIRST_START_ADVICE = "down -v"
+
+
+def gap_message(call: Callable[[], object]) -> str:
+    """The failure `call` raises under `CI`, as text. A skip has no such text to check."""
+    outcome = outcome_of(call)
+    assert isinstance(outcome, skips.Failed)
+    return str(outcome)
+
+
+@pytest.mark.parametrize("mode", conftest.ID_MODE_DATABASES)
+def test_an_id_mode_server_that_is_down_says_what_a_left_over_volume_needs(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """Those two servers also fail to start on a Postgres volume made before their databases
+    existed, and then the plain `up` command is the one that just failed."""
+    monkeypatch.setenv("CI", "true")
+
+    message = gap_message(lambda: conftest._id_mode_reachable(mode))  # pyright: ignore[reportPrivateUsage]
+
+    assert f"{mode}-id harness not reachable" in message
+    assert "--profile postures up -d --wait" in message
+    assert LEFT_OVER_VOLUME in message
+    assert FIRST_START_ADVICE in message
+
+
+@pytest.mark.parametrize("mode", conftest.ID_MODE_DATABASES)
+def test_the_left_over_volume_note_adds_no_compose_command(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """`tests/test_ci_guardrails.py` counts compose commands in the documents; the note must read
+    as advice, not as a second command."""
+    monkeypatch.setenv("CI", "true")
+
+    message = gap_message(lambda: conftest._id_mode_reachable(mode))  # pyright: ignore[reportPrivateUsage]
+
+    assert message.count("docker compose") == 1
+
+
+def test_a_note_follows_the_start_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CI", "true")
+
+    message = gap_message(
+        lambda: conftest._reachable(  # pyright: ignore[reportPrivateUsage]
+            conftest.HARNESS_URL, label="default", note="mind the gap"
+        )
+    )
+
+    assert message.endswith("up -d --wait; mind the gap")
+
+
+@pytest.mark.parametrize(
+    ("url", "label", "profile"),
+    [
+        (conftest.HARNESS_URL, "default", None),
+        (conftest.REDIS_HARNESS_URL, "redis-profile", "redis"),
+        (conftest.STRICT_HARNESS_URL, "strict-profile", "strict"),
+        (conftest.COOKIES_HARNESS_URL, "cookie-posture", "postures"),
+    ],
+)
+def test_every_other_posture_keeps_its_message_and_gains_no_note(
+    monkeypatch: pytest.MonkeyPatch, url: str, label: str, profile: str | None
+) -> None:
+    monkeypatch.setenv("CI", "true")
+    flag = "" if profile is None else f" --profile {profile}"
+
+    message = gap_message(
+        lambda: conftest._reachable(url, label=label, profile=profile)  # pyright: ignore[reportPrivateUsage]
+    )
+
+    assert message.endswith(f"{UP_COMMAND}{flag} up -d --wait")
+    assert LEFT_OVER_VOLUME not in message
