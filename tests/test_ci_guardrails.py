@@ -7,8 +7,8 @@ workflow change, and each one guards a concrete failure:
   included, passed in the same run, and only the publish job can mint the PyPI OIDC token;
 - no checkout leaves the job token in `.git/config` for npm-installed or pytest code to read,
   and the only job that can write issues is the small reporter;
-- uv is the version `pyproject.toml` asks for, and a stale lock fails instead of being
-  silently re-resolved;
+- uv is the version `pyproject.toml` asks for, that range admits the uv Dependabot ships, and a
+  stale lock fails instead of being silently re-resolved;
 - no `run:` step splices an expression into shell source;
 - the harness listens on loopback only, on overridable ports below the ephemeral range, its images are pinned by digest, and Dependabot keeps
   them current without touching the deliberate better-auth conformance pin.
@@ -186,6 +186,36 @@ def test_pyproject_gives_every_setup_uv_a_version_to_read() -> None:
     assert readers
     assert required is not None, "pyproject.toml has no [tool.uv] required-version"
     assert re.fullmatch(r"[<>=!~]=?\s*\d+(\.\d+)*(\s*,\s*[<>=!~]=?\s*\d+(\.\d+)*)*", required)
+
+
+# The uv that Dependabot's updater ships: `uv==` in uv/helpers/requirements.txt of
+# dependabot/dependabot-core, read on 2026-12-01. Read that file again before raising this.
+DEPENDABOT_UV = "0.13.7"
+
+
+def uv_release(version: str) -> tuple[int, ...]:
+    """`0.14` and `0.14.0` are one release, so every version is padded to the same length."""
+    parts = tuple(int(part) for part in version.split("."))
+    return parts + (0,) * (4 - len(parts))
+
+
+def test_the_required_uv_range_admits_the_uv_dependabot_ships() -> None:
+    """uv refuses to run outside `required-version`, and Dependabot runs the one uv it ships. A
+    range that shuts that uv out fails every Python update Dependabot tries, security updates
+    included, with `tool_version_not_supported`, and no pull request is opened."""
+    required = uv_required_version()
+    assert required is not None
+    shipped = uv_release(DEPENDABOT_UV)
+
+    for clause in required.split(","):
+        bound = re.fullmatch(r"\s*(>=|<)\s*(\d+(?:\.\d+)*)\s*", clause)
+        assert bound is not None, f"only `>=` and `<` are understood here, not {clause!r}"
+        admitted = (
+            uv_release(bound[2]) <= shipped if bound[1] == ">=" else shipped < uv_release(bound[2])
+        )
+        assert admitted, (
+            f"required-version {required!r} shuts out uv {DEPENDABOT_UV}, the uv Dependabot ships"
+        )
 
 
 def test_uv_sync_never_re_resolves_a_stale_lock() -> None:
