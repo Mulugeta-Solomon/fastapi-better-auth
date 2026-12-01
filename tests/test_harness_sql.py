@@ -70,6 +70,17 @@ def outcome_of(sql: str) -> BaseException | None:
     return None
 
 
+@pytest.fixture(autouse=True)
+def harness_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The /healthz gate answers, so each test here reaches the faked psql it is about.
+    `tests/test_harness_sql_gate.py` covers the gate itself, with the harness down."""
+
+    def answered(url: str) -> str:
+        return url
+
+    monkeypatch.setattr(conftest, "default_harness_up", answered)
+
+
 @pytest.fixture(params=["ci", "local"])
 def ci(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> bool:
     if request.param == "ci":
