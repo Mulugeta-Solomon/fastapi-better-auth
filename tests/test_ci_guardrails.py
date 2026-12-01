@@ -194,9 +194,11 @@ DEPENDABOT_UV = "0.13.7"
 
 
 def uv_release(version: str) -> tuple[int, ...]:
-    """`0.14` and `0.14.0` are one release, so every version is padded to the same length."""
-    parts = tuple(int(part) for part in version.split("."))
-    return parts + (0,) * (4 - len(parts))
+    """`0.14` and `0.14.0` are one release, so trailing zeros are dropped before comparing."""
+    parts = [int(part) for part in version.split(".")]
+    while parts and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
 
 
 def test_the_required_uv_range_admits_the_uv_dependabot_ships() -> None:

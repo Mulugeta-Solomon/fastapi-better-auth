@@ -4,9 +4,10 @@ build-backend = "uv_build"
 
 [tool.uv]
 # The build backend above is the same release line, so the frontend that locks and builds
-# this project and the backend it builds with never drift apart. The floor stays at or below
-# the uv Dependabot ships: uv refuses to run outside this range, so a higher floor fails every
-# Python update Dependabot tries (tests/test_ci_guardrails.py holds that version).
+# this project and the backend it builds with never drift apart. Keep the floor at or below
+# the uv Dependabot ships: uv refuses to run outside this range, so with a higher floor
+# Dependabot cannot update the Python dependencies (tests/test_ci_guardrails.py holds that
+# version).
 required-version = ">=0.13.7,<0.14"
 
 [tool.uv.build-backend]
