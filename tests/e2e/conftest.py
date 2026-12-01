@@ -91,29 +91,38 @@ it: a failed `-c` statement exits 1 (`startup.c:377-385` at REL_17_12, `:382-390
 `:386-394` at REL_19_0), and a connection psql cannot make or keep exits 2 (`startup.c:306`,
 `:311`, `:312`), so the statement goes in on standard input. psql's documentation states the same
 exit statuses for 17, 18 and 19."""
-PSQL_ON_STDIN = (
-    "docker",
-    "compose",
-    "-f",
-    str(COMPOSE_FILE),
-    "exec",
-    "-T",
-    "postgres",
-    "psql",
-    "-U",
-    "harness",
-    "-d",
-    "harness",
-    "-v",
-    "ON_ERROR_STOP=1",
-    "-f",
-    "-",
-)
-"""psql in the harness's Postgres container, reading its script from standard input (`-f -`).
-`-T` keeps Compose from allocating a terminal, which would not pass standard input through."""
+HARNESS_DATABASES = frozenset({DEFAULT_DATABASE, *ID_MODE_DATABASES.values()})
+"""Every database on the harness's Postgres: the one `POSTGRES_DB` creates, and the init file's."""
+
+
+def psql_on_stdin(database: str = DEFAULT_DATABASE) -> tuple[str, ...]:
+    """psql in the harness's Postgres container, in `database`, reading its script from standard
+    input (`-f -`). `-T` keeps Compose from allocating a terminal, which would not pass standard
+    input through."""
+    return (
+        "docker",
+        "compose",
+        "-f",
+        str(COMPOSE_FILE),
+        "exec",
+        "-T",
+        "postgres",
+        "psql",
+        "-U",
+        "harness",
+        "-d",
+        database,
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-f",
+        "-",
+    )
+
+
+PSQL_ON_STDIN = psql_on_stdin()
+"""The command for the default `harness` database."""
 STDERR_EXCERPT_CHARS = 200
 """How much of the first stderr line a harness_sql message carries."""
-HARNESS_DATABASE = "the harness database"
 START_THE_HARNESS = (
     "start it with docker compose -f harness/docker-compose.yml up -d --wait, with the docker CLI"
     " on PATH"
@@ -164,11 +173,16 @@ def first_stderr_line(stderr: bytes) -> str:
     return lines[0][:STDERR_EXCERPT_CHARS] if lines else "(no stderr)"
 
 
-def harness_sql(sql: str) -> None:
-    """Run one statement against the harness database through `docker compose exec psql`.
+def harness_sql(sql: str, *, database: str = DEFAULT_DATABASE) -> None:
+    """Run one statement in a harness database through `docker compose exec psql`.
 
-    The default harness is asked first, as the `harness` fixture asks it: a caller with no harness
-    fixture in front of it must not start Docker on a machine where the harness is down.
+    `database` is one of `HARNESS_DATABASES`, `harness` unless named. Any other name raises
+    `ValueError` before anything runs: psql would exit 2 on it, the status an unreachable harness
+    gets, and a typo would skip locally as if the harness were down.
+
+    The default harness is asked first, as the `harness` fixture asks it, whatever the database: a
+    caller with no harness fixture in front of it must not start Docker on a machine where the
+    harness is down.
 
     The statement goes in on standard input, never on the command line: psql then tells a refused
     statement (exit 3) from an unreachable database, and a session token in it stays out of the
@@ -182,25 +196,28 @@ def harness_sql(sql: str) -> None:
     offers no endpoint that backdates `expiresAt`, and the admin ban route also deletes the
     user's sessions, which would make a ban leg pass for the wrong reason.
     """
+    if database not in HARNESS_DATABASES:
+        raise ValueError(f"{database!r} is not a harness database: {sorted(HARNESS_DATABASES)}")
     default_harness_up(HARNESS_URL)
+    label = f"the {database} database"
     try:
         completed = subprocess.run(
-            PSQL_ON_STDIN, input=sql.encode(), check=False, capture_output=True
+            psql_on_stdin(database), input=sql.encode(), check=False, capture_output=True
         )
     except FileNotFoundError:
         environment_gap(
-            f"{HARNESS_DATABASE} is not reachable: no docker CLI on PATH", provide=START_THE_HARNESS
+            f"{label} is not reachable: no docker CLI on PATH", provide=START_THE_HARNESS
         )
     code = completed.returncode
     if code == PSQL_SCRIPT_ERROR:
         pytest.fail(
-            f"psql refused this test's statement against {HARNESS_DATABASE} (exit {code}):"
+            f"psql refused this test's statement against {label} (exit {code}):"
             f" {first_stderr_line(completed.stderr)}",
             pytrace=False,
         )
     if code != 0:
         environment_gap(
-            f"{HARNESS_DATABASE} is not reachable through docker compose (exit {code}):"
+            f"{label} is not reachable through docker compose (exit {code}):"
             f" {first_stderr_line(completed.stderr)}",
             provide=START_THE_HARNESS,
         )
