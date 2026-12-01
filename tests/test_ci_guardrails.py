@@ -57,7 +57,10 @@ HOST_PORT_VARIABLES = {
     "auth-redis": "HARNESS_AUTH_REDIS_PORT",
     "auth-strict": "HARNESS_AUTH_STRICT_PORT",
     "auth-throttled": "HARNESS_AUTH_THROTTLED_PORT",
+    "auth-cookies": "HARNESS_AUTH_COOKIES_PORT",
 }
+AUTH_SERVERS = 5
+"""auth, auth-redis, auth-strict, auth-throttled and auth-cookies."""
 JOB_TIMEOUT = re.compile(r"^    timeout-minutes: (?P<minutes>\d+)\s*$", re.MULTILINE)
 """A job-level bound: four spaces deep, beside `runs-on:`, not a step's own six-space one."""
 MAX_JOB_MINUTES = 60
@@ -493,7 +496,7 @@ def test_an_auth_servers_origin_follows_its_host_port() -> None:
     services = compose_services()
     auth = {name: port for name, port in published_ports().items() if name.startswith("auth")}
 
-    assert len(auth) == 4
+    assert len(auth) == AUTH_SERVERS
     for service, (variable, default, container) in auth.items():
         url = f"BETTER_AUTH_URL: http://localhost:${{{variable}:-{default}}}"
         assert url in services[service], service
