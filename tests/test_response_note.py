@@ -19,9 +19,9 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
-from starlette.testclient import TestClient
 
 from tests.e2e.response_note import NO_CODE_READ, response_note
+from tests.fakes import TestClient
 
 MARKER = "wp64-body-text"
 """Planted wherever a response could leak from; a note that carries it carried a body or a header."""
