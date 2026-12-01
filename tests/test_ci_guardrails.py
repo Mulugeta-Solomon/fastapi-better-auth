@@ -57,7 +57,10 @@ HOST_PORT_VARIABLES = {
     "auth-redis": "HARNESS_AUTH_REDIS_PORT",
     "auth-strict": "HARNESS_AUTH_STRICT_PORT",
     "auth-throttled": "HARNESS_AUTH_THROTTLED_PORT",
+    "auth-cookies": "HARNESS_AUTH_COOKIES_PORT",
 }
+AUTH_SERVERS = 5
+"""auth, auth-redis, auth-strict, auth-throttled and auth-cookies."""
 JOB_TIMEOUT = re.compile(r"^    timeout-minutes: (?P<minutes>\d+)\s*$", re.MULTILINE)
 """A job-level bound: four spaces deep, beside `runs-on:`, not a step's own six-space one."""
 MAX_JOB_MINUTES = 60
@@ -493,11 +496,50 @@ def test_an_auth_servers_origin_follows_its_host_port() -> None:
     services = compose_services()
     auth = {name: port for name, port in published_ports().items() if name.startswith("auth")}
 
-    assert len(auth) == 4
+    assert len(auth) == AUTH_SERVERS
     for service, (variable, default, container) in auth.items():
         url = f"BETTER_AUTH_URL: http://localhost:${{{variable}:-{default}}}"
         assert url in services[service], service
         assert f'PORT: "{container}"' in services[service], service
+
+
+DECLARED_PROFILE = re.compile(r'^\s+profiles: \["(?P<name>[a-z]+)"\]$', re.MULTILINE)
+PROFILES_KEY = re.compile(r"^\s+profiles:", re.MULTILINE)
+"""Every `profiles:` key, in any spelling: the locator above reads one profile per service."""
+COMPOSE_CALL = re.compile(r"^\s*(?:run: )?docker compose (?P<args>.*)$", re.MULTILINE)
+COMPOSE_MENTION = re.compile(r"^(?!\s*#).*\bdocker[ -]compose\s", re.MULTILINE)
+"""Any compose command outside a comment, wherever it sits on its line: one chained behind `&&`
+or wrapped in `sh -c` is a call the locator above would not see."""
+PROFILE_FLAG = re.compile(r"--profile (\S+)")
+PROFILED_FILES = (TEST, CANARY, ROOT / "CONTRIBUTING.md", ROOT / "harness" / "README.md")
+PROFILED_CALLS = 12
+"""test.yml's up, logs and down, canary.yml's two ups and two logs, CONTRIBUTING.md's up, down and
+override up, and harness/README.md's up and override up: a locator that found fewer is broken."""
+
+
+def declared_profiles() -> set[str]:
+    """Every profile a compose service declares. A `profiles:` line in another shape (two
+    profiles, a block list, a hyphen in the name) fails here instead of being left out, because a
+    profile this does not see is one no command is required to start."""
+    text = COMPOSE.read_text(encoding="utf-8")
+    found = [match["name"] for match in DECLARED_PROFILE.finditer(text)]
+    assert len(found) == len(PROFILES_KEY.findall(text)), "a `profiles:` line this cannot read"
+    return set(found)
+
+
+def test_every_harness_command_starts_every_profile_the_compose_file_declares() -> None:
+    """A posture no command starts is a server no lane tests: its live tests skip locally and fail
+    in CI, or, in a doc, a reader runs a harness that is missing one."""
+    profiles = declared_profiles()
+    texts = [(path.name, path.read_text(encoding="utf-8")) for path in PROFILED_FILES]
+    calls = [(name, call["args"]) for name, text in texts for call in COMPOSE_CALL.finditer(text)]
+    mentions = sum(len(COMPOSE_MENTION.findall(text)) for _, text in texts)
+
+    assert profiles, "no profile found in the compose file; this would check nothing"
+    assert len(calls) == PROFILED_CALLS, calls
+    assert mentions == PROFILED_CALLS, "a compose command that does not start its line"
+    for name, args in calls:
+        assert set(PROFILE_FLAG.findall(args)) == profiles, (name, args)
 
 
 def test_the_e2e_defaults_follow_the_compose_defaults() -> None:

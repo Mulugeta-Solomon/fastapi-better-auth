@@ -19,6 +19,44 @@ const rateLimit = Number.isInteger(getSessionMax) && getSessionMax > 0
   ? { enabled: true, customRules: { "/get-session": { window: 10, max: getSessionMax } } }
   : null;
 
+// The cookie posture (:3104). Each variable sets one upstream `advanced` option, and with none
+// set there is no `advanced` key at all, so the other servers keep upstream's defaults. Unset or
+// empty leaves an option out. Whitespace only, or a switch that is not one of the words below,
+// throws here at load, so that container never turns healthy. A value that parses but is wrong
+// is caught by the live test that reads the cookie the server sets.
+const SWITCH = new Map([
+  ["1", true], ["true", true], ["yes", true], ["on", true],
+  ["0", false], ["false", false], ["no", false], ["off", false],
+]);
+
+function setting(name) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return undefined;
+  if (!raw.trim()) throw new Error(`${name} is set but blank`);
+  return raw.trim();
+}
+
+function switchSetting(name) {
+  const value = setting(name);
+  if (value === undefined) return undefined;
+  const parsed = SWITCH.get(value.toLowerCase());
+  if (parsed === undefined) {
+    throw new Error(`${name} must be one of ${[...SWITCH.keys()].join(", ")}`);
+  }
+  return parsed;
+}
+
+const useSecureCookies = switchSetting("USE_SECURE_COOKIES");
+const cookiePrefix = setting("COOKIE_PREFIX");
+const crossSubDomainDomain = setting("CROSS_SUBDOMAIN_DOMAIN");
+const advanced = {
+  ...(useSecureCookies !== undefined && { useSecureCookies }),
+  ...(cookiePrefix !== undefined && { cookiePrefix }),
+  ...(crossSubDomainDomain !== undefined && {
+    crossSubDomainCookies: { enabled: true, domain: crossSubDomainDomain },
+  }),
+};
+
 // Exported so the seed can promote a user to `admin`: role assignment is a database
 // operation upstream, and every admin endpoint is gated on it.
 export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
@@ -32,6 +70,7 @@ export const auth = betterAuth({
   // session; without it those columns do not exist at all.
   plugins: [jwt(), bearer({ requireSignature }), admin()],
   ...(rateLimit && { rateLimit }),
+  ...(Object.keys(advanced).length > 0 && { advanced }),
   ...(redis && {
     // All five methods the interface declares, identically at 1.7.1 and 1.7.3
     // (@better-auth/core/dist/db/type.d.mts:148-193). EXPIRE ... NX is what makes

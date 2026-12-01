@@ -64,13 +64,14 @@ The tests marked `e2e` run against real Better Auth servers. They are excluded b
 (`addopts = "-m 'not e2e'"` in `pyproject.toml`), so `uv run pytest -q` never needs Docker.
 
 The servers are defined in `harness/docker-compose.yml`: Better Auth on Node with Postgres, and
-optional profiles for Redis secondary storage, the strict `bearer` posture and a rate-limited
-`get-session`. Start every profile, as CI does, then run the marked tests:
+optional profiles for Redis secondary storage, the strict `bearer` posture, a rate-limited
+`get-session`, and `postures`, which runs the production cookie settings. Start every profile, as
+CI does, then run the marked tests:
 
 ```bash
-docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled up --build -d --wait
+docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled --profile postures up --build -d --wait
 uv run pytest -m e2e -q
-docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled down -v
+docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled --profile postures down -v
 ```
 
 `harness/docker-compose.yml` runs the default backend line, Postgres 18 and Redis 8.10. CI also
@@ -79,7 +80,7 @@ To run one of them locally, add its override file after the base file in the `up
 example the held older line:
 
 ```bash
-docker compose -f harness/docker-compose.yml -f harness/backends/postgres-17-redis-7.4/docker-compose.yml --profile redis --profile strict --profile throttled up --build -d --wait
+docker compose -f harness/docker-compose.yml -f harness/backends/postgres-17-redis-7.4/docker-compose.yml --profile redis --profile strict --profile throttled --profile postures up --build -d --wait
 ```
 
 The `pytest` and `down` commands stay the same. Compose takes the project name from the first
@@ -90,9 +91,9 @@ published on `127.0.0.1` only. If a default port is taken on your machine, set t
 `HARNESS_*_PORT` variable (for example `HARNESS_POSTGRES_PORT`) before both commands: Compose and
 the tests read the same variables. The tests can also be pointed at other servers with
 `HARNESS_URL`, `REDIS_HARNESS_URL`, `STRICT_HARNESS_URL`, `THROTTLED_HARNESS_URL`,
-`HARNESS_POSTGRES_URL` and `HARNESS_REDIS_URL` (defaults in `tests/e2e/conftest.py`). Locally, a
-test whose profile is not running is skipped with a reason; in CI it fails. `harness/README.md`
-describes each server.
+`COOKIES_HARNESS_URL`, `HARNESS_POSTGRES_URL` and `HARNESS_REDIS_URL` (defaults in
+`tests/e2e/conftest.py`). Locally, a test whose profile is not running is skipped with a reason;
+in CI it fails. `harness/README.md` describes each server.
 
 ## How to make a change
 

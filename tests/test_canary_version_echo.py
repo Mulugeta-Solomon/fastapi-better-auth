@@ -23,6 +23,7 @@ from typing import NamedTuple, Protocol, cast
 import pytest
 
 from tests.script_loader import load_script_module
+from tests.test_ci_guardrails import declared_profiles
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 COMPOSE_FILE = ROOT / "harness" / "docker-compose.yml"
@@ -34,6 +35,7 @@ ECHO_CALL = 'harness_better_auth_version.py --expected "$MATRIX_VERSION"'
 
 
 class EchoScript(Protocol):
+    COMPOSE: tuple[str, ...]
     SERVICES: tuple[str, ...]
 
     def main(
@@ -114,6 +116,16 @@ def test_every_server_the_harness_builds_is_read(script: EchoScript) -> None:
     """A fifth posture added to the compose file without being read would be an unnamed leg."""
     assert "auth" in script.SERVICES
     assert auth_server_services() == frozenset(script.SERVICES)
+
+
+def test_the_echo_enables_every_profile_so_it_can_reach_every_server(script: EchoScript) -> None:
+    """`docker compose exec` cannot reach a service whose profile the command leaves out, so a
+    server in a profile the echo does not name fails every leg before its tests."""
+    command = script.COMPOSE
+    enabled = {command[i + 1] for i, part in enumerate(command[:-1]) if part == "--profile"}
+
+    assert declared_profiles(), "no profile found in the compose file; this would check nothing"
+    assert enabled == declared_profiles()
 
 
 def test_a_concrete_entry_the_servers_run_passes_and_publishes_it(

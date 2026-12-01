@@ -123,7 +123,10 @@ cookie's name does not depend on `SameSite` or `Domain=`: it is built from the c
 the `__Secure-` prefix alone (`dist/cookies/index.mjs:28-33`, both versions), and the `__Secure-`
 prefix follows `advanced.useSecureCookies`, else the base URL's protocol, else production mode
 (`:23`) — so `CookieVerifier` reads the same `__Secure-better-auth.session_token` by default in
-both. What is on this side, in both:
+both. The live conformance lane runs a server with `useSecureCookies`, a custom `cookiePrefix` and
+`crossSubDomainCookies`: it sets `__Secure-harness.session_token` with `Domain=harness.test`, and
+both cookie modes read it with `cookie_name="harness.session_token"` and `secure_cookies` at its
+default. What is on this side, in both:
 
 1. **CORS with credentials allowed, from an explicit origin list.** Siblings are one site but two
    origins, so a same-site front end needs this exactly as a cross-site one does. A wildcard is not

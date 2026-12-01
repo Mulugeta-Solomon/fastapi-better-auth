@@ -245,7 +245,7 @@ Every parameter is keyword-only. An unusable value is a `ConfigurationError` at 
 | `transport` | `None` | The HTTP client. `None` builds an `HttpxTransport` at construction, which needs the `[httpx]` extra. See [HTTP clients](http-clients.md). |
 | `secret` | `None` | A `SharedSecret` for the local signature check. Recommended; see [Configure the secret](#configure-the-secret). |
 | `secrets` | `None` | A list of `SharedSecret` for a rotation. At most one of `secret` and `secrets`. |
-| `cookie_name` | `"better-auth.session_token"` | The cookie name without its prefix. |
+| `cookie_name` | `"better-auth.session_token"` | The cookie name without its prefix. A Better Auth server with a custom `advanced.cookiePrefix` is read with `cookie_name="<prefix>.session_token"`; the `__Secure-` in front of it stays `secure_prefix`'s. |
 | `secure_prefix` | `"__Secure-"` | The prefix read when `secure_cookies` is `True`. |
 | `secure_cookies` | `True` | `True` reads only `{secure_prefix}{cookie_name}`; `False` reads only `cookie_name`. Never both. |
 | `base_path` | `"/api/auth"` | The path Better Auth is mounted at; `""` for the root. |

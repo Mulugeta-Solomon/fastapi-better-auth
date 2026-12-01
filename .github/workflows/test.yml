@@ -159,7 +159,9 @@ jobs:
         # Both gate: the stores answer two different truths and only one of them is Postgres.
         # strict (:3102) and throttled (:3103) are the two postures Mode C's conformance legs
         # need: a bearer plugin with requireSignature on, and a real rate limit on get-session.
-        run: docker compose --profile redis --profile strict --profile throttled up --build -d --wait
+        # postures brings up the servers that differ in configuration only; the first is
+        # auth-cookies (:3104), with the cookie settings of a deployment over https.
+        run: docker compose --profile redis --profile strict --profile throttled --profile postures up --build -d --wait
       - name: Check the backend line
         # Asks the running Postgres and Redis for their versions and fails before any test
         # unless they are what the leg's compose files pin and those files are its line.
@@ -172,10 +174,10 @@ jobs:
         run: uv run pytest -m e2e -q -rs --cov=fastapi_better_auth --cov-append --cov-fail-under=80
       - name: Harness logs
         if: failure()
-        run: docker compose --profile redis --profile strict --profile throttled logs
+        run: docker compose --profile redis --profile strict --profile throttled --profile postures logs
       - name: Teardown
         if: always()
-        run: docker compose --profile redis --profile strict --profile throttled down -v
+        run: docker compose --profile redis --profile strict --profile throttled --profile postures down -v
 
   e2e-gate:
     # The required check. A job whose needs failed is skipped, and GitHub reports a skipped job

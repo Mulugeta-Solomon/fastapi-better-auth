@@ -87,7 +87,7 @@ jobs:
       - name: Start harness (better-auth@${{ matrix.version }})
         env:
           BETTER_AUTH_VERSION: ${{ matrix.version }}
-        run: docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled up --build -d --wait
+        run: docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled --profile postures up --build -d --wait
       - name: Echo the better-auth version the harness runs
         id: echo
         env:
@@ -100,7 +100,7 @@ jobs:
         run: uv run pytest -m e2e -q -rs
       - name: Harness logs
         if: failure()
-        run: docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled logs
+        run: docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled --profile postures logs
       # passed / conformance failed (pytest ran and failed) / could not run (an earlier step
       # failed and pytest was skipped), with the run attempt and the UTC time it was recorded.
       # A cancelled leg records nothing and so files nothing.
@@ -163,7 +163,7 @@ jobs:
       - name: Start harness (better-auth@${{ matrix.version }})
         env:
           BETTER_AUTH_VERSION: ${{ matrix.version }}
-        run: docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled up --build -d --wait
+        run: docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled --profile postures up --build -d --wait
       - name: Echo the better-auth version the harness runs
         id: echo
         env:
@@ -199,7 +199,7 @@ jobs:
           "$WHEEL_VENV/bin/python" -m pytest tests/e2e -m e2e -q -rs
       - name: Harness logs
         if: failure()
-        run: docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled logs
+        run: docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled --profile postures logs
       # Recorded with the runner's python3, never the wheel venv or `uv run`: the reporter is
       # standard-library only, so recording installs nothing from the checkout.
       - name: Record this leg's verdict

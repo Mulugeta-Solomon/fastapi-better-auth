@@ -27,6 +27,7 @@ AUTH_PORT = harness_port("HARNESS_AUTH_PORT", "3100")
 AUTH_REDIS_PORT = harness_port("HARNESS_AUTH_REDIS_PORT", "3101")
 AUTH_STRICT_PORT = harness_port("HARNESS_AUTH_STRICT_PORT", "3102")
 AUTH_THROTTLED_PORT = harness_port("HARNESS_AUTH_THROTTLED_PORT", "3103")
+AUTH_COOKIES_PORT = harness_port("HARNESS_AUTH_COOKIES_PORT", "3104")
 POSTGRES_PORT = harness_port("HARNESS_POSTGRES_PORT", "15432")
 REDIS_PORT = harness_port("HARNESS_REDIS_PORT", "16379")
 
@@ -36,6 +37,7 @@ STRICT_HARNESS_URL = os.environ.get("STRICT_HARNESS_URL", f"http://localhost:{AU
 THROTTLED_HARNESS_URL = os.environ.get(
     "THROTTLED_HARNESS_URL", f"http://localhost:{AUTH_THROTTLED_PORT}"
 )
+COOKIES_HARNESS_URL = os.environ.get("COOKIES_HARNESS_URL", f"http://localhost:{AUTH_COOKIES_PORT}")
 HARNESS_SECRET = os.environ.get("HARNESS_SECRET", "harness-secret-do-not-use-in-production")
 SEED_EMAIL = os.environ.get("SEED_EMAIL", "seed@example.com")
 SEED_PASSWORD = os.environ.get("SEED_PASSWORD", "seed-password-123")
@@ -189,6 +191,17 @@ def throttled_harness() -> str:
     (which would also flip the cookie name to `__Secure-` over http).
     """
     return _reachable(THROTTLED_HARNESS_URL, label="throttled-profile", profile="throttled")
+
+
+@pytest.fixture(scope="session")
+def cookies_harness() -> str:
+    """The production cookie posture: `docker compose --profile postures up -d --wait`.
+
+    `advanced: { useSecureCookies: true, cookiePrefix: "harness", crossSubDomainCookies:
+    { enabled: true, domain: "harness.test" } }`, over http like the others, so its session cookie
+    is `__Secure-harness.session_token` with `Domain=harness.test`.
+    """
+    return _reachable(COOKIES_HARNESS_URL, label="cookie-posture", profile="postures")
 
 
 @pytest.fixture(scope="session")
