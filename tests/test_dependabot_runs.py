@@ -913,12 +913,18 @@ def test_a_workflow_list_over_the_size_cap_cannot_be_answered(
 def test_the_cap_counts_bytes_not_characters(
     script: Script, workflow: Workflow, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    body = page([marked(1)])
-    gh = FakeGh([body[:-1] + " " + chr(0xE9) * (CAP // 2) + body[-1]])
+    """The body is JSON the script would read, a good run and a field it ignores, so only its size
+    can refuse it: under the cap in characters, over it in bytes."""
+    document = {**json.loads(page([row(1, SCHEDULED)])), "unread": chr(0xE9) * (CAP // 2)}
+    body = json.dumps(document, ensure_ascii=False)
+    assert len(body) <= CAP < len(body.encode("utf-8"))
+    gh = FakeGh([body])
 
     outcome = run_script(script, gh, workflow, capsys)
 
     assert_cannot_answer(outcome)
+    (error,) = outcome.error_lines()
+    assert "is larger than" in error
 
 
 def test_an_answer_of_exactly_the_cap_is_read(
