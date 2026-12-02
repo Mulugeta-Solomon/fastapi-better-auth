@@ -668,7 +668,7 @@ def unified(
 
     old, new = sides(change, before, after) if text is None else text
     lines = difflib.unified_diff(old, new, fromfile=label(before), tofile=label(after))
-    return [line if line.endswith("\n") else f"{line}\n" for line in lines]
+    return list(lines)
 
 
 def fenced(text: str) -> str:
