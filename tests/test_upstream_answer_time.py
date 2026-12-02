@@ -259,6 +259,7 @@ REPORT_ARGV = [
     "--run-attempt", "1",
     "--upstream-files", "success",
     "--upstream-files-changed", "",
+    "--dependabot-runs", "skipped",
 ]  # fmt: skip
 
 

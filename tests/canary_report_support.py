@@ -124,7 +124,7 @@ def report(
     changed: str = "",
     watch_at: str = ANSWERED,
     files_at: str = ANSWERED,
-    dependabot: str | None = None,
+    dependabot: str = "skipped",
     dependabot_failed: str = "",
     dependabot_passed: str = "",
     dependabot_at: str = ANSWERED,
@@ -156,20 +156,14 @@ def report(
         watch_at,
         "--upstream-files-at",
         files_at,
-        *(
-            []
-            if dependabot is None
-            else [
-                "--dependabot-runs",
-                dependabot,
-                "--dependabot-failed",
-                dependabot_failed,
-                "--dependabot-passed",
-                dependabot_passed,
-                "--dependabot-at",
-                dependabot_at,
-            ]
-        ),
+        "--dependabot-runs",
+        dependabot,
+        "--dependabot-failed",
+        dependabot_failed,
+        "--dependabot-passed",
+        dependabot_passed,
+        "--dependabot-at",
+        dependabot_at,
         *([] if expect_wheel is None else ["--expect-wheel-version", expect_wheel]),
     ]
     return script.main(argv, gh=gh, clock=None if now is None else (lambda: now))
