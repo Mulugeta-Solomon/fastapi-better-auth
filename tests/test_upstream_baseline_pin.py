@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
 
 import pytest
 
@@ -19,13 +20,49 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 HARNESS_PACKAGE = ROOT / "harness" / "auth-server" / "package.json"
 BASELINE = ROOT / ".github" / "upstream-baseline.json"
 
+PART = r"(?:0|[1-9][0-9]{0,5})"
+PLAIN_VERSION = re.compile(rf"{PART}\.{PART}\.{PART}")
+"""`X.Y.Z` in ASCII digits only: `\\d` would also take the digits of other scripts. No leading zero
+in a part, at most six digits a part, and `fullmatch` so a trailing newline is not forgiven."""
+
+PIN_NAME = 'the harness pin (`dependencies["better-auth"]` in harness/auth-server/package.json)'
+SEEN_NAME = (
+    "the baseline's `latest` version (`tags.latest.version` in .github/upstream-baseline.json)"
+)
 BASELINE_COMMAND = "python .github/scripts/upstream_files.py baseline latest"
+
+
+def parts(version: str) -> tuple[int, int, int]:
+    major, minor, patch = (int(part) for part in version.split("."))
+    return major, minor, patch
+
+
+def not_plain(name: str, value: object) -> str | None:
+    if isinstance(value, str) and PLAIN_VERSION.fullmatch(value):
+        return None
+    return (
+        f"{name} is not a plain X.Y.Z version: {value!r}. A range, a pre-release or a dist-tag "
+        "cannot be compared, so the guard refuses it rather than pass."
+    )
+
+
+def older_message(pin: str, seen: str) -> str:
+    return (
+        f"The baseline's `latest` is {seen}, older than the harness pin {pin}. Read what moved "
+        f"(`python .github/scripts/upstream_files.py diff --from {seen} --to {pin}`), then record "
+        f'it (`{BASELINE_COMMAND}`); see "When Better Auth changes a file this library reads" in '
+        "CONTRIBUTING.md."
+    )
 
 
 def problem(pin: object, seen: object) -> str | None:
     """The instruction to give when the pin is past what the baseline has seen, or the reason a
     value cannot be compared; `None` when the baseline is as new as the pin or newer."""
-    return None
+    refused = not_plain(PIN_NAME, pin) or not_plain(SEEN_NAME, seen)
+    if refused:
+        return refused
+    assert isinstance(pin, str) and isinstance(seen, str)  # narrowed by not_plain
+    return older_message(pin, seen) if parts(seen) < parts(pin) else None
 
 
 NOT_OLDER = [
