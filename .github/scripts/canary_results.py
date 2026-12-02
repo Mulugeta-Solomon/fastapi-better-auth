@@ -26,7 +26,8 @@ MAX_RESULT_BYTES = 4096
 LANES = ("head", "wheel")
 VERDICTS = ("passed", "conformance-failed", "could-not-run")
 VERSION = re.compile(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(?:-[0-9A-Za-z.]{1,32})?")
-"""`\\d` matches the digits of every script, so every digit class here is `[0-9]`."""
+"""Python's digit shorthand matches the digits of every script, so every digit class here is
+`[0-9]`, and no script under `.github/scripts/` uses the shorthand."""
 WHEEL_VERSION = re.compile(r"[0-9][0-9A-Za-z.+!-]{0,63}")
 ATTEMPT = re.compile(r"[1-9][0-9]{0,5}")
 TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
