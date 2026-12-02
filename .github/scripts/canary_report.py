@@ -14,8 +14,9 @@ then:
 - the upstream-files job (`upstream_files.py check`) files one issue when it could not compare
   (it failed, or it was cancelled, which here means its time limit ran out or its runner was
   lost), and one per released line whose files changed, filed once and never commented on,
-  closed when the line matches the baseline again; a skipped job plans and closes nothing, and a
-  malformed `changed` value plans nothing for this job and fails the report;
+  closed when the line matches the baseline again; a skipped job plans and closes nothing; a
+  malformed `changed` value fails the report, and on a job that succeeded it plans nothing for
+  this job (a failed or cancelled job's `changed` means nothing and is not read);
 
 - a failure files an issue, or comments on the open issue with that title, so a repeat failure
   is never silent;
@@ -335,12 +336,13 @@ def plan_upstream_files(context: Context) -> list[Action]:
     issue and leave the per-line issues alone. A changed line's issue is filed once and never
     commented on; it closes when a run finds the line matching the baseline again. A skipped job
     plans and closes nothing: the daily tick skips it on every day without a release, which says
-    nothing about the files."""
-    if context.files_changed is None or context.upstream_files == "skipped":
-        return []
+    nothing about the files. A failed or cancelled job's `changed` means nothing, so it is not
+    read for them: a malformed one still fails the report."""
     if context.upstream_files in {"failure", "cancelled"}:
         issue = files_unread_issue(context.upstream_files, context.run_url)
         return [file_or_comment(issue, context.open_issues, context.run_url)]
+    if context.files_changed is None or context.upstream_files == "skipped":
+        return []
     comment = f"The upstream files this library reads were compared in {context.run_url}."
     actions = close_matching(re.compile(re.escape(FILES_TITLE)), context.open_issues, comment)
     changed = dict(context.files_changed)

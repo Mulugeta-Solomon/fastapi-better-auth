@@ -14,8 +14,9 @@ baseline (`.github/scripts/upstream_files.py check`). Its result and its `change
   not stay quiet for ever;
 - on `skipped` plans nothing and closes nothing: the daily tick skips the job on every day
   without a release, and a skip must never read as "caught up";
-- refuses a malformed `changed` value with an `::error::`, plans nothing for this job, and fails
-  the report, while every other plan still runs.
+- refuses a malformed `changed` value with an `::error::` and fails the report, while every other
+  plan still runs; on `success` it plans nothing for this job, and on `failure` or `cancelled`,
+  whose `changed` means nothing, the could-not-compare issue is filed all the same.
 
 The issue's text is ours: the tag, the checked version, the run, where the diff is and where the
 procedure is. No path and no upstream text.
