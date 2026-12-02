@@ -126,8 +126,11 @@ def test_a_file_over_the_input_cap_on_either_side_is_not_diffed_in_the_summary(
     assert "line30" not in summary
 
 
-def test_the_cap_is_20000_lines_a_side(script: Any) -> None:
-    assert script.MAX_DIFF_INPUT_LINES == 20_000
+def test_the_cap_is_5000_lines_a_side(script: Any) -> None:
+    """Three times the largest watched file (1,583 lines at 1.7.29), and low enough that the
+    slowest input for difflib (each line repeated just under one percent of the time) takes
+    under a second a file: at 20,000 lines a side it took close to a minute."""
+    assert script.MAX_DIFF_INPUT_LINES == 5_000
 
 
 def test_a_file_under_the_input_cap_is_diffed_as_before(

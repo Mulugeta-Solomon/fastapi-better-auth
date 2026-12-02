@@ -431,6 +431,41 @@ def test_a_member_with_an_empty_dot_or_dot_dot_component_cannot_be_answered(
     assert name not in err
 
 
+def pax_tar(global_header: dict[str, str], members: dict[str, bytes]) -> bytes:
+    """A pax tar that opens with a global header holding these keys."""
+    buffer = io.BytesIO()
+    with tarfile.open(
+        fileobj=buffer, mode="w:", format=tarfile.PAX_FORMAT, pax_headers=global_header
+    ) as archive:
+        for name, content in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            archive.addfile(info, io.BytesIO(content))
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("key", ["path", "linkpath"])
+def test_a_global_pax_header_that_renames_members_cannot_be_answered(
+    script: Any, capsys: pytest.CaptureFixture[str], key: str
+) -> None:
+    """Python's tarfile gives a global header's `path` to every member after it, and npm's reader
+    does not, so the name read here would not be the name npm installs the member under."""
+    raw = pax_tar({key: f"package/{PATH}"}, {"package/dist/other.js": b"installed elsewhere"})
+
+    with pytest.raises(SystemExit) as exited:
+        script.members(raw, [PATH])
+
+    err = refused(capsys, exited)
+    assert "global pax header" in err
+    assert len(err.splitlines()) == 1
+
+
+def test_a_global_pax_header_that_renames_nothing_is_read(script: Any) -> None:
+    raw = pax_tar({"comment": "packed by a tool"}, {f"package/{PATH}": b"cookie"})
+
+    assert script.members(raw, [PATH]) == {PATH: b"cookie"}
+
+
 def test_the_message_counts_the_members_and_names_none(
     script: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
