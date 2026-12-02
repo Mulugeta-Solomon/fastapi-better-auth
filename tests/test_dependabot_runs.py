@@ -176,7 +176,6 @@ def test_a_key_with_only_per_dependency_runs_is_neither_failed_nor_passed(
 @pytest.mark.parametrize(
     "title",
     [
-        "uv in / for - Update #4",
         "uv in / for  - Update #4",
         "uv in / for fastapi, starlette - Update #4",
         "uv in / for @scope/pkg - Update #4",
@@ -618,6 +617,7 @@ def test_a_runs_page_that_is_not_the_shape_described_is_not_retried_and_cannot_b
 BAD_TITLES = {
     "no-pattern": f"{MARKER} Updates",
     "no-update-number": f"{MARKER} in / - Update #",
+    "for-with-nothing-after-it": f"{MARKER} in / for - Update #1",
     "no-directory": f"{MARKER} in  - Update #1",
     "relative-directory": f"{MARKER} in sub - Update #1",
     "capital-ecosystem": "Uv in / - Update #1",
@@ -669,7 +669,7 @@ def test_one_run_with_a_title_that_does_not_fit_cannot_be_answered(
 def test_a_title_at_the_edge_of_what_fits_is_understood(
     script: Script, workflow: Workflow, capsys: pytest.CaptureFixture[str], title: str
 ) -> None:
-    outcome = answer(script, workflow, capsys, [row(1, title)])
+    outcome = answer(script, workflow, capsys, [row(1, SCHEDULED), row(2, title)])
 
     assert outcome.code == 0
     assert outcome.error_lines() == []
