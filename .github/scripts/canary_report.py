@@ -147,7 +147,9 @@ DEPENDABOT_CANNOT = "canary: Dependabot's own runs cannot be checked"
 DEPENDABOT_FAILED = "canary: Dependabot's scheduled run failed: {ecosystem} in {directory}"
 """One title per key and no run id in it: at most one open issue per ecosystem and directory."""
 DEPENDABOT_ECOSYSTEM = r"(?P<ecosystem>[a-z][a-z0-9_]{0,31})"
-DEPENDABOT_DIRECTORY = r"(?P<directory>/[A-Za-z0-9._/-]{0,200})"
+DEPENDABOT_DIRECTORY = r"(?P<directory>/[A-Za-z0-9._/-]{0,149})"
+"""At most 150 characters with the slash: GitHub caps an issue title at 256, and the longest title
+these patterns admit must fit."""
 DEPENDABOT_FAILED_ENTRY = re.compile(
     rf"{DEPENDABOT_ECOSYSTEM}:{DEPENDABOT_DIRECTORY}=(?P<run>[1-9][0-9]{{0,19}})"
 )
