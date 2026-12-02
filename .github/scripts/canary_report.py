@@ -6,22 +6,30 @@ before pytest failed) - and writes it, with the versions the leg ran, its run at
 was recorded (UTC), to a small JSON file the leg uploads as an artifact. A cancelled step writes
 nothing: a cancelled leg files nothing.
 
-`report` runs in the one job that may write issues, one canary run at a time. It reads every
-leg's file, the upstream watch's job result, the upstream-files job's result and its `changed`
-output, and the expected matrix, lists the open `canary` issues with their last-update times, and
-then:
+`report` runs in the one job that may write issues, one canary run at a time. Nothing is closed on
+evidence older than the issue's last update: "Re-run failed jobs" hands this job a succeeded job's
+result and outputs from an earlier attempt, days old, and an issue a newer run filed in between
+must stay open. It reads every leg's file, the upstream watch's job result and the time it
+answered, the upstream-files job's result, its `changed` output and the time it answered, and the
+expected matrix, lists the open `canary` issues with their last-update times, and then:
 
 - the upstream watch (`upstream_release_watch.py`) files one issue when it could not decide (it
   failed, or it was cancelled, which here means its time limit ran out or its runner was lost)
-  and closes it when the watch read npm again; a skipped watch plans and closes nothing, as the
-  weekly cron and a manual dispatch skip it on every run;
+  and, when the watch read npm again, closes it if it was last updated before the watch answered
+  (`--upstream-watch-at`); a skipped watch plans and closes nothing, as the weekly cron and a
+  manual dispatch skip it on every run;
 
 - the upstream-files job (`upstream_files.py check`) files one issue when it could not compare
   (it failed, or it was cancelled, which here means its time limit ran out or its runner was
   lost), and one per released line whose files changed, filed once and never commented on,
-  closed when the line matches the baseline again; a skipped job plans and closes nothing; a
-  malformed `changed` value fails the report, and on a job that succeeded it plans nothing for
-  this job (a failed or cancelled job's `changed` means nothing and is not read);
+  closed when the line matches the baseline again; every close needs an issue last updated before
+  the job answered (`--upstream-files-at`); a skipped job plans and closes nothing; a malformed
+  `changed` value fails the report, and on a job that succeeded it plans nothing for this job (a
+  failed or cancelled job's `changed` means nothing and is not read). The same holds for the
+  watch and this job when a success carries no usable time, one that is missing, malformed or more
+  than `CLOCK_SKEW` ahead of the report's clock: one `::error::` names the argument and quotes
+  the value, that job plans nothing at all, and the job exits 1, while the legs and the other job
+  are planned as usual; a job that did not succeed has its time ignored;
 
 - a failure files an issue, or comments on the open issue with that title, so a repeat failure
   is never silent;
@@ -40,14 +48,17 @@ then:
   reports;
 - a lane whose job failed names, in one issue, every expected leg with no usable result, however
   many other legs recorded failures. A green lane closes that issue only when every expected leg
-  is covered; a green lane with a gap keeps it open, names the gap and fails the job;
+  is covered and the issue was last updated before the newest result among the lane's covering
+  results (after "Re-run failed jobs" a re-run leg's fresh pass is newer than the issue the first
+  attempt filed; a report re-run alone carries only old results and closes nothing newer than
+  them); a green lane with a gap keeps it open, names the gap and fails the job;
 - on a partial re-run, results from earlier attempts are weighed by attempt: an earlier pass
   covers its leg and closes only when the lane is green; an earlier failure of a released-version
   leg is stale, since its failure failed its job and so it is re-run; an earlier failure of a
-  pre-release leg failed no job, may not be re-run, and covers its leg without planning anything;
-  a failed
-  lane warns (no issue) about every leg covered only by an earlier pass, which on a full re-run
-  may hide a leg that died before recording;
+  pre-release leg failed no job, may not be re-run, covers its leg, and files its issue once when
+  no open issue has exactly that title (the first attempt's `gh issue create` may have failed),
+  never commenting; a failed lane warns (no issue) about every leg covered only by an earlier
+  pass, which on a full re-run may hide a leg that died before recording;
 - published-wheel legs that installed different wheel versions fail the job with an `::error::`
   naming each version and its legs (no issue): one run is one claim about the published wheel;
 - given `--expect-wheel-version` (a dispatch's `wheel-version` input), a published-wheel leg that
@@ -293,7 +304,8 @@ class Context:
         )
 
     def carried_prerelease(self, result: LegResult) -> bool:
-        """An earlier attempt's result on a pre-release leg: it covers, and plans nothing."""
+        """An earlier attempt's result on a pre-release leg: it covers; a failure of it files its
+        issue once when none is open (`refile_carried`), a pass closes as any earlier pass."""
         return not self.is_current(result) and is_prerelease(result.matrix_version)
 
 
@@ -315,8 +327,10 @@ def plan_watch(context: Context) -> list[Action]:
     """The daily watch: an issue when it could not decide, closed when it read npm again.
 
     A failed watch and a cancelled one (the report job runs only when the run was not cancelled,
-    so it passed its time limit or lost its runner) file, or comment on, the one issue. A skipped
-    watch plans and closes nothing: the weekly cron and a manual dispatch skip it on every run."""
+    so it passed its time limit or lost its runner) file, or comment on, the one issue. A watch
+    that succeeded closes it only if it was last updated before the watch answered, and plans
+    nothing when its time was refused. A skipped watch plans and closes nothing: the weekly cron
+    and a manual dispatch skip it on every run."""
     if context.upstream_watch in {"failure", "cancelled"}:
         if context.upstream_watch == "cancelled":
             cause = (
@@ -345,7 +359,9 @@ def plan_upstream_files(context: Context) -> list[Action]:
     A failed job and a cancelled one (the report job runs only when the run was not cancelled, so
     it passed its time limit or lost its runner) file, or comment on, the could-not-compare
     issue and leave the per-line issues alone. A changed line's issue is filed once and never
-    commented on; it closes when a run finds the line matching the baseline again. A skipped job
+    commented on; it closes when a run finds the line matching the baseline again, as does the
+    could-not-compare issue when the job succeeds, each only if it was last updated before the job
+    answered; a time that was refused plans nothing for the job, filing included. A skipped job
     plans and closes nothing: the daily tick skips it on every day without a release, which says
     nothing about the files. A failed or cancelled job's `changed` means nothing, so it is not
     read for them: a malformed one still fails the report."""
@@ -542,8 +558,9 @@ def plan_coverage(lane: str, results: Sequence[LegResult], context: Context) -> 
     """A lane with a gap names every expected leg with no usable result; full coverage closes.
 
     Checked per leg, so another leg's recorded failure never hides a missing one. A green lane
-    closes the issue only when every expected leg is covered; a green lane with a gap keeps it
-    open and says so. A cancelled or skipped lane says nothing.
+    closes the issue only when every expected leg is covered and the issue was last updated before
+    the newest covering result (`newest_covering`); a green lane with a gap keeps it open and says
+    so. A cancelled or skipped lane says nothing.
     """
     job = context.job_results[lane]
     if job not in {"success", "failure"}:

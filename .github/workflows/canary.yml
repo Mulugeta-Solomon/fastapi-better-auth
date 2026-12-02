@@ -36,7 +36,9 @@ jobs:
   upstream-check:
     # Only the daily watch narrows the sweep. The weekly cron and manual dispatch skip this
     # job, and a failure here widens the sweep rather than cancelling it - see the gates below.
-    # The report job files an issue when this job fails.
+    # The report job files an issue when this job fails, and closes it when this job succeeds,
+    # only if the issue was last updated before the `at` output, the time this job answered: a
+    # re-run keeps a succeeded job's outputs, so an old success must not close a newer issue.
     name: upstream release watch
     if: github.event_name == 'schedule' && github.event.schedule == '37 18 * * *'
     runs-on: ubuntu-latest
@@ -231,7 +233,9 @@ jobs:
     # Hashes the Better Auth files this library reads at the version each swept tag points at,
     # and compares them with .github/upstream-baseline.json. A change goes to this job's summary,
     # with its diff, and to the `changed` output; the report job files one issue per released
-    # line from it. A change never fails this job; it fails only when it cannot compare. A
+    # line from it, and closes an issue only if it was last updated before the `at` output, the
+    # time this job answered (a re-run keeps a succeeded job's outputs). A change never fails
+    # this job; it fails only when it cannot compare. A
     # pre-release tag that cannot be compared is information: a warning, and the released lines
     # are still compared. It runs when the conformance lanes run, so the reporter reads a skip as
     # nothing at all; a cancelled job (its time limit ran out, or its runner was lost) is read as
@@ -257,8 +261,12 @@ jobs:
 
   report:
     # The only job that can write issues. It reads the legs' verdicts and the upstream watch's
-    # result and files, comments on, or closes issues - nothing else. A pass closes only issues
-    # nothing has updated since it was recorded; a refused verdict, or a green lane missing an
+    # result and files, comments on, or closes issues - nothing else. Nothing is closed on
+    # evidence older than the issue's last update: a leg's pass closes only issues nothing has
+    # updated since it was recorded, the two jobs' successes only issues older than their `at`,
+    # and a green lane's unrecorded-result issue only one older than the lane's newest result. A
+    # carried pre-release failure (a re-run does not re-run that leg) files its issue when none
+    # is open. A refused verdict, or a green lane missing an
     # expected leg, or published-wheel legs that installed different wheel versions, is an
     # ::error:: that fails this job without blocking the others. A published-wheel leg that
     # installed another wheel than a dispatch's wheel-version files nothing; one ::error:: names
