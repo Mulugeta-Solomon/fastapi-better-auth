@@ -286,11 +286,9 @@ def test_a_green_upstream_watch_closes_its_issue(script: Report, tmp_path: pathl
     assert numbers(gh.of("close")) == ["7"]
 
 
-@pytest.mark.parametrize("watch", ["skipped", "cancelled"])
-def test_a_skipped_sweep_touches_nothing(
-    script: Report, tmp_path: pathlib.Path, watch: str
-) -> None:
-    """The daily watch found nothing new: no leg ran, no artifact exists, nothing changes."""
+def test_a_skipped_sweep_touches_nothing(script: Report, tmp_path: pathlib.Path) -> None:
+    """The daily watch found nothing new: no leg ran, no artifact exists, nothing changes. A
+    cancelled watch is not this: it files (`test_canary_report_watch.py`)."""
     gh = Gh({**STALE_OCTOBER, 7: WATCH_TITLE})
 
     assert (
@@ -298,7 +296,7 @@ def test_a_skipped_sweep_touches_nothing(
             script,
             tmp_path / "never-downloaded",
             gh,
-            watch=watch,
+            watch="skipped",
             jobs={"head": "skipped", "wheel": "skipped"},
         )
         == 0
