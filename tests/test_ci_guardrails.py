@@ -67,8 +67,8 @@ JOB_TIMEOUT = re.compile(r"^    timeout-minutes: (?P<minutes>\d+)\s*$", re.MULTI
 """A job-level bound: four spaces deep, beside `runs-on:`, not a step's own six-space one."""
 MAX_JOB_MINUTES = 60
 RUNS_ON = re.compile(r"^    runs-on:", re.MULTILINE)
-MIN_RUNNER_JOBS = 15
-"""test.yml's seven, release.yml's three and canary.yml's five: a locator that found fewer is broken."""
+MIN_RUNNER_JOBS = 16
+"""test.yml's seven, release.yml's three and canary.yml's six: a locator that found fewer is broken."""
 UNLOCKED_SYNC_JOBS = {"floors"}
 """`floors` re-locks with `--resolution lowest-direct` on purpose and then syncs `--frozen`."""
 
@@ -539,6 +539,135 @@ def test_the_report_job_says_what_the_upstream_files_job_does_to_a_run() -> None
         "The upstream-files job fails a run only when it cannot compare; a changed file is"
         " reported, never a failure."
     ) in comment
+
+
+DEPENDABOT_JOB = "dependabot-runs"
+JOB_PERMISSIONS = re.compile(
+    r"^    permissions:\n(?P<lines>(?:      [a-z-]+: [a-z]+\n)+)", re.MULTILINE
+)
+JOB_OUTPUTS = re.compile(r"^    outputs:\n(?P<lines>(?:      [a-z-]+: .*\n)+)", re.MULTILINE)
+STEP_ENV = re.compile(r"^          (?P<name>[A-Z_]+): (?P<value>.*)$", re.MULTILINE)
+
+
+def job_permissions(job: str) -> dict[str, str]:
+    """A job's own `permissions:` block as a dict; empty when it has none."""
+    found = JOB_PERMISSIONS.search(job)
+    if found is None:
+        return {}
+    pairs = [line.strip().partition(": ") for line in found["lines"].splitlines()]
+    return {name: value for name, _, value in pairs}
+
+
+def test_the_dependabot_job_runs_on_every_trigger_within_a_bound() -> None:
+    """No `if` and no `needs`: the daily watch, the weekly sweep and a dispatch all read
+    Dependabot's own runs, because a failure there tells nobody and cannot wait for a tag."""
+    job = jobs(CANARY)[DEPENDABOT_JOB]
+
+    assert re.search(r"^    name: Dependabot's own runs$", job, re.MULTILINE)
+    assert re.search(r"^    runs-on: ubuntu-latest$", job, re.MULTILINE)
+    assert re.search(r"^    timeout-minutes: 10$", job, re.MULTILINE)
+    assert not re.search(r"^    if:", job, re.MULTILINE)
+    assert not re.search(r"^    needs:", job, re.MULTILINE)
+    assert "continue-on-error" not in job
+
+
+def test_the_dependabot_job_reads_the_actions_api_and_nothing_else() -> None:
+    job = jobs(CANARY)[DEPENDABOT_JOB]
+
+    assert job_permissions(job) == {"actions": "read", "contents": "read"}
+    assert len(re.findall(r"^\s+permissions:", job, re.MULTILINE)) == 1
+
+
+def test_no_other_canary_job_gained_a_permission() -> None:
+    """Only the reporter writes issues and only the Dependabot job reads the Actions API; the
+    jobs that run npm-installed upstream code and pytest hold the workflow's read-only default."""
+    canary = jobs(CANARY)
+    text = CANARY.read_text(encoding="utf-8")
+
+    assert {name for name, job in canary.items() if "permissions:" in job} == {
+        DEPENDABOT_JOB,
+        "report",
+    }
+    assert job_permissions(canary["report"]) == {"contents": "read", "issues": "write"}
+    assert text.count("actions: read") == 1
+    assert text.count("actions: write") == 0
+    head = text.split("\njobs:\n", 1)[0]
+    assert "\npermissions:\n  contents: read\n" in head
+    assert "actions:" not in head.split("\npermissions:\n", 1)[1]
+
+
+def test_the_dependabot_job_exposes_what_its_script_answers() -> None:
+    job = jobs(CANARY)[DEPENDABOT_JOB]
+    step = re.search(r"^        id: (?P<id>[a-z-]+)$", job, re.MULTILINE)
+    outputs = JOB_OUTPUTS.search(job)
+
+    assert step is not None
+    assert outputs is not None
+    assert outputs["lines"].splitlines() == [
+        f"      failed: ${{{{ steps.{step['id']}.outputs.failed }}}}",
+        f"      passed: ${{{{ steps.{step['id']}.outputs.passed }}}}",
+        f"      at: ${{{{ steps.{step['id']}.outputs.at }}}}",
+    ]
+
+
+def test_the_dependabot_job_runs_only_its_script_with_a_read_only_checkout() -> None:
+    job = jobs(CANARY)[DEPENDABOT_JOB]
+    found = steps(job)
+    blocks = [block for step in found for block in run_blocks(step)]
+
+    assert len(found) == 2
+    assert "uses: actions/checkout@" in found[0]
+    assert "persist-credentials: false" in found[0]
+    assert re.findall(r"^          ([\w-]+):", found[0], re.MULTILINE) == ["persist-credentials"]
+    assert blocks == ['python3 .github/scripts/dependabot_runs.py --repo "$REPOSITORY"']
+    env = {found_env["name"]: found_env["value"] for found_env in STEP_ENV.finditer(found[1])}
+    assert env == {"GH_TOKEN": "${{ github.token }}", "REPOSITORY": "${{ github.repository }}"}
+    for word in ("docker", "npm", "npx", "node", "uv ", "setup-uv", "pip ", "issues"):
+        assert word not in job.lower(), word
+
+
+def test_the_dependabot_job_says_what_it_does_to_a_run() -> None:
+    job = jobs(CANARY)[DEPENDABOT_JOB]
+    comment = " ".join(
+        line.strip().lstrip("# ") for line in job.splitlines() if line.strip().startswith("#")
+    )
+
+    assert "scheduled run" in comment
+    assert "per-dependency run" in comment
+    assert "never judged" in comment
+
+
+def test_the_report_job_hands_the_dependabot_result_and_outputs_over_through_env() -> None:
+    (writer,) = [job for job in jobs(CANARY).values() if "issues: write" in job]
+    needs = re.search(r"^    needs: \[(?P<names>.*)\]$", writer, re.MULTILINE)
+
+    assert needs is not None
+    assert DEPENDABOT_JOB in {name.strip() for name in needs["names"].split(",")}
+    assert "DEPENDABOT_RUNS: ${{ needs.dependabot-runs.result }}\n" in writer
+    assert "DEPENDABOT_FAILED: ${{ needs.dependabot-runs.outputs.failed }}\n" in writer
+    assert "DEPENDABOT_PASSED: ${{ needs.dependabot-runs.outputs.passed }}\n" in writer
+    assert "DEPENDABOT_AT: ${{ needs.dependabot-runs.outputs.at }}\n" in writer
+    (block,) = [b for step in steps(writer) for b in run_blocks(step) if "canary_report.py" in b]
+    assert '--dependabot-runs "$DEPENDABOT_RUNS"' in block
+    assert '--dependabot-failed "$DEPENDABOT_FAILED"' in block
+    assert '--dependabot-passed "$DEPENDABOT_PASSED"' in block
+    assert '--dependabot-at "$DEPENDABOT_AT"' in block
+    assert "needs." not in block, "nothing from `needs` is written inside `run`"
+    assert "outputs." not in block
+
+
+def test_the_report_job_still_waits_for_every_job_it_reads() -> None:
+    (writer,) = [job for job in jobs(CANARY).values() if "issues: write" in job]
+    needs = re.search(r"^    needs: \[(?P<names>.*)\]$", writer, re.MULTILINE)
+
+    assert needs is not None
+    assert {name.strip() for name in needs["names"].split(",")} == {
+        "upstream-check",
+        "conformance",
+        "published-wheel",
+        "upstream-files",
+        DEPENDABOT_JOB,
+    }
 
 
 # --- harness and Dependabot -------------------------------------------------------------------
