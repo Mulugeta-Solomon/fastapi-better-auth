@@ -226,6 +226,30 @@ jobs:
           # attempt's verdict; the result records its attempt so the reporter can tell.
           overwrite: true
 
+  upstream-files:
+    # Hashes the Better Auth files this library reads at the version each swept tag points at,
+    # and compares them with .github/upstream-baseline.json. A change goes to this job's summary,
+    # with its diff, and to the `changed` output; the report job files one issue per released
+    # line from it. A change never fails this job; it fails only when it cannot compare. It runs
+    # when the conformance lanes run, so the reporter reads a skip as nothing at all.
+    name: upstream files this library reads
+    needs: upstream-check
+    if: >-
+      ${{ !cancelled()
+      && (needs.upstream-check.result != 'success'
+      || needs.upstream-check.outputs.should-run == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      changed: ${{ steps.files.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the upstream files this library reads with the baseline
+        id: files
+        run: python3 .github/scripts/upstream_files.py check
+
   report:
     # The only job that can write issues. It reads the legs' verdicts and the upstream watch's
     # result and files, comments on, or closes issues - nothing else. A pass closes only issues
@@ -235,12 +259,13 @@ jobs:
     # installed another wheel than a dispatch's wheel-version files nothing; one ::error:: names
     # them all. A failing pre-release leg files its issue but, with continue-on-error on its
     # leg, does not turn the run red, so a green run means every released-version leg passed.
-    # Only main
+    # The upstream-files job fails a run only when it cannot compare; a changed file is
+    # reported, never a failure. Only main
     # files issues: a branch dispatch's failures are its dispatcher's to read. A cancelled run
     # reports nothing. On a re-run, a failed lane warns (no issue) about legs covered only by
     # an earlier attempt's pass.
     name: file or close canary issues
-    needs: [upstream-check, conformance, published-wheel]
+    needs: [upstream-check, conformance, published-wheel, upstream-files]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -270,9 +295,14 @@ jobs:
           # The dispatch's wheel-version input; empty on a schedule. A published-wheel leg that
           # installed another wheel files nothing and fails this job once, naming every such leg.
           EXPECTED_WHEEL_VERSION: ${{ inputs.wheel-version }}
+          # The released tags whose watched files changed, as `tag=version`; checked again by
+          # the reporter before anything is planned.
+          UPSTREAM_FILES: ${{ needs.upstream-files.result }}
+          UPSTREAM_FILES_CHANGED: ${{ needs.upstream-files.outputs.changed }}
         run: >-
           python3 .github/scripts/canary_report.py report --results-dir canary-results
           --run-url "$RUN_URL" --upstream-watch "$UPSTREAM_WATCH"
           --head-job "$HEAD_JOB" --wheel-job "$WHEEL_JOB"
           --expected-versions "$EXPECTED_VERSIONS" --run-attempt "$GITHUB_RUN_ATTEMPT"
           --expect-wheel-version "$EXPECTED_WHEEL_VERSION"
+          --upstream-files "$UPSTREAM_FILES" --upstream-files-changed "$UPSTREAM_FILES_CHANGED"
