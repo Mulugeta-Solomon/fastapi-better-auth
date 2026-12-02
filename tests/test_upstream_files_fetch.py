@@ -329,10 +329,83 @@ def test_a_watched_member_is_read_by_its_exact_name(script: Any) -> None:
     [f"./package/{PATH}", f"package//{PATH}", f"Package/{PATH}", f"other/{PATH}", PATH],
     ids=["dot-slash", "double-slash", "case", "other-root", "no-root"],
 )
-def test_a_member_under_any_other_name_is_not_read(script: Any, name: str) -> None:
+def test_a_member_outside_package_cannot_be_answered(
+    script: Any, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    """npm drops the first path component of every member, whatever it is called, so a tarball
+    holding `package/<path>` and `other/<path>` hashes one file while npm installs the other."""
     raw = raw_tar({name: b"cookie"})
 
-    assert script.members(raw, [PATH]) == {PATH: None}
+    with pytest.raises(SystemExit) as exited:
+        script.members(raw, [PATH])
+
+    err = refused(capsys, exited)
+    assert "1 member" in err
+    assert name not in err
+    assert len(err.splitlines()) == 1
+
+
+def test_a_tarball_holding_the_same_path_under_two_roots_cannot_be_answered(
+    script: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw = raw_tar({f"package/{PATH}": b"hashed", f"other/{PATH}": b"installed"})
+
+    with pytest.raises(SystemExit) as exited:
+        script.members(raw, [PATH])
+
+    assert "1 member" in refused(capsys, exited)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [f"package/../{PATH}", f"package/./{PATH}", "package/dist//a.mjs"],
+    ids=["dot-dot", "dot", "empty-component"],
+)
+def test_a_member_with_an_empty_dot_or_dot_dot_component_cannot_be_answered(
+    script: Any, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    raw = raw_tar({f"package/{PATH}": b"cookie", name: b"other"})
+
+    with pytest.raises(SystemExit) as exited:
+        script.members(raw, [PATH])
+
+    err = refused(capsys, exited)
+    assert "1 member" in err
+    assert name not in err
+
+
+def test_the_message_counts_the_members_and_names_none(
+    script: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    marker = "UPSTREAM-NAME-91c"
+    raw = raw_tar(
+        {
+            f"package/{PATH}": b"cookie",
+            f"{marker}-one/x.mjs": b"1",
+            f"{marker}-two/x.mjs": b"2",
+            f"package/{marker}/../x.mjs": b"3",
+        }
+    )
+
+    with pytest.raises(SystemExit) as exited:
+        script.members(raw, [PATH])
+
+    err = refused(capsys, exited)
+    assert "3 members" in err
+    assert marker not in err
+
+
+def test_a_member_named_package_and_everything_under_it_is_accepted(script: Any) -> None:
+    raw = raw_tar(
+        {
+            "package": ("dir", ""),
+            f"package/{PATH}": b"cookie",
+            "package/dist/other.js": b"other",
+            "package/package.json": b"{}",
+        }
+    )
+
+    assert script.members(raw, [PATH]) == {PATH: b"cookie"}
 
 
 @pytest.mark.parametrize("kind", ["symlink", "hardlink", "dir", "fifo"])

@@ -641,6 +641,24 @@ def test_a_member_over_the_cap_fails_loudly(
     assert ADAPTER in err
 
 
+def test_a_tarball_with_a_member_outside_package_fails_loudly(
+    script: Any,
+    baseline: pathlib.Path,
+    workflow: Workflow,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """npm installs `other/...` as it installs `package/...`: the file hashed may not be the
+    file installed."""
+    registry = later(
+        Release("1.7.29", extra={f"other/{ADAPTER}": b"// installed\n"}), latest="1.7.29"
+    )
+
+    err = refused(script, baseline, registry, capsys, workflow)
+
+    assert "1 member" in err
+    assert "outside package/" in err
+
+
 @pytest.mark.parametrize("kind", ["symlink", "hardlink", "dir"])
 def test_a_watched_path_that_is_a_link_or_not_a_file_fails_loudly(
     script: Any,

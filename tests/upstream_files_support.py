@@ -113,7 +113,10 @@ class Release:
         peer: str = "1.4.6",
         core: str | None = None,
         files: Mapping[str, Mapping[str, Member | None]] | None = None,
+        extra: Mapping[str, Member] | None = None,
     ) -> None:
+        self.extra = dict(extra or {})
+        """Members of better-auth's tarball under exactly these names, whatever they are."""
         self.version = version
         self.peer = peer
         self.core = version if core is None else core
@@ -128,11 +131,15 @@ class Release:
         return self.core if package == CORE else self.version
 
     def members(self, package: str) -> dict[str, Member]:
-        return {
-            f"package/{path}": content
-            for path, content in self.files[package].items()
-            if content is not None
-        } | {"package/package.json": b'{"name": "fake"}'}
+        return (
+            {
+                f"package/{path}": content
+                for path, content in self.files[package].items()
+                if content is not None
+            }
+            | {"package/package.json": b'{"name": "fake"}'}
+            | (self.extra if package == ROOT else {})
+        )
 
 
 def build(
