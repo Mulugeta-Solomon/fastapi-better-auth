@@ -47,7 +47,7 @@ import zlib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Any, Protocol, TypeGuard, cast
 
 from canary_results import VERSION as EXACT_VERSION
 from canary_tags import DIST_TAGS, is_prerelease
@@ -265,13 +265,22 @@ def members(raw: bytes, paths: Iterable[str]) -> dict[str, bytes | None]:
     return found
 
 
+def is_version(value: object) -> TypeGuard[str]:
+    """A version that may go into a URL, an output or a summary: the watch's pattern (ASCII, at
+    most 64 characters) and the canary's exact one. `EXACT_VERSION` alone matches non-ASCII digits
+    and has no bound."""
+    return (
+        isinstance(value, str)
+        and VERSION.fullmatch(value) is not None
+        and EXACT_VERSION.fullmatch(value) is not None
+    )
+
+
 def plausible(version: object, what: str) -> str:
-    """A version that may go into a URL, an output or a summary: the watch's pattern, and exact.
+    """A version that may go into a URL, an output or a summary: see `is_version`.
 
     The value is never echoed: it came from the registry."""
-    if not (
-        isinstance(version, str) and VERSION.fullmatch(version) and EXACT_VERSION.fullmatch(version)
-    ):
+    if not is_version(version):
         fail(f"{what} is not a plausible version")
     return version
 
@@ -320,7 +329,7 @@ class Registry:
                 fail(f"the {package} packument is larger than the cap of {MAX_PACKUMENT_BYTES}")
             try:
                 parsed: object = json.loads(data)
-            except ValueError:
+            except (ValueError, RecursionError):
                 fail(f"the {package} packument is not JSON")
             if not isinstance(parsed, dict):
                 fail(f"the {package} packument is not a JSON object")
@@ -383,7 +392,7 @@ class Registry:
 
 def exact(declared: Mapping[str, object], package: str, version: str) -> str:
     value = declared.get(package)
-    if not (isinstance(value, str) and EXACT_VERSION.fullmatch(value)):
+    if not is_version(value):
         fail(f"{ROOT_PACKAGE} {version} does not declare an exact version of {package}")
     return value
 
@@ -409,7 +418,7 @@ def load_baseline(path: Path) -> dict[str, Entry]:
         fail(f"the baseline {path.name} cannot be read: {type(exc).__name__}")
     try:
         data: object = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         fail(f"the baseline {path.name} is not JSON")
     if not isinstance(data, dict):
         fail(f"the baseline {path.name} is not a JSON object")
@@ -432,7 +441,7 @@ def entry(tag: str, raw: object) -> Entry:
         fail(f"the baseline's {tag} entry holds other keys than version, better-call and files")
     version = plausible(fields["version"], f"the baseline's {tag} version")
     peer = fields["better-call"]
-    if not (isinstance(peer, str) and EXACT_VERSION.fullmatch(peer)):
+    if not is_version(peer):
         fail(f"the baseline's {tag} better-call is not an exact version")
     return Entry(version, peer, baseline_files(tag, fields["files"]))
 

@@ -380,6 +380,8 @@ def files_changed(value: str) -> tuple[tuple[str, str], ...] | None:
         if (
             DIST_TAGS.get(tag) != "release"
             or not VERSION.fullmatch(version)
+            or not version.isascii()  # `\d` in VERSION matches non-ASCII digits
+            or len(version) > 64  # the upstream watch's own bound on a version
             or tag in dict(entries)
         ):
             print(f"::error::the upstream-files job's changed output is malformed: {value!r}",
