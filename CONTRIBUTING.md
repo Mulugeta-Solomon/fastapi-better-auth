@@ -178,6 +178,14 @@ A change on `beta` files no issue: it is in the run's summary, for when you want
 coming. If the job could not compare at all, its own issue says so, and the job's error names the
 cause.
 
+A built Better Auth file newly cited in a document, in `src/` or in a test fails
+`tests/test_upstream_watch_list.py` until it has a line in `.github/scripts/upstream_watch_list.py`,
+watched or excluded, with its reason. A newly watched file changes what the baseline must hold, so
+record the baseline again in the same pull request, with no tag names: a baseline that lacks the
+new file cannot be rewritten in part. That records every tag as it resolves now. If the baseline's
+diff then shows a tag at a newer version, recording it says that release was seen, so read it first
+(`diff --from <recorded> --to <new>`) and do step 2 for it.
+
 ## How a release happens
 
 The maintainer releases. The steps:

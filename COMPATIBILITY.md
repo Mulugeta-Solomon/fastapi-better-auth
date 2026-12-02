@@ -96,8 +96,8 @@ The documents here cite the built Better Auth files each behaviour was read from
 (`dist/cookies/index.mjs`, `dist/db/internal-adapter.mjs` and others), at the versions they name.
 The live tests catch a change that breaks a tested behaviour. A change they do not cover passes
 them: at 1.7.16 Better Auth began to write a revocation key this library did not yet read, and
-every test stayed green. So each canary run that sweeps also hashes those files and compares them
-with a recorded baseline.
+no test caught it. So each canary run that sweeps also hashes those files and compares them with a
+recorded baseline.
 
 - **What is watched.** Every built file of `better-auth` and `@better-auth/core` that the
   documents, the code and the tests cite, each listed with the behaviour it carries in
@@ -310,12 +310,13 @@ with SQLAlchemy 2.0.24 and 2.1.9). See
   as digits). The first three are asserted against a running better-auth in the conformance lane, in
   both of its topologies. The fourth is asserted, after "revoke all sessions" and after an admin
   ban, wherever the running server has written it: a session key put back there must be refused
-  by Better Auth and by this library alike. Which servers write it is a read of each release's
-  built `dist/db/internal-adapter.mjs` on 2026-12-02, not a test: the key's prefix
-  `revoked-sessions-before-` is there at 1.7.28, 1.7.29 and 1.8.0-beta.12, and absent at 1.6.30,
-  1.6.35, 1.7.1, 1.7.5 and 1.7.6. So of the canary's nine legs, the server writes it on 1.7.28,
-  1.7.29, `latest` (1.7.29) and `beta` (1.8.0-beta.12), as the gating lane's 1.7.29 does, and not
-  on 1.6.30, 1.7.1, 1.7.5, 1.7.6 or `release-1.6` (1.6.35), the tags as they resolve today.
+  by Better Auth and by this library alike. Which servers can write it was read from each
+  release's built `dist/db/internal-adapter.mjs` on 2026-12-02, not tested: the key's prefix
+  `revoked-sessions-before-` is in that file at 1.7.28, 1.7.29 and 1.8.0-beta.12, and not in it at
+  1.6.30, 1.6.35, 1.7.1, 1.7.5 and 1.7.6. So of the canary's nine legs, the server can write it on
+  1.7.28, 1.7.29, `latest` (1.7.29) and `beta` (1.8.0-beta.12), as on the gating lane's 1.7.29,
+  and cannot on 1.6.30, 1.7.1, 1.7.5, 1.7.6 or `release-1.6` (1.6.35), the tags as they resolve
+  today.
 - **Mode C (remote get-session)** couples to *less*, and the honest word for it is "less", never
   "format-independent". It is **tested against better-auth 1.7.29**, which canary run 46204074780
   ran green on **2026-11-28** as `latest`, across all four harness postures. Its dependencies are
