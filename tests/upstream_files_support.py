@@ -8,12 +8,13 @@ touches the network or the disk.
 from __future__ import annotations
 
 import base64
+import datetime as dt
 import hashlib
 import io
 import json
 import pathlib
 import tarfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol, cast
 
 import pytest
@@ -39,7 +40,22 @@ LINK_TYPES = {
 class Script(Protocol):
     """The parts of `upstream_files.py` the tests call."""
 
-    def main(self, argv: Sequence[str] | None = None, fetch: Any = None) -> int: ...
+    def main(
+        self,
+        argv: Sequence[str] | None = None,
+        fetch: Any = None,
+        clock: Callable[[], dt.datetime] | None = None,
+    ) -> int: ...
+
+
+CHECKED = dt.datetime(2026, 12, 1, 9, 8, 7, tzinfo=dt.timezone.utc)
+CHECKED_AT = "2026-12-01T09:08:07Z"
+"""The clock every `check` here runs on, and the `at` output it must write."""
+
+
+def check_outputs(changed: str = "", prerelease: str = "") -> dict[str, str]:
+    """Every step output a `check` that answers writes, with the time of its answer."""
+    return {"changed": changed, "changed-prerelease": prerelease, "at": CHECKED_AT}
 
 
 def load() -> Any:
@@ -235,7 +251,9 @@ def check(
 ) -> tuple[int, str]:
     """A check that answers: its exit code and stdout, with nothing on stderr."""
     capsys.readouterr()
-    code = script.main(["check", "--baseline", str(baseline)], fetch=registry)
+    code = script.main(
+        ["check", "--baseline", str(baseline)], fetch=registry, clock=lambda: CHECKED
+    )
     captured = capsys.readouterr()
     assert captured.err == ""
     return code, captured.out

@@ -18,6 +18,7 @@ import pytest
 
 from tests.upstream_files_support import (
     ADAPTER,
+    CHECKED,
     CORE,
     ROOT,
     TAGS_RECORDED,
@@ -27,6 +28,7 @@ from tests.upstream_files_support import (
     adapter_at,
     build,
     check,
+    check_outputs,
     document,
     later,
     load,
@@ -133,12 +135,12 @@ def test_check_reads_through_the_script_opener_when_no_fetch_is_given(
     monkeypatch.setattr(script, "OPENER", opener)
     capsys.readouterr()
 
-    code = script.main(["check", "--baseline", str(baseline)])
+    code = script.main(["check", "--baseline", str(baseline)], clock=lambda: CHECKED)
 
     captured = capsys.readouterr()
     assert code == 0
     assert captured.err == ""
-    assert workflow.outputs() == {"changed": "latest=1.7.29", "changed-prerelease": ""}
+    assert workflow.outputs() == check_outputs("latest=1.7.29")
     assert "+// moved" in workflow.summary_text()
     assert opener.requests
     assert {request.get_header("User-agent") for request in opener.requests} == {script.USER_AGENT}

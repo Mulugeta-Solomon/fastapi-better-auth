@@ -34,6 +34,7 @@ from tests.upstream_files_support import (
     adapter_at,
     build,
     check,
+    check_outputs,
     document,
     later,
     load,
@@ -77,7 +78,7 @@ def test_nothing_moved_is_reported_as_unchanged(
     code, out = check(script, baseline, later(), capsys)
 
     assert code == 0
-    assert workflow.outputs() == {"changed": "", "changed-prerelease": ""}
+    assert workflow.outputs() == check_outputs()
     for tag, version in TAGS_RECORDED.items():
         assert f"better-auth@{tag}: {version}, as recorded; unchanged" in out
     assert "-> no change on a released tag" in out
@@ -103,7 +104,7 @@ def test_one_changed_file_is_reported_with_its_diff(
     code, out = check(script, baseline, registry, capsys)
 
     assert code == 0
-    assert workflow.outputs() == {"changed": "latest=1.7.29", "changed-prerelease": ""}
+    assert workflow.outputs() == check_outputs("latest=1.7.29")
     assert "better-auth@latest: recorded 1.7.28, now 1.7.29; 1 watched file changed" in out
     assert f"- changed: better-auth {ADAPTER}" in out
     assert "-> changed on a released tag: latest=1.7.29" in out
@@ -179,7 +180,7 @@ def test_a_pre_release_change_is_information_and_not_in_changed(
     code, out = check(script, baseline, registry, capsys)
 
     assert code == 0
-    assert workflow.outputs() == {"changed": "", "changed-prerelease": "beta=1.8.0-beta.12"}
+    assert workflow.outputs() == check_outputs(prerelease="beta=1.8.0-beta.12")
     assert "pre-release" in out
     assert "-> no change on a released tag" in out
     summary = workflow.summary_text()
@@ -261,7 +262,7 @@ def test_no_upstream_byte_reaches_stdout_stderr_or_a_step_output(
     assert MARKER not in out
     assert not [line for line in out.splitlines() if line.startswith("::")]
     assert MARKER not in workflow.output.read_text(encoding="utf-8")
-    assert workflow.outputs() == {"changed": "latest=1.7.29", "changed-prerelease": ""}
+    assert workflow.outputs() == check_outputs("latest=1.7.29")
     summary = workflow.summary_text()
     assert f"+::error::{MARKER}" in summary
     for line in summary.splitlines():

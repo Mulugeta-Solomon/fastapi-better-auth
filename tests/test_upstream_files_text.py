@@ -25,6 +25,7 @@ from tests.upstream_files_support import (
     Workflow,
     build,
     check,
+    check_outputs,
     load,
     record,
     recorded_releases,
@@ -196,7 +197,7 @@ def test_unprintable_characters_never_reach_the_summary_raw(
     code, out = check(script, baseline, registry, capsys)
 
     assert code == 0
-    assert workflow.outputs() == {"changed": "latest=1.7.29", "changed-prerelease": ""}
+    assert workflow.outputs() == check_outputs("latest=1.7.29")
     summary = workflow.summary_text()
     for char in RAW:
         assert char not in summary
@@ -377,7 +378,7 @@ def test_a_file_with_bytes_that_are_not_utf_8_is_reported_as_changed(
     code, out = check(script, baseline, registry, capsys)
 
     assert code == 0
-    assert workflow.outputs() == {"changed": "latest=1.7.29", "changed-prerelease": ""}
+    assert workflow.outputs() == check_outputs("latest=1.7.29")
     assert f"- changed: better-auth {ADAPTER}" in out
     summary = workflow.summary_text()
     assert "+// ok" in summary or "-// ok" in summary
