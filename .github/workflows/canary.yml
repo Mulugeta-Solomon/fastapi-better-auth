@@ -306,8 +306,8 @@ jobs:
     # reported, never a failure. Only main
     # files issues: a branch dispatch's failures are its dispatcher's to read. The Dependabot
     # job's answer files one issue per ecosystem and directory whose latest scheduled run failed,
-    # and closes it when a later scheduled run passed. A cancelled run reports nothing. On a re-run, a failed lane warns (no issue) about legs covered only by
-    # an earlier attempt's pass.
+    # and closes it when a later scheduled run passed. A cancelled run reports nothing. On a
+    # re-run, a failed lane warns (no issue) about legs covered only by an earlier attempt's pass.
     name: file or close canary issues
     needs: [upstream-check, conformance, published-wheel, upstream-files, dependabot-runs]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}

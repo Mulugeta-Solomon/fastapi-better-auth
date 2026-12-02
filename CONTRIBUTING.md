@@ -205,10 +205,9 @@ Dependabot's own update runs are listed in Actions as "Dependabot Updates", and 
 nothing red. Every canary run reads the last 21 days of them and keeps two kinds of issue on
 `main`. "Dependabot's scheduled run failed: `<ecosystem>` in `<directory>`" means the latest
 scheduled run for that ecosystem and directory failed (a run for named dependencies never counts,
-for or against): open the run the issue links, read its log, and fix the cause, usually a manifest,
-a lock file or a version constraint Dependabot's updater cannot satisfy. It closes by itself at the
-next canary run after a later scheduled run of that ecosystem and directory passes; closing it by
-hand does not stop it, because the next run files it again while that run is still the latest.
+for or against): open the run the issue links, read its log, and fix the cause. It closes by itself
+at the next canary run after a later scheduled run of that ecosystem and directory passes; closing
+it by hand does not stop it, because the next run files it again while that run is still the latest.
 "Dependabot's own runs cannot be checked" means the job could not read them (GitHub's answer was
 not what it must be, no scheduled run completed in the window, or the job was cancelled, most
 likely by its time limit): read that job's error in the canary run. It closes at the next run that
