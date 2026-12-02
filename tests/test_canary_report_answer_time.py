@@ -296,7 +296,7 @@ def test_a_failed_watch_files_its_issue_whatever_its_time_says(
 
 @pytest.mark.parametrize("result", ["failure", "cancelled"])
 @pytest.mark.parametrize("value", ["", "yesterday"], ids=["empty", "junk"])
-def test_a_job_that_did_not_succeed_comments_and_closes_as_before_with_no_usable_time(
+def test_a_job_that_did_not_succeed_comments_and_closes_nothing_with_no_usable_time(
     script: Report,
     tmp_path: pathlib.Path,
     capsys: pytest.CaptureFixture[str],
