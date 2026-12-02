@@ -38,7 +38,7 @@ class GuardScript(Protocol):
 class Reported:
     """The installed distribution, answering with another version."""
 
-    def __init__(self, real: Any, version: str) -> None:
+    def __init__(self, real: Any, version: str | None) -> None:
         self.real = real
         self.version = version
 
@@ -79,7 +79,7 @@ def output(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> pathlib.P
     return path
 
 
-def reporting(monkeypatch: pytest.MonkeyPatch, version: str) -> None:
+def reporting(monkeypatch: pytest.MonkeyPatch, version: str | None) -> None:
     real = importlib.metadata.distribution
 
     def distribution(name: str) -> Reported:
@@ -179,3 +179,43 @@ def test_a_version_of_sixty_five_characters_is_refused(
 
     assert output.read_text(encoding="utf-8") == ""
     assert "::error::" in capsys.readouterr().err
+
+
+# --- a distribution with no Version, and the guard's own pattern -------------------------------
+
+
+@pytest.mark.usefixtures("installed")
+@pytest.mark.parametrize("expect", [(), ("--expect-version", "0.8.0")], ids=["any", "expecting"])
+def test_a_distribution_with_no_version_is_one_problem_line_and_emits_nothing(
+    script: GuardScript,
+    output: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    expect: tuple[str, ...],
+) -> None:
+    """`dist.version` is None when the metadata has no `Version`; matching it raised TypeError."""
+    reporting(monkeypatch, None)
+
+    code = guard(script, *expect)
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert output.read_text(encoding="utf-8") == ""
+    assert f"{DIST} ==" not in captured.out
+    problems = [line for line in captured.err.splitlines() if line.startswith("::error::")]
+    assert len(problems) == 1
+    assert DIST in problems[0]
+    assert repr(None) in problems[0]
+
+
+def test_the_guard_depends_on_no_sibling_script(script: GuardScript) -> None:
+    """The published-wheel lane depends on as little of the checkout as it can."""
+    assert not hasattr(script, "WHEEL_VERSION")
+    assert "canary_results" not in vars(script)
+
+
+def test_the_guards_pattern_is_the_canarys_wheel_version_pattern(script: GuardScript) -> None:
+    """Two copies of one rule: the guard's for what it prints, the canary's for what it records."""
+    canary = load_script_module("canary_results")
+
+    assert cast(Any, script).VERSION.pattern == canary.WHEEL_VERSION.pattern
