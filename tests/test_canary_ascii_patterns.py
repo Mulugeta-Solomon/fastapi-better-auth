@@ -303,7 +303,7 @@ def test_a_run_url_in_another_script_or_of_unbounded_length_is_refused(
     "url",
     [
         RUN_URL,
-        "https://github.com/Mulugeta-Solomon/fastapi-better-auth/actions/runs/45323708409",
+        "https://github.com/acme/bridge/actions/runs/45323708409",
         "https://github.com/some.org/repo_name/actions/runs/45323708409/attempts/2",
         f"https://github.com/acme/bridge/actions/runs/{'1' * 20}",
     ],

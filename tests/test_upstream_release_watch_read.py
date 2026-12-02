@@ -253,16 +253,28 @@ def test_the_watchs_timeout_and_attempts_reach_the_read(
 
 @pytest.mark.parametrize(
     "payload",
-    [b"[]", b"[" * 100_000, b'"text"', b"null", b"42", b"<html>rate limited</html>", b""],
-    ids=["list", "deeply-nested", "string", "null", "number", "html", "empty"],
+    [b"[]", b'"text"', b"null", b"42", b"<html>rate limited</html>", b""],
+    ids=["list", "string", "null", "number", "html", "empty"],
 )
 def test_a_body_that_is_not_a_json_object_is_refused_in_one_line(
     watch: Watch, output: pathlib.Path, capsys: pytest.CaptureFixture[str], payload: bytes
 ) -> None:
-    """The refusal is held, not its wording: Python 3.14 and later parse the nested body without
-    a `RecursionError`, so the message is "not a JSON object" there and "not JSON" before."""
     with pytest.raises(SystemExit) as exited:
         run(watch, Opener([payload]))
+
+    refusal(capsys, exited)
+    assert output.read_text(encoding="utf-8") == ""
+
+
+@pytest.mark.reaches_recursion_limit
+def test_a_deeply_nested_body_is_refused_in_one_line(
+    watch: Watch, output: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The refusal is held, not its wording: Python 3.14 and later parse the nested body without
+    a `RecursionError`, so the message is "not a JSON object" there and "not JSON" before. The
+    marker pauses the collector while the parser is at the limit (`tests/recursion_limit.py`)."""
+    with pytest.raises(SystemExit) as exited:
+        run(watch, Opener([b"[" * 100_000]))
 
     refusal(capsys, exited)
     assert output.read_text(encoding="utf-8") == ""
