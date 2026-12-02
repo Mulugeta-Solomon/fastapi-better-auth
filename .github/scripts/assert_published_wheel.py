@@ -5,7 +5,10 @@ and its distribution carries no PEP 610 direct_url.json (i.e. it came from an in
 `--expect-version` (a dispatched canary's `wheel-version` input), it also exits non-zero when
 the installed version is any other: right after a publish a stale index can still serve the
 previous wheel, and a leg that tested that one says nothing about the new release. The version
-found is published as the step output `version` either way, so the leg's record names it.
+found is published as the step output `version` either way, so the leg's record names it; a
+version that is not a plausible one (`VERSION` below, the same pattern as the canary's own for a
+recorded wheel version) is neither printed nor published, and fails the check. The script imports
+no sibling: the published-wheel lane depends on as little of the checkout as it can.
 """
 
 from __future__ import annotations
@@ -26,6 +29,8 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 CHECKOUT_SRC = REPO_ROOT / "src"
 VERSION = re.compile(r"[0-9][0-9A-Za-z.+!-]{0,63}")
 """A plausible distribution version: it reaches an annotation and the job log."""
+SHOWN = 80
+"""How much of a version that is not plausible a problem line quotes."""
 
 
 def emit_output(name: str, value: str) -> None:
@@ -86,7 +91,13 @@ def check(dist_name: str, module_name: str, expected_version: str = "") -> list[
         problems.append(f"no installed distribution named {dist_name}")
         return problems
 
-    version = dist.version
+    version: str | None = dist.version  # None when the metadata has no `Version`
+    if version is None or not VERSION.fullmatch(version):
+        # The metadata is the package's own text: it is neither printed nor emitted, and no later
+        # problem line may repeat it, so the check ends here.
+        quoted = None if version is None else version[:SHOWN]
+        problems.append(f"{dist_name} reports a version that is not a plausible one: {quoted!r}")
+        return problems
     print(f"{dist_name} == {version}")
     emit_output("version", version)
 

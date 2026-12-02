@@ -25,11 +25,13 @@ ARTIFACT_PREFIX = "canary-result-"
 MAX_RESULT_BYTES = 4096
 LANES = ("head", "wheel")
 VERDICTS = ("passed", "conformance-failed", "could-not-run")
-VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]{1,32})?")
+VERSION = re.compile(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(?:-[0-9A-Za-z.]{1,32})?")
+"""Python's digit shorthand matches the digits of every script, so every digit class here is
+`[0-9]`, and no script under `.github/scripts/` uses the shorthand."""
 WHEEL_VERSION = re.compile(r"[0-9][0-9A-Za-z.+!-]{0,63}")
 ATTEMPT = re.compile(r"[1-9][0-9]{0,5}")
 TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 CLOCK_SKEW = dt.timedelta(seconds=60)
 """How far a leg's clock may run ahead of the report job's before its result is refused."""
 UNRESOLVED = "unresolved"

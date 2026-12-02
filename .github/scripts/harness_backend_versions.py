@@ -57,18 +57,24 @@ COMPOSE_PATH_SEPARATOR = ":"
 """What Compose splits `COMPOSE_FILE` on by default on Linux, where the live job runs."""
 SERVICES = ("postgres", "redis")
 
-LINE_NAME = re.compile(r"postgres-(?P<postgres>[1-9]\d*)-redis-(?P<major>[1-9]\d*)\.(?P<minor>\d+)")
+LINE_NAME = re.compile(
+    r"postgres-(?P<postgres>[1-9][0-9]{0,5})-redis-(?P<major>[1-9][0-9]{0,5})\.(?P<minor>[0-9]{1,6})"
+)
 TAG = {
-    service: re.compile(rf"{service}:(?P<major>\d+)\.(?P<minor>\d+)-alpine@sha256:[0-9a-f]{{64}}")
+    service: re.compile(
+        rf"{service}:(?P<major>[0-9]{{1,6}})\.(?P<minor>[0-9]{{1,6}})-alpine@sha256:[0-9a-f]{{64}}"
+    )
     for service in SERVICES
 }
 """`postgres:18.7-alpine@sha256:<digest>`: the tag a reader and Dependabot read, and the digest
 Docker pulls."""
 SERVICE = re.compile(r"^  (?P<name>[a-z][a-z0-9-]*):\s*$")
 IMAGE = re.compile(r"^    image:\s*(?P<image>\S+)\s*$")
-SERVER_VERSION = re.compile(r"(?P<major>\d+)\.(?P<minor>\d+)(?: \([^()\n]+\))?")
+SERVER_VERSION = re.compile(r"(?P<major>[0-9]{1,6})\.(?P<minor>[0-9]{1,6})(?: \([^()\n]+\))?")
 """`server_version` as Postgres reports it: `18.7`, or with a packager's note in parentheses."""
-REDIS_VERSION = re.compile(r"redis_version:(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)")
+REDIS_VERSION = re.compile(
+    r"redis_version:(?P<major>[0-9]{1,6})\.(?P<minor>[0-9]{1,6})\.(?P<patch>[0-9]{1,6})"
+)
 
 COMPOSE = ("docker", "compose")
 PSQL = ("psql", "-U", "harness", "-d", "harness", "-tA", "-c", "SHOW server_version")

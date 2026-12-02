@@ -23,20 +23,18 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import json
 import os
 import re
 import sys
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Sequence
-from typing import Any, NoReturn, cast
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from canary_tags import DIST_TAGS
 
-REGISTRY_URL = "https://registry.npmjs.org/better-auth"
-USER_AGENT = "fastapi-better-auth-bridge-canary"
+if TYPE_CHECKING:
+    from upstream_files import Opener
+
 VERSION = re.compile(r"^[0-9A-Za-z._+-]{1,64}$")
 DAILY = re.compile(r"(?P<minute>[0-9]{1,2}) (?P<hour>[0-9]{1,2}) \* \* \*")
 DAY = dt.timedelta(days=1)
@@ -44,6 +42,7 @@ SLACK = dt.timedelta(hours=1)
 """Before the previous tick: the registry's clock against the runner's, and a publish the
 registry had not yet served to the previous run."""
 Clock = Callable[[], dt.datetime]
+Sleep = Callable[[float], None]
 
 
 def fail(message: str) -> NoReturn:
@@ -72,25 +71,22 @@ def report(line: str) -> None:
         handle.write(f"{line}\n")
 
 
-def fetch_packument(url: str, timeout: float, attempts: int) -> dict[str, Any]:
-    request = urllib.request.Request(
-        url, headers={"Accept": "application/json", "User-Agent": USER_AGENT}
-    )
-    last_error = "no attempt was made"
-    for attempt in range(1, attempts + 1):
-        try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                payload = response.read()
-            document = json.loads(payload)
-        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-            last_error = f"{type(exc).__name__}: {exc}"
-            if attempt < attempts:
-                time.sleep(2.0 * attempt)
-            continue
-        if not isinstance(document, dict):
-            fail(f"{url} returned a JSON {type(document).__name__}, not an object")
-        return cast("dict[str, Any]", document)
-    fail(f"{url} could not be read in {attempts} attempts: {last_error}")
+def fetch_packument(
+    timeout: float, attempts: int, opener: Opener | None, sleep: Sleep
+) -> dict[str, Any]:
+    """The better-auth packument, read by the file check's own layer: https on the registry only,
+    no redirect followed, a cap on the size, an HTTP error closed, a generic client name."""
+    # `upstream_files` imports `VERSION`, `emit_output` and `fail` from this module, so imported at
+    # the top each would wait for the other to finish loading.
+    import upstream_files
+    from upstream_watch_list import ROOT_PACKAGE
+
+    def fetch(url: str, cap: int) -> bytes:
+        return upstream_files.fetch_bytes(
+            url, cap, opener=opener, sleep=sleep, timeout=timeout, attempts=attempts
+        )
+
+    return cast("dict[str, Any]", upstream_files.Registry(fetch).document(ROOT_PACKAGE))
 
 
 def parse_timestamp(raw: str) -> dt.datetime:
@@ -147,7 +143,6 @@ def window_start(now: dt.datetime, hour: int, minute: int) -> dt.datetime:
 
 def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--url", default=REGISTRY_URL, help="npm packument URL")
     parser.add_argument(
         "--schedule",
         required=True,
@@ -161,12 +156,17 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     return args
 
 
-def main(argv: Sequence[str] | None = None, clock: Clock | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    clock: Clock | None = None,
+    opener: Opener | None = None,
+    sleep: Sleep = time.sleep,
+) -> int:
     args = parse(argv)
     hour, minute = daily_tick(args.schedule)
     now = (clock or (lambda: dt.datetime.now(dt.timezone.utc)))()
     opens = window_start(now, hour, minute)
-    document = fetch_packument(args.url, args.timeout, args.attempts)
+    document = fetch_packument(args.timeout, args.attempts, opener, sleep)
     releases = {tag: tagged_release(document, tag) for tag in DIST_TAGS}
 
     report(f"window: published after {opens.isoformat()} (tick {hour:02d}:{minute:02d} UTC)")
