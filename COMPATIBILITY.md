@@ -66,8 +66,10 @@ upstream stood still. The check reads when a version was published, not when a t
 moved to a version published before that point, with no new publish, is not seen until the weekly
 sweep. Before any test runs, every leg reads the better-auth version each of its seven harness
 servers actually imports and writes it to the run's summary; a leg named for a concrete version
-fails if the servers run anything else, so the leg's name is always what it tested. A failing
-version on `main` opens an issue in this repository automatically, named for the artifact that
+fails if the servers run anything else, so the leg's name is always what it tested. Each run that
+sweeps also compares the Better Auth files this library reads with a recorded baseline
+([below](#better-auths-own-files)); a change there is reported and never turns the run red. A
+failing version on `main` opens an issue in this repository automatically, named for the artifact that
 failed and, for a tag, for the version the tag resolved to. A failure on `beta` is information about
 a release to come: its issue says in its title and first line that it is a pre-release of Better
 Auth, and it never speaks for a released version. A failing `beta` leg files that issue and does not
@@ -87,6 +89,41 @@ still serves an older wheel, those legs file no issue and the report fails with 
 required version and the one found. A run whose published-wheel legs installed different versions
 fails its report. The 2026-09-07 run was the first in which the Mode C live lane executed on a
 published wheel rather than on HEAD.
+
+### Better Auth's own files
+
+The documents here cite the built Better Auth files each behaviour was read from
+(`dist/cookies/index.mjs`, `dist/db/internal-adapter.mjs` and others), at the versions they name.
+The live tests catch a change that breaks a tested behaviour. A change they do not cover passes
+them: at 1.7.16 Better Auth began to write a revocation key this library did not yet read, and
+every test stayed green. So each canary run that sweeps also hashes those files and compares them
+with a recorded baseline.
+
+- **What is watched.** Every built file of `better-auth` and `@better-auth/core` that the
+  documents, the code and the tests cite, each listed with the behaviour it carries in
+  `.github/scripts/upstream_watch_list.py`. `@better-auth/core` is read at the exact version each
+  `better-auth` release declares. The `better-call` version `better-auth` declares is recorded
+  too, without its files. The cited files that are not watched are listed there with the reason:
+  the bundled entry points of the `auth` CLI and of the Kysely adapter, which change on most
+  releases, a Kysely adapter file whose name carries a build hash, and `better-call`'s types. A
+  test fails when the documents cite a file the list does not hold.
+- **What the baseline is.** `.github/upstream-baseline.json` holds, for each tag the canary sweeps,
+  the version the tag pointed at, the `better-call` version that release declares, and each
+  watched file's sha256. It means *last seen*, not *last read*: the lines cited in this file and
+  in `docs/` were read at the versions they name, and a version in the baseline says nothing about
+  anyone having read it. Only `python .github/scripts/upstream_files.py baseline` writes it.
+- **Where a change is reported.** In the run's summary, with a diff of each changed file, cut to a
+  bounded size with the command that prints all of it. On `main`, a change on a released line
+  (`latest` or `release-1.6`) also files one issue for that line. It is never commented on, and
+  the first run that finds the line matching the baseline again closes it. A change on `beta` is
+  information about a release to come: it is in the summary and files nothing. A change never
+  turns the run red. The job fails only when it cannot compare (the registry cannot be read, an
+  answer is not what it must be, or the baseline does not match the watch list), and that files
+  an issue of its own.
+- **What a maintainer does.** Read the diff, write down under a "Between X and Y" heading below
+  anything this library depends on that moved, and record the new baseline, in one pull request:
+  [CONTRIBUTING.md](CONTRIBUTING.md#when-better-auth-changes-a-file-this-library-reads) has the
+  steps.
 
 ### Between 1.7.1 and 1.7.6
 
@@ -273,8 +310,12 @@ with SQLAlchemy 2.0.24 and 2.1.9). See
   as digits). The first three are asserted against a running better-auth in the conformance lane, in
   both of its topologies. The fourth is asserted, after "revoke all sessions" and after an admin
   ban, wherever the running server has written it: a session key put back there must be refused
-  by Better Auth and by this library alike. That is the gating lane's 1.7.29, and the canary's
-  1.7.28, 1.7.29 and `latest` legs. 1.7.1, 1.7.5 and 1.7.6 do not write it.
+  by Better Auth and by this library alike. Which servers write it is a read of each release's
+  built `dist/db/internal-adapter.mjs` on 2026-12-02, not a test: the key's prefix
+  `revoked-sessions-before-` is there at 1.7.28, 1.7.29 and 1.8.0-beta.12, and absent at 1.6.30,
+  1.6.35, 1.7.1, 1.7.5 and 1.7.6. So of the canary's nine legs, the server writes it on 1.7.28,
+  1.7.29, `latest` (1.7.29) and `beta` (1.8.0-beta.12), as the gating lane's 1.7.29 does, and not
+  on 1.6.30, 1.7.1, 1.7.5, 1.7.6 or `release-1.6` (1.6.35), the tags as they resolve today.
 - **Mode C (remote get-session)** couples to *less*, and the honest word for it is "less", never
   "format-independent". It is **tested against better-auth 1.7.29**, which canary run 46204074780
   ran green on **2026-11-28** as `latest`, across all four harness postures. Its dependencies are

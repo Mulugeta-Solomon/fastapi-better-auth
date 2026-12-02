@@ -143,6 +143,41 @@ not print one.
   job, the list of required checks in the repository settings must change in the same sitting.
 - **Security problems** are reported privately; see [SECURITY.md](SECURITY.md).
 
+## When Better Auth changes a file this library reads
+
+Every canary run that sweeps compares the built Better Auth files this library reads with
+`.github/upstream-baseline.json`; [COMPATIBILITY.md](COMPATIBILITY.md#better-auths-own-files)
+says what is watched and why. When one changed on a released line, an issue named for that line
+is open on `main`, and that run's summary holds the diff. Then:
+
+1. Read what moved, in the run's summary or in full on your machine. `diff` refuses to run inside
+   GitHub Actions, because it prints upstream text:
+
+   ```bash
+   python .github/scripts/upstream_files.py diff --tag latest
+   ```
+
+   `--package better-auth --path dist/db/internal-adapter.mjs` narrows it to one file, and
+   `--from 1.7.28 --to 1.7.29` compares two versions instead of the tag and its baseline.
+2. If anything this library depends on moved, write it down in
+   [COMPATIBILITY.md](COMPATIBILITY.md) under a "Between X and Y" heading, as the existing ones
+   are, citing the file and the lines at the version you read. A change that breaks a behaviour
+   needs its fix or its test in the same pull request.
+3. Record what you have seen:
+
+   ```bash
+   python .github/scripts/upstream_files.py baseline
+   ```
+
+   Given tag names (`baseline latest`), it records only those. This command is the only writer of
+   the baseline; never edit the file by hand.
+4. Commit the baseline and the COMPATIBILITY.md change in one pull request. The first canary run
+   on `main` after it finds the line matching the baseline and closes the issue.
+
+A change on `beta` files no issue: it is in the run's summary, for when you want to know what is
+coming. If the job could not compare at all, its own issue says so, and the job's error names the
+cause.
+
 ## How a release happens
 
 The maintainer releases. The steps:
