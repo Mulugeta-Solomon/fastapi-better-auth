@@ -7,8 +7,14 @@ was recorded (UTC), to a small JSON file the leg uploads as an artifact. A cance
 nothing: a cancelled leg files nothing.
 
 `report` runs in the one job that may write issues, one canary run at a time. It reads every
-leg's file, the upstream watch's job result and the expected matrix, lists the open `canary`
-issues with their last-update times, and then:
+leg's file, the upstream watch's job result, the upstream-files job's result and its `changed`
+output, and the expected matrix, lists the open `canary` issues with their last-update times, and
+then:
+
+- the upstream-files job (`upstream_files.py check`) files one issue when it could not compare,
+  and one per released line whose files changed, filed once and never commented on, closed when
+  the line matches the baseline again; a skipped or cancelled job plans and closes nothing, and a
+  malformed `changed` value plans nothing for this job and fails the report;
 
 - a failure files an issue, or comments on the open issue with that title, so a repeat failure
   is never silent;
@@ -80,7 +86,7 @@ from canary_results import (
     stale_wheel,
     wheel_versions,
 )
-from canary_tags import is_prerelease, is_tag
+from canary_tags import DIST_TAGS, is_prerelease, is_tag
 
 GhRunner = Callable[[Sequence[str]], tuple[int, str]]
 Clock = Callable[[], dt.datetime]
@@ -101,6 +107,9 @@ STEP_VERDICTS = {
 JOB_RESULTS = frozenset({"success", "failure", "cancelled", "skipped"})
 RUN_URL = re.compile(r"https://[A-Za-z0-9.-]+/[\w.-]+/[\w.-]+/actions/runs/\d+(?:/attempts/\d+)?")
 WATCH_TITLE = "canary: upstream release watch cannot read the npm registry"
+FILES_TITLE = "canary: the upstream files this library reads cannot be compared with the baseline"
+FILES_CHANGED = "canary: Better Auth changed files this library reads, on better-auth@{tag}"
+"""One title per released tag and no version in it: at most one open issue per released line."""
 RESOLVED = r"(?: \((?P<resolved>[^()]*)\))?"
 TITLE_PREFIX = "canary: "
 PRERELEASE_PREFIX = "pre-release of Better Auth: "
@@ -243,6 +252,9 @@ class Context:
     expected: tuple[str, ...]
     attempt: int
     required_wheel: str = ""
+    upstream_files: str = "skipped"
+    files_changed: tuple[tuple[str, str], ...] | None = ()
+    """(tag, version) per released tag the upstream-files job saw change; None when refused."""
 
     def is_current(self, result: LegResult) -> bool:
         return int(result.attempt) == self.attempt
@@ -269,6 +281,7 @@ class Context:
 def plan(results: Sequence[LegResult], context: Context) -> list[Action]:
     return [
         *plan_watch(context),
+        *plan_upstream_files(context),
         *(
             action
             for result in results
@@ -294,6 +307,71 @@ def plan_watch(context: Context) -> list[Action]:
         comment = f"The upstream watch read npm in {context.run_url}."
         return close_matching(exact, context.open_issues, comment)
     return []
+
+
+def plan_upstream_files(context: Context) -> list[Action]:
+    """The upstream-files job: one issue when it could not compare, one per changed released line.
+
+    A changed line's issue is filed once and never commented on; it closes when a run finds the
+    line matching the baseline again. A skipped or cancelled job plans and closes nothing: the
+    daily tick skips it on every day without a release, which says nothing about the files."""
+    if context.files_changed is None or context.upstream_files not in {"success", "failure"}:
+        return []
+    if context.upstream_files == "failure":
+        issue = Create(
+            FILES_TITLE,
+            "The canary could not compare the Better Auth files this library reads with the "
+            "recorded baseline: the registry could not be read, an answer was not what it must "
+            "be, or the baseline no longer matches the watch list. Until it can, a change in "
+            f"those files is not reported. The job's error says which. Run: {context.run_url}",
+        )
+        return [file_or_comment(issue, context.open_issues, context.run_url)]
+    comment = f"The upstream files this library reads were compared in {context.run_url}."
+    actions = close_matching(re.compile(re.escape(FILES_TITLE)), context.open_issues, comment)
+    changed = dict(context.files_changed)
+    for tag, kind in DIST_TAGS.items():
+        if kind != "release":
+            continue
+        title = FILES_CHANGED.format(tag=tag)
+        if tag not in changed:
+            comment = (
+                f"better-auth@{tag} matches the recorded baseline in {context.run_url}; closing."
+            )
+            actions += close_matching(re.compile(re.escape(title)), context.open_issues, comment)
+        elif not any(issue.title == title for issue in context.open_issues):
+            actions.append(Create(title, files_changed_body(tag, changed[tag], context.run_url)))
+    return actions
+
+
+def files_changed_body(tag: str, version: str, run_url: str) -> str:
+    return (
+        f"better-auth@{tag} resolves to {version}, and a file this library reads, or the "
+        "better-call version it declares, differs from the recorded baseline. The diff is in the "
+        f'summary of {run_url}. What to do is in CONTRIBUTING.md, "When Better Auth changes a '
+        'file this library reads". This issue is not commented on again; it closes when a run '
+        f"finds better-auth@{tag} matching the baseline."
+    )
+
+
+def files_changed(value: str) -> tuple[tuple[str, str], ...] | None:
+    """The upstream-files job's `changed` output, checked again: `tag=version` entries separated
+    by single spaces, each tag a released one, each version plausible, none twice. Anything else
+    is an `::error::` and None, so this plan files nothing and the job fails."""
+    if not value:
+        return ()
+    entries: list[tuple[str, str]] = []
+    for entry in value.split(" "):
+        tag, _, version = entry.partition("=")
+        if (
+            DIST_TAGS.get(tag) != "release"
+            or not VERSION.fullmatch(version)
+            or tag in dict(entries)
+        ):
+            print(f"::error::the upstream-files job's changed output is malformed: {value!r}",
+                  file=sys.stderr)  # fmt: skip
+            return None
+        entries.append((tag, version))
+    return tuple(entries)
 
 
 def plan_leg(result: LegResult, context: Context) -> list[Action]:
@@ -568,17 +646,23 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
     expected = expected_versions(args.expected_versions)
     attempt = run_attempt(args.run_attempt)
     required_wheel = required_wheel_version(args.expect_wheel_version)
+    upstream_files = job_result(args.upstream_files, "--upstream-files")
+    changed = files_changed(args.upstream_files_changed)
     loaded = admissible(load_results(Path(args.results_dir)), expected, attempt, clock())
     for result in loaded.results:
         report_line(f"{LANE_NAMES[result.lane]} leg against {result.target}: {result.outcome}")
     if (
         upstream_watch not in {"success", "failure"}
+        and upstream_files not in {"success", "failure"}
         and not loaded.results
         and not loaded.rejected
         and all(value not in {"success", "failure"} for value in job_results.values())
     ):
-        report_line("no leg ran and the watch did not decide; nothing to report")
-        return 0
+        report_line(
+            "no leg ran, the watch did not decide and the upstream files were not compared;"
+            " nothing to report"
+        )
+        return 0 if changed is not None else 1
     context = Context(
         run_url=run_url,
         open_issues=tuple(list_open_issues(gh)),
@@ -587,6 +671,8 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
         expected=expected,
         attempt=attempt,
         required_wheel=required_wheel,
+        upstream_files=upstream_files,
+        files_changed=changed,
     )
     actions = plan(loaded.results, context)
     failures = execute(actions, gh)
@@ -598,7 +684,8 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
     warn_carried(loaded.results, context)
     mixed = refuse_mixed_wheels(loaded.results, expected)
     stale = refuse_stale_wheels(loaded.results, context)
-    return 1 if failures or loaded.rejected or gaps or mixed or stale else 0
+    refused = changed is None
+    return 1 if failures or loaded.rejected or gaps or mixed or stale or refused else 0
 
 
 def required_wheel_version(value: str) -> str:
@@ -687,6 +774,12 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     summary.add_argument("--run-attempt", required=True, help="GITHUB_RUN_ATTEMPT")
     summary.add_argument(
         "--expect-wheel-version", default="", help="the dispatch's wheel-version input, or empty"
+    )
+    summary.add_argument("--upstream-files", required=True, help="needs.upstream-files.result")
+    summary.add_argument(
+        "--upstream-files-changed",
+        required=True,
+        help="needs.upstream-files.outputs.changed: `tag=version` entries, or empty",
     )
     return parser.parse_args(argv)
 
