@@ -56,6 +56,7 @@ from tests.dependabot_runs_support import (
 from tests.script_loader import load_script_module
 
 CANNOT = "canary: Dependabot's own runs cannot be checked"
+LATEST = "canary: Better Auth changed files this library reads, on better-auth@latest"
 MINUTE = dt.timedelta(minutes=1)
 ANSWER = T0 - 10 * MINUTE
 """When the job answered in these tests; the report runs at T0, ten minutes later."""
@@ -746,14 +747,15 @@ def test_a_malformed_value_does_not_stop_the_watch_the_files_job_or_the_legs(
     script: Report, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     pass_leg(script, tmp_path)
-    gh = Gh({**STALE_OCTOBER, 8: WATCH_TITLE, 41: CANNOT})
+    gh = Gh({**STALE_OCTOBER, 8: WATCH_TITLE, 41: CANNOT, 42: LATEST})
 
-    code = report(script, tmp_path, gh, watch="success", dependabot="success",
-                  dependabot_failed="oops", dependabot_at=stamp(ANSWER), now=T0)  # fmt: skip
+    code = report(script, tmp_path, gh, watch="success", files="success", files_at=stamp(ANSWER),
+                  dependabot="success", dependabot_failed="oops", dependabot_at=stamp(ANSWER),
+                  now=T0)  # fmt: skip
 
     assert code == 1
     assert len(errors(capsys)) == 1
-    assert sorted(numbers(gh.of("close"))) == ["8", "95"]
+    assert sorted(numbers(gh.of("close"))) == ["42", "8", "95"]
 
 
 def test_a_refusal_fails_the_report_even_with_nothing_else_to_report(
