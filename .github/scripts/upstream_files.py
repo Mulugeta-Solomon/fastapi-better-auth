@@ -69,10 +69,14 @@ MAX_UNPACKED_BYTES = 32 * 1024 * 1024
 """What one tarball may inflate to, in memory; better-auth 1.7.29 inflates to 2.5 MB."""
 MAX_MEMBER_BYTES = 2 * 1024 * 1024
 """better-auth 1.7.29's largest member is 147 kB."""
-MAX_DIFF_INPUT_LINES = 20_000
+MAX_DIFF_INPUT_LINES = 5_000
 """Per side. In the summary no file with more lines than this on either side is diffed: difflib is
-far slower than linear on lines that each repeat a little under one percent of the time (5 seconds
-for two 40,000-line sides), and a member may be 2 MiB. `diff` at a terminal is not capped."""
+far slower than linear on lines that each repeat a little under one percent of the time, and a
+member may be 2 MiB. Measured on 2026-12-02 on such lines: under a second a file at 5,000 lines a
+side, close to a minute at 20,000. The largest watched file had 1,583 lines at 1.7.29. `diff` at a
+terminal is not capped."""
+RENAMING_PAX_KEYS = frozenset({"path", "linkpath"})
+"""In a pax global header Python's tarfile gives these to every member after it; npm does not."""
 MAX_DIFF_LINES = 400
 MAX_DIFF_BYTES = 48 * 1024
 """Per changed file in the summary. A line cap alone does not bound one enormous line."""
@@ -231,11 +235,13 @@ def members(raw: bytes, paths: Iterable[str]) -> dict[str, bytes | None]:
 
     A watched name that is a link, a directory or anything but a regular file, that appears more
     than once, or that is over the member cap is a loud failure, never a guess. So is a tarball
-    holding any member outside `package/`: the file hashed may not be the file npm installs."""
+    holding any member outside `package/`, or a global pax header that renames members: the file
+    hashed may not be the file npm installs."""
     wanted = {f"{ROOT_DIRECTORY}{path}": path for path in paths}
     found: dict[str, bytes | None] = dict.fromkeys(wanted.values())
     seen: set[str] = set()
     strays = 0
+    renamed = False
     try:
         with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
             for member in archive:
@@ -254,8 +260,14 @@ def members(raw: bytes, paths: Iterable[str]) -> dict[str, bytes | None]:
                 if handle is None:
                     fail(f"the tarball's {path} cannot be read")
                 found[path] = handle.read(MAX_MEMBER_BYTES + 1)
+            renamed = not RENAMING_PAX_KEYS.isdisjoint(archive.pax_headers)
     except (tarfile.TarError, EOFError, OSError):
         fail("the tarball is not a readable tar archive")
+    if renamed:
+        fail(
+            "the tarball's global pax header holds a path or linkpath, which gives every member"
+            " another name here than npm installs it under"
+        )
     if strays:
         fail(
             f"the tarball holds {strays} member{'' if strays == 1 else 's'} outside package/ or"
