@@ -29,17 +29,21 @@ from tests.upstream_files_support import (
     SCHEMA_CHECK,
     SCHEMA_DIFF,
     TAGS_RECORDED,
-    FakeRegistry,
     Release,
     Workflow,
+    adapter_at,
     build,
+    check,
     document,
+    later,
     load,
     record,
     recorded_releases,
+    refused,
     serve_document,
     tarball_url,
     watched,
+    workflow_files,
 )
 
 MARKER = "UPSTREAM-BYTES-7f3a"
@@ -53,13 +57,7 @@ def script() -> Any:
 
 @pytest.fixture
 def workflow(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> Workflow:
-    output, summary = tmp_path / "output", tmp_path / "summary"
-    output.touch()
-    summary.touch()
-    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
-    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
-    return Workflow(output, summary)
+    return workflow_files(tmp_path, monkeypatch)
 
 
 @pytest.fixture
@@ -68,46 +66,6 @@ def baseline(script: Any, tmp_path: pathlib.Path, workflow: Workflow) -> pathlib
     record(script, path, build(recorded_releases(), TAGS_RECORDED))
     workflow.summary.write_text("", encoding="utf-8")
     return path
-
-
-def later(*releases: Release, **tags: str) -> FakeRegistry:
-    """The registry later on: every recorded release and these, with some tags moved."""
-    names = {"latest": "latest", "beta": "beta", "release_1_6": "release-1.6"}
-    moved = {**TAGS_RECORDED, **{names[tag]: version for tag, version in tags.items()}}
-    return build([*recorded_releases(), *releases], moved)
-
-
-def check(
-    script: Any, baseline: pathlib.Path, registry: Any, capsys: pytest.CaptureFixture[str]
-) -> tuple[int, str]:
-    capsys.readouterr()
-    code = script.main(["check", "--baseline", str(baseline)], fetch=registry)
-    captured = capsys.readouterr()
-    assert captured.err == ""
-    return code, captured.out
-
-
-def refused(
-    script: Any,
-    baseline: pathlib.Path,
-    registry: Any,
-    capsys: pytest.CaptureFixture[str],
-    workflow: Workflow,
-) -> str:
-    """The check could not answer: exit 1, an `::error::`, and no `changed` output at all."""
-    capsys.readouterr()
-    with pytest.raises(SystemExit) as exited:
-        script.main(["check", "--baseline", str(baseline)], fetch=registry)
-    captured = capsys.readouterr()
-    assert exited.value.code == 1
-    assert captured.err.startswith("::error::")
-    assert len(captured.err.strip().splitlines()) == 1
-    assert "changed" not in workflow.output.read_text(encoding="utf-8")
-    return captured.err
-
-
-def adapter_at(text: str) -> dict[str, dict[str, bytes | None]]:
-    return {ROOT: {ADAPTER: text.encode()}}
 
 
 # --- answers --------------------------------------------------------------------------------------

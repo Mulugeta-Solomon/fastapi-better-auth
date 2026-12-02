@@ -16,6 +16,8 @@ import tarfile
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol, cast
 
+import pytest
+
 from tests.script_loader import load_script_module
 
 REGISTRY = "https://registry.npmjs.org"
@@ -197,6 +199,58 @@ class Workflow:
 
     def summary_text(self) -> str:
         return self.summary.read_text(encoding="utf-8")
+
+
+def workflow_files(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> Workflow:
+    """Empty `GITHUB_OUTPUT` and `GITHUB_STEP_SUMMARY` files, as a step in Actions has them."""
+    output, summary = tmp_path / "output", tmp_path / "summary"
+    output.touch()
+    summary.touch()
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    return Workflow(output, summary)
+
+
+def later(*releases: Release, **tags: str) -> FakeRegistry:
+    """The registry later on: every recorded release and these, with some tags moved."""
+    names = {"latest": "latest", "beta": "beta", "release_1_6": "release-1.6"}
+    moved = {**TAGS_RECORDED, **{names[tag]: version for tag, version in tags.items()}}
+    return build([*recorded_releases(), *releases], moved)
+
+
+def adapter_at(text: str) -> dict[str, dict[str, bytes | None]]:
+    return {ROOT: {ADAPTER: text.encode()}}
+
+
+def check(
+    script: Any, baseline: pathlib.Path, registry: Any, capsys: pytest.CaptureFixture[str]
+) -> tuple[int, str]:
+    """A check that answers: its exit code and stdout, with nothing on stderr."""
+    capsys.readouterr()
+    code = script.main(["check", "--baseline", str(baseline)], fetch=registry)
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    return code, captured.out
+
+
+def refused(
+    script: Any,
+    baseline: pathlib.Path,
+    registry: Any,
+    capsys: pytest.CaptureFixture[str],
+    workflow: Workflow,
+) -> str:
+    """The check could not answer: exit 1, an `::error::`, and no `changed` output at all."""
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exited:
+        script.main(["check", "--baseline", str(baseline)], fetch=registry)
+    captured = capsys.readouterr()
+    assert exited.value.code == 1
+    assert captured.err.startswith("::error::")
+    assert len(captured.err.strip().splitlines()) == 1
+    assert "changed" not in workflow.output.read_text(encoding="utf-8")
+    return captured.err
 
 
 def record(script: Script, baseline: pathlib.Path, registry: FakeRegistry) -> None:
