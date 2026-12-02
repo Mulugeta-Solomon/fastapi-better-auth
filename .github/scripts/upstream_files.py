@@ -660,6 +660,66 @@ def run_check(registry: Registry, path: Path) -> int:
     return 0
 
 
+# --- whole diffs, at a terminal -----------------------------------------------------------------
+
+
+def selection(package: str | None, path: str | None) -> set[tuple[str, str]]:
+    if package is not None and package not in WATCHED:
+        fail(f"{package!r} is not a watched package: {', '.join(WATCHED)}")
+    chosen = {
+        (name, watched)
+        for name, paths in WATCHED.items()
+        if package in {None, name}
+        for watched in paths
+        if path in {None, watched}
+    }
+    if not chosen:
+        fail(f"{path!r} is not a watched path of {package or 'any watched package'}")
+    return chosen
+
+
+def endpoints(registry: Registry, args: argparse.Namespace) -> tuple[str, Release, Release]:
+    """What to diff: two versions given by hand, or a tag's baseline and its version now."""
+    if (args.from_version is None) != (args.to_version is None):
+        fail("--from and --to go together")
+    if args.from_version is not None:
+        if args.tag is not None:
+            fail("--tag diffs from its baseline: give --tag, or --from and --to, not both")
+        before = registry.release(plausible(args.from_version, "--from"))
+        after = registry.release(plausible(args.to_version, "--to"))
+        return f"better-auth {before.version} to {after.version}", before, after
+    tag = "latest" if args.tag is None else args.tag
+    if tag not in DIST_TAGS:
+        fail(f"{tag!r} is not a tag the canary sweeps: {', '.join(DIST_TAGS)}")
+    outcome = compare(registry, tag, load_baseline(args.baseline)[tag])
+    title = f"better-auth@{tag}: {outcome.before.version} to {outcome.after.version}"
+    return title, outcome.before, outcome.after
+
+
+def run_diff(registry: Registry, args: argparse.Namespace) -> int:
+    """Every differing watched file, in full. Upstream text goes to stdout, so never in CI."""
+    if "GITHUB_ACTIONS" in os.environ:
+        fail("diff prints upstream text to stdout and refuses to run while GITHUB_ACTIONS is set")
+    chosen = selection(args.package, args.path)
+    title, before, after = endpoints(registry, args)
+    changes = [
+        change
+        for change in differences(before.hashes(), after.hashes())
+        if (change.package, change.path) in chosen
+    ]
+    if before.peer != after.peer:
+        print(f"{title}: better-call {before.peer} -> {after.peer}")
+    if not changes:
+        print(f"{title}: no watched file differs")
+        return 0
+    print(f"{title}: {len(changes)} watched file{'' if len(changes) == 1 else 's'} differ")
+    encoding = sys.stdout.encoding or "utf-8"
+    for change in changes:
+        text = "".join(unified(change, before, after))
+        sys.stdout.write(text.encode(encoding, errors="replace").decode(encoding))
+    return 0
+
+
 # --- the command line ---------------------------------------------------------------------------
 
 
@@ -669,7 +729,13 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     check = commands.add_parser("check", help="compare every swept tag with the baseline")
     record = commands.add_parser("baseline", help="record the tags' current versions as seen")
     record.add_argument("tags", nargs="*", help="the tags to record (default: every swept tag)")
-    for command in (check, record):
+    whole = commands.add_parser("diff", help="print whole diffs (never in CI)")
+    whole.add_argument("--tag", help="diff this tag's baseline against its version now (latest)")
+    whole.add_argument("--from", dest="from_version", help="a better-auth version to diff from")
+    whole.add_argument("--to", dest="to_version", help="a better-auth version to diff to")
+    whole.add_argument("--package", help="only this watched package")
+    whole.add_argument("--path", help="only this watched path")
+    for command in (check, record, whole):
         command.add_argument("--baseline", type=Path, default=BASELINE, help="the baseline file")
     return parser.parse_args(argv)
 
@@ -679,6 +745,8 @@ def main(argv: Sequence[str] | None = None, fetch: Fetch | None = None) -> int:
     registry = Registry(fetch_bytes if fetch is None else fetch)
     if args.command == "baseline":
         return record_baseline(registry, args.baseline, args.tags)
+    if args.command == "diff":
+        return run_diff(registry, args)
     return run_check(registry, args.baseline)
 
 
