@@ -750,7 +750,7 @@ def answer_time(value: str, argument: str, result: str, now: dt.datetime) -> dt.
         if answered <= now + CLOCK_SKEW:
             return answered
         why = "ahead of this report's clock"
-    print(f"::error::{argument} is {why}, so nothing is planned for that job:{value!r}",
+    print(f"::error::{argument} is {why}, so nothing is planned for its job: {value!r}",
           file=sys.stderr)  # fmt: skip
     return None
 
