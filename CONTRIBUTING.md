@@ -175,8 +175,9 @@ is open on `main`, and that run's summary holds the diff. Then:
    on `main` after it finds the line matching the baseline and closes the issue.
 
 A change on `beta` files no issue: it is in the run's summary, for when you want to know what is
-coming. If the job could not compare at all, its own issue says so, and the job's error names the
-cause.
+coming, and a `beta` that cannot be compared is a warning and a line in the summary, nothing more.
+If the job could not compare a released line, or was cancelled before it finished (most likely by
+its time limit), its own issue says so, and the job's error names the cause.
 
 A built Better Auth file newly cited in a document, in `src/` or in a test fails
 `tests/test_upstream_watch_list.py` until it has a line in `.github/scripts/upstream_watch_list.py`,

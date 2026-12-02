@@ -117,9 +117,12 @@ recorded baseline.
   (`latest` or `release-1.6`) also files one issue for that line. It is never commented on, and
   the first run that finds the line matching the baseline again closes it. A change on `beta` is
   information about a release to come: it is in the summary and files nothing. A change never
-  turns the run red. The job fails only when it cannot compare (the registry cannot be read, an
-  answer is not what it must be, or the baseline does not match the watch list), and that files
-  an issue of its own.
+  turns the run red. The job fails only when it cannot compare a released line or the baseline
+  (the registry cannot be read, an answer is not what it must be, or the baseline does not match
+  the watch list), and that files an issue of its own. A job cancelled before it finished, most
+  likely by its time limit, files the same issue, so a watch that hangs is not quiet. A `beta`
+  that cannot be compared is information like the rest of `beta`: a warning and a line in the
+  summary, while the released lines are still compared.
 - **What a maintainer does.** Read the diff, write down under a "Between X and Y" heading below
   anything this library depends on that moved, and record the new baseline, in one pull request:
   [CONTRIBUTING.md](CONTRIBUTING.md#when-better-auth-changes-a-file-this-library-reads) has the

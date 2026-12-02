@@ -230,8 +230,11 @@ jobs:
     # Hashes the Better Auth files this library reads at the version each swept tag points at,
     # and compares them with .github/upstream-baseline.json. A change goes to this job's summary,
     # with its diff, and to the `changed` output; the report job files one issue per released
-    # line from it. A change never fails this job; it fails only when it cannot compare. It runs
-    # when the conformance lanes run, so the reporter reads a skip as nothing at all.
+    # line from it. A change never fails this job; it fails only when it cannot compare. A
+    # pre-release tag that cannot be compared is information: a warning, and the released lines
+    # are still compared. It runs when the conformance lanes run, so the reporter reads a skip as
+    # nothing at all; a cancelled job (its time limit ran out, or its runner was lost) is read as
+    # "could not compare".
     name: upstream files this library reads
     needs: upstream-check
     if: >-

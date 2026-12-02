@@ -11,9 +11,10 @@ leg's file, the upstream watch's job result, the upstream-files job's result and
 output, and the expected matrix, lists the open `canary` issues with their last-update times, and
 then:
 
-- the upstream-files job (`upstream_files.py check`) files one issue when it could not compare,
-  and one per released line whose files changed, filed once and never commented on, closed when
-  the line matches the baseline again; a skipped or cancelled job plans and closes nothing, and a
+- the upstream-files job (`upstream_files.py check`) files one issue when it could not compare
+  (it failed, or it was cancelled, which here means its time limit ran out or its runner was
+  lost), and one per released line whose files changed, filed once and never commented on,
+  closed when the line matches the baseline again; a skipped job plans and closes nothing, and a
   malformed `changed` value plans nothing for this job and fails the report;
 
 - a failure files an issue, or comments on the open issue with that title, so a repeat failure
@@ -309,22 +310,36 @@ def plan_watch(context: Context) -> list[Action]:
     return []
 
 
+def files_unread_issue(result: str, run_url: str) -> Create:
+    """The issue for a job that did not compare: it failed, or it was cancelled."""
+    if result == "cancelled":
+        cause = (
+            "The job that compares the Better Auth files this library reads with the recorded "
+            "baseline was cancelled before it finished, most likely by its time limit."
+        )
+    else:
+        cause = (
+            "The canary could not compare the Better Auth files this library reads with the "
+            "recorded baseline: the registry could not be read, an answer was not what it must "
+            "be, or the baseline no longer matches the watch list. The job's error says which."
+        )
+    body = f"{cause} Until it can, a change in those files is not reported. Run: {run_url}"
+    return Create(FILES_TITLE, body)
+
+
 def plan_upstream_files(context: Context) -> list[Action]:
     """The upstream-files job: one issue when it could not compare, one per changed released line.
 
-    A changed line's issue is filed once and never commented on; it closes when a run finds the
-    line matching the baseline again. A skipped or cancelled job plans and closes nothing: the
-    daily tick skips it on every day without a release, which says nothing about the files."""
-    if context.files_changed is None or context.upstream_files not in {"success", "failure"}:
+    A failed job and a cancelled one (the report job runs only when the run was not cancelled, so
+    it passed its time limit or lost its runner) file, or comment on, the could-not-compare
+    issue and leave the per-line issues alone. A changed line's issue is filed once and never
+    commented on; it closes when a run finds the line matching the baseline again. A skipped job
+    plans and closes nothing: the daily tick skips it on every day without a release, which says
+    nothing about the files."""
+    if context.files_changed is None or context.upstream_files == "skipped":
         return []
-    if context.upstream_files == "failure":
-        issue = Create(
-            FILES_TITLE,
-            "The canary could not compare the Better Auth files this library reads with the "
-            "recorded baseline: the registry could not be read, an answer was not what it must "
-            "be, or the baseline no longer matches the watch list. Until it can, a change in "
-            f"those files is not reported. The job's error says which. Run: {context.run_url}",
-        )
+    if context.upstream_files in {"failure", "cancelled"}:
+        issue = files_unread_issue(context.upstream_files, context.run_url)
         return [file_or_comment(issue, context.open_issues, context.run_url)]
     comment = f"The upstream files this library reads were compared in {context.run_url}."
     actions = close_matching(re.compile(re.escape(FILES_TITLE)), context.open_issues, comment)
@@ -653,7 +668,7 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
         report_line(f"{LANE_NAMES[result.lane]} leg against {result.target}: {result.outcome}")
     if (
         upstream_watch not in {"success", "failure"}
-        and upstream_files not in {"success", "failure"}
+        and upstream_files == "skipped"
         and not loaded.results
         and not loaded.rejected
         and all(value not in {"success", "failure"} for value in job_results.values())
