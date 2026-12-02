@@ -803,6 +803,57 @@ def test_a_repeat_does_not_fill_a_total_the_pages_never_held(
     assert_cannot_answer(outcome)
 
 
+def test_a_cannot_answer_line_holds_no_number_the_response_gave(
+    script: Script, workflow: Workflow, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`total_count` is the response's own text: the line names the cause and at most a run id."""
+    gh = FakeGh([page([marked(1)], 987654), page([], 987654)])
+
+    outcome = run_script(script, gh, workflow, capsys)
+
+    assert_cannot_answer(outcome)
+    assert "987654" not in outcome.stdout + outcome.stderr + outcome.summary
+
+
+def test_the_failed_entries_are_sorted_as_the_strings_they_are(
+    script: Script, workflow: Workflow, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`=` sorts after `/`, so the entry for `/harness/backends/newest` comes before the one for
+    `/harness`, though the key `/harness` is the shorter."""
+    runs = [
+        row(1, "docker_compose in /harness - Update #1", "failure"),
+        row(2, "docker_compose in /harness/backends/newest - Update #2", "failure"),
+        row(3, "docker in /a - Update #3", "failure"),
+    ]
+
+    outcome = answer(script, workflow, capsys, runs)
+
+    failed = outcome.outputs()["failed"].split(" ")
+    assert failed == [
+        "docker:/a=3",
+        "docker_compose:/harness/backends/newest=2",
+        "docker_compose:/harness=1",
+    ]
+    assert failed == sorted(failed)
+
+
+def test_the_passed_entries_are_sorted_as_the_strings_they_are(
+    script: Script, workflow: Workflow, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runs = [
+        row(1, "uv in /b - Update #1"),
+        row(2, "docker_compose in /harness/backends/newest - Update #2"),
+        row(3, "docker_compose in /harness - Update #3"),
+        row(4, "uv in /a - Update #4"),
+    ]
+
+    outcome = answer(script, workflow, capsys, runs)
+
+    passed = outcome.outputs()["passed"].split(" ")
+    assert passed == sorted(passed)
+    assert passed[:2] == ["docker_compose:/harness", "docker_compose:/harness/backends/newest"]
+
+
 # --- the size of an answer ----------------------------------------------------------------------
 
 CAP = 2_000_000
