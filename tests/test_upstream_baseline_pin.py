@@ -165,8 +165,15 @@ def test_two_values_that_are_not_plain_versions_name_the_pin_first() -> None:
     assert "'^1.7.29'" in message
 
 
+def recorded(package: pathlib.Path, baseline: pathlib.Path) -> tuple[object, object]:
+    """The pin and the baseline's `latest` version as the two files hold them; `problem` judges."""
+    pin = json.loads(package.read_text(encoding="utf-8"))["dependencies"]["better-auth"]
+    seen = json.loads(baseline.read_text(encoding="utf-8"))["tags"]["latest"]["version"]
+    return pin, seen
+
+
 def guard(package: pathlib.Path, baseline: pathlib.Path) -> str | None:
-    return None
+    return problem(*recorded(package, baseline))
 
 
 def write_files(
@@ -257,6 +264,5 @@ def test_a_range_in_the_manifest_is_refused_and_names_the_pin(tmp_path: pathlib.
 
 
 def test_the_harness_pin_is_not_past_what_the_baseline_has_seen() -> None:
-    pin = json.loads(HARNESS_PACKAGE.read_text(encoding="utf-8"))["dependencies"]["better-auth"]
-    seen = json.loads(BASELINE.read_text(encoding="utf-8"))["tags"]["latest"]["version"]
-    assert problem(pin, seen) is None, problem(pin, seen)
+    message = guard(HARNESS_PACKAGE, BASELINE)
+    assert message is None, message
