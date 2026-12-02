@@ -22,13 +22,19 @@ services:
       POSTGRES_USER: harness
       POSTGRES_PASSWORD: harness
       POSTGRES_DB: harness
+    # Creates harness_serial and harness_uuid for the id-mode servers, on the first start only.
+    volumes:
+      - ./postgres/databases.sql:/docker-entrypoint-initdb.d/databases.sql:ro
     ports:
       - "127.0.0.1:${HARNESS_POSTGRES_PORT:-15432}:5432"
+    # Over TCP: while the image runs its init files, a temporary server listens on the Unix socket
+    # only (listen_addresses='' in the image's docker-entrypoint.sh), so a socket check can pass
+    # before those databases exist. No -d: pg_isready does not check that a database exists.
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U harness"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U harness"]
       interval: 2s
       timeout: 3s
-      retries: 15
+      retries: 30
 
   redis:
     image: redis:8.10-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
@@ -178,4 +184,56 @@ services:
       postgres:
         condition: service_healthy
       auth:
+        condition: service_healthy
+
+  # Database-generated ids: advanced.database.generateId "serial", so the migrator makes every id
+  # column, and every column that references one, an integer. A database of its own
+  # (harness/postgres/databases.sql), so no migration here races auth's and no table it migrates
+  # is one the text-id servers read. Started only with --profile postures.
+  auth-serial:
+    profiles: ["postures"]
+    build:
+      context: ./auth-server
+      args:
+        BETTER_AUTH_VERSION: ${BETTER_AUTH_VERSION:-}
+    environment:
+      DATABASE_URL: postgres://harness:harness@postgres:5432/harness_serial
+      BETTER_AUTH_SECRET: harness-secret-do-not-use-in-production
+      BETTER_AUTH_URL: http://localhost:${HARNESS_AUTH_SERIAL_PORT:-3105}
+      PORT: "3105"
+      GENERATE_ID: "serial"
+    ports:
+      - "127.0.0.1:${HARNESS_AUTH_SERIAL_PORT:-3105}:3105"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3105/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # The same with generateId "uuid": Postgres's own uuid type, defaulting to gen_random_uuid().
+  # Its own database too. Started only with --profile postures.
+  auth-uuid:
+    profiles: ["postures"]
+    build:
+      context: ./auth-server
+      args:
+        BETTER_AUTH_VERSION: ${BETTER_AUTH_VERSION:-}
+    environment:
+      DATABASE_URL: postgres://harness:harness@postgres:5432/harness_uuid
+      BETTER_AUTH_SECRET: harness-secret-do-not-use-in-production
+      BETTER_AUTH_URL: http://localhost:${HARNESS_AUTH_UUID_PORT:-3106}
+      PORT: "3106"
+      GENERATE_ID: "uuid"
+    ports:
+      - "127.0.0.1:${HARNESS_AUTH_UUID_PORT:-3106}:3106"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3106/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      postgres:
         condition: service_healthy

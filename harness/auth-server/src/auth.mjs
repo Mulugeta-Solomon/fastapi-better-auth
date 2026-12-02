@@ -46,15 +46,32 @@ function switchSetting(name) {
   return parsed;
 }
 
+// The id-mode servers (:3105, :3106): GENERATE_ID becomes `advanced.database.generateId`, so the
+// database generates ids and the migrator types the id columns to match. Unset or empty keeps
+// upstream's random text ids. Anything but these exact words throws at load, so a typo cannot
+// bring up a text-id server that passes the id-mode tests for the wrong reason.
+const ID_MODES = new Set(["serial", "uuid"]);
+
+function idMode(name) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return undefined;
+  if (!ID_MODES.has(raw)) {
+    throw new Error(`${name} must be one of ${[...ID_MODES].join(", ")}, or unset`);
+  }
+  return raw;
+}
+
 const useSecureCookies = switchSetting("USE_SECURE_COOKIES");
 const cookiePrefix = setting("COOKIE_PREFIX");
 const crossSubDomainDomain = setting("CROSS_SUBDOMAIN_DOMAIN");
+const generateId = idMode("GENERATE_ID");
 const advanced = {
   ...(useSecureCookies !== undefined && { useSecureCookies }),
   ...(cookiePrefix !== undefined && { cookiePrefix }),
   ...(crossSubDomainDomain !== undefined && {
     crossSubDomainCookies: { enabled: true, domain: crossSubDomainDomain },
   }),
+  ...(generateId !== undefined && { database: { generateId } }),
 };
 
 // Exported so the seed can promote a user to `admin`: role assignment is a database
