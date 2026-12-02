@@ -80,6 +80,7 @@ from typing import NoReturn
 
 from canary_results import (
     ATTEMPT,
+    CLOCK_SKEW,
     LANES,
     TIMESTAMP_FORMAT,
     UNRESOLVED,
@@ -240,14 +241,18 @@ def file_or_comment(issue: Create, open_issues: Sequence[OpenIssue], run_url: st
 
 
 def close_matching(
-    pattern: re.Pattern[str], open_issues: Sequence[OpenIssue], comment: str
+    pattern: re.Pattern[str],
+    open_issues: Sequence[OpenIssue],
+    comment: str,
+    evidence: dt.datetime | None = None,
 ) -> list[Action]:
-    """Close every open issue whose title the pattern matches (the watch and unrecorded ones;
-    a leg's pass closes through `plan_leg`, which also checks when each issue was last updated)."""
+    """Close every open issue whose title the pattern matches and that was last updated strictly
+    before the evidence: nothing is closed on a result older than the issue (the watch's, the file
+    check's, the lane's; a leg's pass closes through `plan_leg` with the same check)."""
     return [
         Close(candidate.number, comment)
         for candidate in sorted(open_issues, key=lambda issue: issue.number)
-        if pattern.fullmatch(candidate.title)
+        if pattern.fullmatch(candidate.title) and (evidence is None or candidate.updated < evidence)
     ]
 
 
@@ -265,6 +270,10 @@ class Context:
     upstream_files: str = "skipped"
     files_changed: tuple[tuple[str, str], ...] | None = ()
     """(tag, version) per released tag the upstream-files job saw change; None when refused."""
+    watch_at: dt.datetime | None = None
+    files_at: dt.datetime | None = None
+    """When each job answered; None for a job that did not succeed, and for one whose time was
+    refused, which then plans nothing."""
 
     def is_current(self, result: LegResult) -> bool:
         return int(result.attempt) == self.attempt
@@ -323,10 +332,10 @@ def plan_watch(context: Context) -> list[Action]:
             f"the full matrix until it is fixed. Run: {context.run_url}",
         )
         return [file_or_comment(watch, context.open_issues, context.run_url)]
-    if context.upstream_watch == "success":
+    if context.upstream_watch == "success" and context.watch_at is not None:
         exact = re.compile(re.escape(WATCH_TITLE))
         comment = f"The upstream watch read npm in {context.run_url}."
-        return close_matching(exact, context.open_issues, comment)
+        return close_matching(exact, context.open_issues, comment, context.watch_at)
     return []
 
 
@@ -359,10 +368,15 @@ def plan_upstream_files(context: Context) -> list[Action]:
         )
         issue = Create(FILES_TITLE, body)
         return [file_or_comment(issue, context.open_issues, context.run_url)]
-    if context.files_changed is None or context.upstream_files == "skipped":
+    if (
+        context.files_changed is None
+        or context.files_at is None
+        or context.upstream_files == "skipped"
+    ):
         return []
+    at = context.files_at
     comment = f"The upstream files this library reads were compared in {context.run_url}."
-    actions = close_matching(re.compile(re.escape(FILES_TITLE)), context.open_issues, comment)
+    actions = close_matching(re.compile(re.escape(FILES_TITLE)), context.open_issues, comment, at)
     changed = dict(context.files_changed)
     for tag, kind in DIST_TAGS.items():
         if kind != "release":
@@ -372,7 +386,8 @@ def plan_upstream_files(context: Context) -> list[Action]:
             comment = (
                 f"better-auth@{tag} matches the recorded baseline in {context.run_url}; closing."
             )
-            actions += close_matching(re.compile(re.escape(title)), context.open_issues, comment)
+            pattern = re.compile(re.escape(title))
+            actions += close_matching(pattern, context.open_issues, comment, at)
         elif not any(issue.title == title for issue in context.open_issues):
             actions.append(Create(title, files_changed_body(tag, changed[tag], context.run_url)))
     return actions
@@ -672,7 +687,27 @@ def job_result(value: str, what: str) -> str:
     return value
 
 
+def answer_time(value: str, argument: str, result: str, now: dt.datetime) -> dt.datetime | None:
+    """When a job that succeeded answered, from its `at` output; None for any other job, whose
+    value is never read, and, with one `::error::` line, for a success whose value is missing,
+    not a UTC time to the second, or ahead of this report's clock by more than a leg's may be."""
+    if result != "success":
+        return None
+    try:
+        answered = parse_timestamp(value)
+    except Rejected:
+        why = "missing" if not value else "not a time like 2026-01-31T23:59:59Z"
+    else:
+        if answered <= now + CLOCK_SKEW:
+            return answered
+        why = "ahead of this report's clock"
+    print(f"::error::{argument} is {why}, so nothing is closed for that job: {value!r}",
+          file=sys.stderr)  # fmt: skip
+    return None
+
+
 def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
+    now = clock()
     run_url: str = args.run_url
     if not RUN_URL.fullmatch(run_url):
         fail(f"implausible run URL {run_url!r}")
@@ -686,7 +721,12 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
     required_wheel = required_wheel_version(args.expect_wheel_version)
     upstream_files = job_result(args.upstream_files, "--upstream-files")
     changed = files_changed(args.upstream_files_changed)
-    loaded = admissible(load_results(Path(args.results_dir)), expected, attempt, clock())
+    watch_at = answer_time(args.upstream_watch_at, "--upstream-watch-at", upstream_watch, now)
+    files_at = answer_time(args.upstream_files_at, "--upstream-files-at", upstream_files, now)
+    unusable = (upstream_watch == "success" and watch_at is None) or (
+        upstream_files == "success" and files_at is None
+    )
+    loaded = admissible(load_results(Path(args.results_dir)), expected, attempt, now)
     for result in loaded.results:
         report_line(f"{LANE_NAMES[result.lane]} leg against {result.target}: {result.outcome}")
     if (
@@ -711,6 +751,8 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
         required_wheel=required_wheel,
         upstream_files=upstream_files,
         files_changed=changed,
+        watch_at=watch_at,
+        files_at=files_at,
     )
     actions = plan(loaded.results, context)
     failures = execute(actions, gh)
@@ -722,7 +764,7 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
     warn_carried(loaded.results, context)
     mixed = refuse_mixed_wheels(loaded.results, expected)
     stale = refuse_stale_wheels(loaded.results, context)
-    refused = changed is None
+    refused = changed is None or unusable
     return 1 if failures or loaded.rejected or gaps or mixed or stale or refused else 0
 
 
