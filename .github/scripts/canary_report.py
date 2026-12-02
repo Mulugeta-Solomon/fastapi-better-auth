@@ -311,23 +311,6 @@ def plan_watch(context: Context) -> list[Action]:
     return []
 
 
-def files_unread_issue(result: str, run_url: str) -> Create:
-    """The issue for a job that did not compare: it failed, or it was cancelled."""
-    if result == "cancelled":
-        cause = (
-            "The job that compares the Better Auth files this library reads with the recorded "
-            "baseline was cancelled before it finished, most likely by its time limit."
-        )
-    else:
-        cause = (
-            "The canary could not compare the Better Auth files this library reads with the "
-            "recorded baseline: the registry could not be read, an answer was not what it must "
-            "be, or the baseline no longer matches the watch list. The job's error says which."
-        )
-    body = f"{cause} Until it can, a change in those files is not reported. Run: {run_url}"
-    return Create(FILES_TITLE, body)
-
-
 def plan_upstream_files(context: Context) -> list[Action]:
     """The upstream-files job: one issue when it could not compare, one per changed released line.
 
@@ -339,7 +322,23 @@ def plan_upstream_files(context: Context) -> list[Action]:
     nothing about the files. A failed or cancelled job's `changed` means nothing, so it is not
     read for them: a malformed one still fails the report."""
     if context.upstream_files in {"failure", "cancelled"}:
-        issue = files_unread_issue(context.upstream_files, context.run_url)
+        if context.upstream_files == "cancelled":
+            cause = (
+                "The job that compares the Better Auth files this library reads with the "
+                "recorded baseline was cancelled before it finished, most likely by its time "
+                "limit."
+            )
+        else:
+            cause = (
+                "The canary could not compare the Better Auth files this library reads with the "
+                "recorded baseline: the registry could not be read, an answer was not what it "
+                "must be, or the baseline no longer matches the watch list. The job's error says "
+                "which."
+            )
+        body = (
+            f"{cause} Until it can, a change in those files is not reported. Run: {context.run_url}"
+        )
+        issue = Create(FILES_TITLE, body)
         return [file_or_comment(issue, context.open_issues, context.run_url)]
     if context.files_changed is None or context.upstream_files == "skipped":
         return []

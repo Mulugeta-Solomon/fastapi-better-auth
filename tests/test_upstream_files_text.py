@@ -24,6 +24,7 @@ from tests.upstream_files_support import (
     Release,
     Workflow,
     build,
+    check,
     load,
     record,
     recorded_releases,
@@ -73,16 +74,6 @@ def moved(
         {**TAGS_RECORDED, "latest": "1.7.29"},
     )
     return path, registry
-
-
-def check(
-    script: Any, baseline: pathlib.Path, registry: FakeRegistry, capsys: pytest.CaptureFixture[str]
-) -> tuple[int, str]:
-    capsys.readouterr()
-    code = script.main(["check", "--baseline", str(baseline)], fetch=registry)
-    captured = capsys.readouterr()
-    assert captured.err == ""
-    return code, captured.out
 
 
 def terminal_diff(

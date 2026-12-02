@@ -32,8 +32,8 @@ from tests.upstream_files_support import (
 
 ARABIC = chr(0x661) + "." + chr(0x662) + "." + chr(0x663)
 """1.2.3 written in Arabic-Indic digits: `\\d` matches them, a URL or a summary must not hold them."""
-LONG = "1" * 50 + "." + "2" * 50 + ".3"
-"""A well-formed version of 103 characters: the watch's pattern stops at 64."""
+LONG = "1" * 49 + "." + "2" * 48 + ".3"
+"""A well-formed version of 100 characters: the watch's pattern stops at 64."""
 UNUSABLE = {"arabic-indic-digits": ARABIC, "a-hundred-characters": LONG}
 
 

@@ -335,7 +335,7 @@ def test_a_comparison_alone_is_something_to_report(script: Report, tmp_path: pat
         "latest=1.7.30,release-1.6=1.6.36",
         "latest=<b>1.7.30</b>",
         "latest=" + chr(0x661) + "." + chr(0x662) + "." + chr(0x663),
-        "latest=" + "1" * 50 + "." + "2" * 50 + ".3",
+        "latest=" + "1" * 49 + "." + "2" * 48 + ".3",
     ],
     ids=[
         "pre-release-tag",
