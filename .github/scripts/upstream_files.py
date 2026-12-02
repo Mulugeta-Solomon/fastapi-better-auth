@@ -8,8 +8,10 @@ version the tag points at, and compares the hashes with `.github/upstream-baseli
 
 - `check` is what the canary runs. A change is reported, never a failure: the run's summary holds
   each changed file's diff, and the `changed` (released tags) and `changed-prerelease` step
-  outputs name each tag that changed, as `tag=version`. It exits 1 only when it cannot answer:
-  a watch that fails quietly reads as "nothing changed" forever.
+  outputs name each tag that changed, as `tag=version`; `at`, written last, is when it answered
+  (UTC), which the report job compares with an issue's last update before it closes one. It
+  exits 1 only when it cannot answer: a watch that fails quietly reads as "nothing changed"
+  forever.
 - `baseline` rewrites the baseline at the versions the tags point at now: how a maintainer says
   "seen". It is the only writer of that file.
 - `diff` prints whole diffs to a terminal, and refuses to run in GitHub Actions.
@@ -29,6 +31,7 @@ import argparse
 import base64
 import binascii
 import contextlib
+import datetime as dt
 import difflib
 import hashlib
 import hmac
@@ -51,7 +54,7 @@ from typing import Any, Protocol, TypeGuard, cast
 
 from canary_results import VERSION as EXACT_VERSION
 from canary_tags import DIST_TAGS, is_prerelease
-from upstream_release_watch import VERSION, emit_output, fail
+from upstream_release_watch import VERSION, Clock, emit_answer_time, emit_output, fail
 from upstream_watch_list import PINNED_PEER, ROOT_PACKAGE, WATCHED
 
 REGISTRY_HOST = "registry.npmjs.org"
@@ -821,7 +824,7 @@ def answer(registry: Registry, tag: str, recorded: Entry) -> Outcome | None:
     return None
 
 
-def run_check(registry: Registry, path: Path) -> int:
+def run_check(registry: Registry, path: Path, clock: Clock) -> int:
     recorded = load_baseline(path)
     outcomes: list[Outcome] = []
     head: list[str] = []
@@ -845,6 +848,7 @@ def run_check(registry: Registry, path: Path) -> int:
     write_summary(summary_text(outcomes, head))
     emit_output("changed", " ".join(released))
     emit_output("changed-prerelease", " ".join(upcoming))
+    emit_answer_time(clock)
     return 0
 
 
@@ -930,14 +934,16 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv: Sequence[str] | None = None, fetch: Fetch | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None, fetch: Fetch | None = None, clock: Clock | None = None
+) -> int:
     args = parse(argv)
     registry = Registry(fetch_bytes if fetch is None else fetch)
     if args.command == "baseline":
         return record_baseline(registry, args.baseline, args.tags)
     if args.command == "diff":
         return run_diff(registry, args)
-    return run_check(registry, args.baseline)
+    return run_check(registry, args.baseline, clock or (lambda: dt.datetime.now(dt.timezone.utc)))
 
 
 if __name__ == "__main__":

@@ -41,8 +41,9 @@ PACKUMENT: dict[str, Any] = {
 }
 
 
-ANSWER = "should-run=true\nreleased=beta=1.8.0-beta.12\n"
-"""What the watch emits for PACKUMENT at NOW: beta was published inside the window."""
+ANSWER = "should-run=true\nreleased=beta=1.8.0-beta.12\nat=2026-11-30T00:43:26Z\n"
+"""What the watch emits for PACKUMENT at NOW: beta was published inside the window, and the
+answer is stamped with NOW, last."""
 
 
 class Watch(Protocol):

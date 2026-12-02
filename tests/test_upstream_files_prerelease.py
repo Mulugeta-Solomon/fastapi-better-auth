@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from tests.upstream_files_support import (
+    CHECKED,
     CORE,
     ROOT,
     TAGS_RECORDED,
@@ -23,6 +24,7 @@ from tests.upstream_files_support import (
     Workflow,
     adapter_at,
     build,
+    check_outputs,
     document,
     later,
     load,
@@ -73,7 +75,9 @@ def run(
     script: Any, baseline: pathlib.Path, registry: Any, capsys: pytest.CaptureFixture[str]
 ) -> tuple[int, str, str]:
     capsys.readouterr()
-    code = script.main(["check", "--baseline", str(baseline)], fetch=registry)
+    code = script.main(
+        ["check", "--baseline", str(baseline)], fetch=registry, clock=lambda: CHECKED
+    )
     captured = capsys.readouterr()
     return code, captured.out, captured.err
 
@@ -86,7 +90,7 @@ def test_a_beta_that_declares_a_range_is_information_and_the_released_lines_are_
     code, out, err = run(script, baseline, registry, capsys)
 
     assert code == 0
-    assert workflow.outputs() == {"changed": "latest=1.7.29", "changed-prerelease": ""}
+    assert workflow.outputs() == check_outputs("latest=1.7.29")
     assert err == (
         "::warning::better-auth@beta could not be compared: "
         f"better-auth {BETA} does not declare an exact version of better-call\n"
@@ -122,7 +126,7 @@ def test_a_beta_tarball_that_fails_its_integrity_check_is_information(
     code, out, err = run(script, baseline, beta_edited({"dist": wrong}), capsys)
 
     assert code == 0
-    assert workflow.outputs() == {"changed": "latest=1.7.29", "changed-prerelease": ""}
+    assert workflow.outputs() == check_outputs("latest=1.7.29")
     assert err.startswith("::warning::better-auth@beta could not be compared: ")
     assert "does not match its integrity value" in err
     assert len(err.splitlines()) == 1
@@ -156,7 +160,7 @@ def test_a_beta_tag_that_names_no_readable_version_is_information(
     code, out, err = run(script, baseline, registry, capsys)
 
     assert code == 0
-    assert workflow.outputs() == {"changed": "", "changed-prerelease": ""}
+    assert workflow.outputs() == check_outputs()
     assert err.startswith("::warning::better-auth@beta could not be compared: ")
     assert cause in err
     assert len(err.splitlines()) == 1

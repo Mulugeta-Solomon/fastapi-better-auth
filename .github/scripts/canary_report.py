@@ -6,22 +6,30 @@ before pytest failed) - and writes it, with the versions the leg ran, its run at
 was recorded (UTC), to a small JSON file the leg uploads as an artifact. A cancelled step writes
 nothing: a cancelled leg files nothing.
 
-`report` runs in the one job that may write issues, one canary run at a time. It reads every
-leg's file, the upstream watch's job result, the upstream-files job's result and its `changed`
-output, and the expected matrix, lists the open `canary` issues with their last-update times, and
-then:
+`report` runs in the one job that may write issues, one canary run at a time. Nothing is closed on
+evidence older than the issue's last update: "Re-run failed jobs" hands this job a succeeded job's
+result and outputs from an earlier attempt, days old, and an issue a newer run filed in between
+must stay open. It reads every leg's file, the upstream watch's job result and the time it
+answered, the upstream-files job's result, its `changed` output and the time it answered, and the
+expected matrix, lists the open `canary` issues with their last-update times, and then:
 
 - the upstream watch (`upstream_release_watch.py`) files one issue when it could not decide (it
   failed, or it was cancelled, which here means its time limit ran out or its runner was lost)
-  and closes it when the watch read npm again; a skipped watch plans and closes nothing, as the
-  weekly cron and a manual dispatch skip it on every run;
+  and, when the watch read npm again, closes it if it was last updated before the watch answered
+  (`--upstream-watch-at`); a skipped watch plans and closes nothing, as the weekly cron and a
+  manual dispatch skip it on every run;
 
 - the upstream-files job (`upstream_files.py check`) files one issue when it could not compare
   (it failed, or it was cancelled, which here means its time limit ran out or its runner was
   lost), and one per released line whose files changed, filed once and never commented on,
-  closed when the line matches the baseline again; a skipped job plans and closes nothing; a
-  malformed `changed` value fails the report, and on a job that succeeded it plans nothing for
-  this job (a failed or cancelled job's `changed` means nothing and is not read);
+  closed when the line matches the baseline again; every close needs an issue last updated before
+  the job answered (`--upstream-files-at`); a skipped job plans and closes nothing; a malformed
+  `changed` value fails the report, and on a job that succeeded it plans nothing for this job (a
+  failed or cancelled job's `changed` means nothing and is not read). The same holds for the
+  watch and this job when a success carries no usable time, one that is missing, malformed or more
+  than `CLOCK_SKEW` ahead of the report's clock: one `::error::` names the argument and quotes
+  the value, that job plans nothing at all, and the job exits 1, while the legs and the other job
+  are planned as usual; a job that did not succeed has its time ignored;
 
 - a failure files an issue, or comments on the open issue with that title, so a repeat failure
   is never silent;
@@ -40,14 +48,17 @@ then:
   reports;
 - a lane whose job failed names, in one issue, every expected leg with no usable result, however
   many other legs recorded failures. A green lane closes that issue only when every expected leg
-  is covered; a green lane with a gap keeps it open, names the gap and fails the job;
+  is covered and the issue was last updated before the newest result among the lane's covering
+  results (after "Re-run failed jobs" a re-run leg's fresh pass is newer than the issue the first
+  attempt filed; a report re-run alone carries only old results and closes nothing newer than
+  them); a green lane with a gap keeps it open, names the gap and fails the job;
 - on a partial re-run, results from earlier attempts are weighed by attempt: an earlier pass
   covers its leg and closes only when the lane is green; an earlier failure of a released-version
   leg is stale, since its failure failed its job and so it is re-run; an earlier failure of a
-  pre-release leg failed no job, may not be re-run, and covers its leg without planning anything;
-  a failed
-  lane warns (no issue) about every leg covered only by an earlier pass, which on a full re-run
-  may hide a leg that died before recording;
+  pre-release leg failed no job, may not be re-run, covers its leg, and files its issue once when
+  no open issue has exactly that title (the first attempt's `gh issue create` may have failed),
+  never commenting; a failed lane warns (no issue) about every leg covered only by an earlier
+  pass, which on a full re-run may hide a leg that died before recording;
 - published-wheel legs that installed different wheel versions fail the job with an `::error::`
   naming each version and its legs (no issue): one run is one claim about the published wheel;
 - given `--expect-wheel-version` (a dispatch's `wheel-version` input), a published-wheel leg that
@@ -80,6 +91,7 @@ from typing import NoReturn
 
 from canary_results import (
     ATTEMPT,
+    CLOCK_SKEW,
     LANES,
     TIMESTAMP_FORMAT,
     UNRESOLVED,
@@ -240,14 +252,18 @@ def file_or_comment(issue: Create, open_issues: Sequence[OpenIssue], run_url: st
 
 
 def close_matching(
-    pattern: re.Pattern[str], open_issues: Sequence[OpenIssue], comment: str
+    pattern: re.Pattern[str],
+    open_issues: Sequence[OpenIssue],
+    comment: str,
+    evidence: dt.datetime,
 ) -> list[Action]:
-    """Close every open issue whose title the pattern matches (the watch and unrecorded ones;
-    a leg's pass closes through `plan_leg`, which also checks when each issue was last updated)."""
+    """Close every open issue whose title the pattern matches and that was last updated strictly
+    before the evidence: nothing is closed on a result older than the issue (the watch's, the file
+    check's, the lane's; a leg's pass closes through `plan_leg` with the same check)."""
     return [
         Close(candidate.number, comment)
         for candidate in sorted(open_issues, key=lambda issue: issue.number)
-        if pattern.fullmatch(candidate.title)
+        if pattern.fullmatch(candidate.title) and candidate.updated < evidence
     ]
 
 
@@ -265,6 +281,10 @@ class Context:
     upstream_files: str = "skipped"
     files_changed: tuple[tuple[str, str], ...] | None = ()
     """(tag, version) per released tag the upstream-files job saw change; None when refused."""
+    watch_at: dt.datetime | None = None
+    files_at: dt.datetime | None = None
+    """When each job answered; None for a job that did not succeed, and for one whose time was
+    refused, which then plans nothing."""
 
     def is_current(self, result: LegResult) -> bool:
         return int(result.attempt) == self.attempt
@@ -284,7 +304,8 @@ class Context:
         )
 
     def carried_prerelease(self, result: LegResult) -> bool:
-        """An earlier attempt's result on a pre-release leg: it covers, and plans nothing."""
+        """An earlier attempt's result on a pre-release leg: it covers; a failure of it files its
+        issue once when none is open (`refile_carried`), a pass closes as any earlier pass."""
         return not self.is_current(result) and is_prerelease(result.matrix_version)
 
 
@@ -306,8 +327,10 @@ def plan_watch(context: Context) -> list[Action]:
     """The daily watch: an issue when it could not decide, closed when it read npm again.
 
     A failed watch and a cancelled one (the report job runs only when the run was not cancelled,
-    so it passed its time limit or lost its runner) file, or comment on, the one issue. A skipped
-    watch plans and closes nothing: the weekly cron and a manual dispatch skip it on every run."""
+    so it passed its time limit or lost its runner) file, or comment on, the one issue. A watch
+    that succeeded closes it only if it was last updated before the watch answered, and plans
+    nothing when its time was refused. A skipped watch plans and closes nothing: the weekly cron
+    and a manual dispatch skip it on every run."""
     if context.upstream_watch in {"failure", "cancelled"}:
         if context.upstream_watch == "cancelled":
             cause = (
@@ -323,10 +346,10 @@ def plan_watch(context: Context) -> list[Action]:
             f"the full matrix until it is fixed. Run: {context.run_url}",
         )
         return [file_or_comment(watch, context.open_issues, context.run_url)]
-    if context.upstream_watch == "success":
+    if context.upstream_watch == "success" and context.watch_at is not None:
         exact = re.compile(re.escape(WATCH_TITLE))
         comment = f"The upstream watch read npm in {context.run_url}."
-        return close_matching(exact, context.open_issues, comment)
+        return close_matching(exact, context.open_issues, comment, context.watch_at)
     return []
 
 
@@ -336,7 +359,9 @@ def plan_upstream_files(context: Context) -> list[Action]:
     A failed job and a cancelled one (the report job runs only when the run was not cancelled, so
     it passed its time limit or lost its runner) file, or comment on, the could-not-compare
     issue and leave the per-line issues alone. A changed line's issue is filed once and never
-    commented on; it closes when a run finds the line matching the baseline again. A skipped job
+    commented on; it closes when a run finds the line matching the baseline again, as does the
+    could-not-compare issue when the job succeeds, each only if it was last updated before the job
+    answered; a time that was refused plans nothing for the job, filing included. A skipped job
     plans and closes nothing: the daily tick skips it on every day without a release, which says
     nothing about the files. A failed or cancelled job's `changed` means nothing, so it is not
     read for them: a malformed one still fails the report."""
@@ -359,10 +384,15 @@ def plan_upstream_files(context: Context) -> list[Action]:
         )
         issue = Create(FILES_TITLE, body)
         return [file_or_comment(issue, context.open_issues, context.run_url)]
-    if context.files_changed is None or context.upstream_files == "skipped":
+    if (
+        context.files_changed is None
+        or context.files_at is None
+        or context.upstream_files == "skipped"
+    ):
         return []
+    at = context.files_at
     comment = f"The upstream files this library reads were compared in {context.run_url}."
-    actions = close_matching(re.compile(re.escape(FILES_TITLE)), context.open_issues, comment)
+    actions = close_matching(re.compile(re.escape(FILES_TITLE)), context.open_issues, comment, at)
     changed = dict(context.files_changed)
     for tag, kind in DIST_TAGS.items():
         if kind != "release":
@@ -372,7 +402,8 @@ def plan_upstream_files(context: Context) -> list[Action]:
             comment = (
                 f"better-auth@{tag} matches the recorded baseline in {context.run_url}; closing."
             )
-            actions += close_matching(re.compile(re.escape(title)), context.open_issues, comment)
+            pattern = re.compile(re.escape(title))
+            actions += close_matching(pattern, context.open_issues, comment, at)
         elif not any(issue.title == title for issue in context.open_issues):
             actions.append(Create(title, files_changed_body(tag, changed[tag], context.run_url)))
     return actions
@@ -414,8 +445,10 @@ def files_changed(value: str) -> tuple[tuple[str, str], ...] | None:
 
 def plan_leg(result: LegResult, context: Context) -> list[Action]:
     if not context.is_current(result):
+        if context.carried_prerelease(result) and result.outcome != "passed":
+            return refile_carried(result, context)
         # An earlier pass may close only when the lane is green: then every leg's latest
-        # attempt passed. An earlier failure files and comments nothing by itself.
+        # attempt passed. An earlier failure of a released leg is stale and plans nothing.
         if result.outcome != "passed" or context.job_results[result.lane] != "success":
             return []
     elif result.outcome != "passed":
@@ -427,6 +460,20 @@ def plan_leg(result: LegResult, context: Context) -> list[Action]:
         for issue in sorted(context.open_issues, key=lambda issue: issue.number)
         if (match := pattern.fullmatch(issue.title)) and issue.updated < result.recorded
     ]
+
+
+def refile_carried(result: LegResult, context: Context) -> list[Action]:
+    """A pre-release leg's earlier failure, carried by a re-run: its issue, once, when none is open.
+
+    The leg failed no job, so nothing re-ran it, and the first attempt's `gh issue create` may have
+    failed. Only an open issue with exactly this title counts, and it is never commented on: the
+    first attempt already spoke for this failure. A re-run of an old run can file the issue again
+    after a newer run's pass closed it; the next sweep closes it, and the other error would be
+    silence."""
+    issue = leg_issue(result, context.run_url)
+    if any(candidate.title == issue.title for candidate in context.open_issues):
+        return []
+    return [issue]
 
 
 def close_comment(result: LegResult, title: re.Match[str], run_url: str) -> str:
@@ -471,6 +518,19 @@ def missing_legs(lane: str, results: Sequence[LegResult], context: Context) -> l
     return [version for version in context.expected if version not in covered]
 
 
+def newest_covering(
+    lane: str, results: Sequence[LegResult], context: Context
+) -> dt.datetime | None:
+    """When the lane's newest covering result was recorded: the evidence a green lane closes on.
+
+    After "Re-run failed jobs" a re-run leg's fresh pass is newer than the issue the first attempt
+    filed, so it closes; a report re-run alone carries only old results, so it closes nothing
+    newer than them. None when the lane has no covering result. One fresh result stands for the
+    whole lane, so a re-run of one failed leg of an old run can close an issue a newer run filed
+    about another leg; the next run with that gap files it again."""
+    return max((r.recorded for r in results if r.lane == lane and context.covers(r)), default=None)
+
+
 def carried_legs(lane: str, results: Sequence[LegResult], context: Context) -> list[str]:
     """Expected versions this lane covers only with a pass from an earlier attempt.
 
@@ -502,8 +562,9 @@ def plan_coverage(lane: str, results: Sequence[LegResult], context: Context) -> 
     """A lane with a gap names every expected leg with no usable result; full coverage closes.
 
     Checked per leg, so another leg's recorded failure never hides a missing one. A green lane
-    closes the issue only when every expected leg is covered; a green lane with a gap keeps it
-    open and says so. A cancelled or skipped lane says nothing.
+    closes the issue only when every expected leg is covered and the issue was last updated before
+    the newest covering result (`newest_covering`); a green lane with a gap keeps it open and says
+    so. A cancelled or skipped lane says nothing.
     """
     job = context.job_results[lane]
     if job not in {"success", "failure"}:
@@ -513,7 +574,10 @@ def plan_coverage(lane: str, results: Sequence[LegResult], context: Context) -> 
     named = ", ".join(f"better-auth@{version}" for version in missing)
     if job == "success" and not missing:
         comment = f"Every {LANE_NAMES[lane]} leg recorded its result in {context.run_url}."
-        return close_matching(re.compile(re.escape(title)), context.open_issues, comment)
+        newest = newest_covering(lane, results, context)
+        if newest is None:
+            return []
+        return close_matching(re.compile(re.escape(title)), context.open_issues, comment, newest)
     if job == "success":
         body = (
             f"The {LANE_NAMES[lane]} lane reported success, yet these legs left no usable "
@@ -672,7 +736,27 @@ def job_result(value: str, what: str) -> str:
     return value
 
 
+def answer_time(value: str, argument: str, result: str, now: dt.datetime) -> dt.datetime | None:
+    """When a job that succeeded answered, from its `at` output; None for any other job, whose
+    value is never read, and, with one `::error::` line, for a success whose value is missing,
+    not a UTC time to the second, or ahead of this report's clock by more than a leg's may be."""
+    if result != "success":
+        return None
+    try:
+        answered = parse_timestamp(value)
+    except Rejected:
+        why = "missing" if not value else "not a time like 2026-01-31T23:59:59Z"
+    else:
+        if answered <= now + CLOCK_SKEW:
+            return answered
+        why = "ahead of this report's clock"
+    print(f"::error::{argument} is {why}, so nothing is planned for its job: {value!r}",
+          file=sys.stderr)  # fmt: skip
+    return None
+
+
 def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
+    now = clock()
     run_url: str = args.run_url
     if not RUN_URL.fullmatch(run_url):
         fail(f"implausible run URL {run_url!r}")
@@ -686,7 +770,12 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
     required_wheel = required_wheel_version(args.expect_wheel_version)
     upstream_files = job_result(args.upstream_files, "--upstream-files")
     changed = files_changed(args.upstream_files_changed)
-    loaded = admissible(load_results(Path(args.results_dir)), expected, attempt, clock())
+    watch_at = answer_time(args.upstream_watch_at, "--upstream-watch-at", upstream_watch, now)
+    files_at = answer_time(args.upstream_files_at, "--upstream-files-at", upstream_files, now)
+    unusable = (upstream_watch == "success" and watch_at is None) or (
+        upstream_files == "success" and files_at is None
+    )
+    loaded = admissible(load_results(Path(args.results_dir)), expected, attempt, now)
     for result in loaded.results:
         report_line(f"{LANE_NAMES[result.lane]} leg against {result.target}: {result.outcome}")
     if (
@@ -711,6 +800,8 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
         required_wheel=required_wheel,
         upstream_files=upstream_files,
         files_changed=changed,
+        watch_at=watch_at,
+        files_at=files_at,
     )
     actions = plan(loaded.results, context)
     failures = execute(actions, gh)
@@ -722,7 +813,7 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
     warn_carried(loaded.results, context)
     mixed = refuse_mixed_wheels(loaded.results, expected)
     stale = refuse_stale_wheels(loaded.results, context)
-    refused = changed is None
+    refused = changed is None or unusable
     return 1 if failures or loaded.rejected or gaps or mixed or stale or refused else 0
 
 
@@ -818,6 +909,13 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
         "--upstream-files-changed",
         required=True,
         help="needs.upstream-files.outputs.changed: `tag=version` entries, or empty",
+    )
+    # Optional: a job that did not succeed has none, and a succeeded one without it is refused.
+    summary.add_argument(
+        "--upstream-watch-at", default="", help="needs.upstream-check.outputs.at, or empty"
+    )
+    summary.add_argument(
+        "--upstream-files-at", default="", help="needs.upstream-files.outputs.at, or empty"
     )
     return parser.parse_args(argv)
 

@@ -4,7 +4,8 @@ The `upstream-check` job decides on the daily tick whether Better Auth published
 can be skipped on a quiet day. Its result reaches `canary_report.py report`, which:
 
 - on `failure` files, or comments on, the could-not-read issue;
-- on `success` closes that issue;
+- on `success` closes that issue, if it was last updated before the watch answered
+  (`--upstream-watch-at`; see `test_canary_report_answer_time.py`);
 - on `cancelled` does the same as on `failure`, and its issue says the watch was cancelled before
   it finished, most likely by its time limit, and that the sweep ran anyway: the report job runs
   only when the run itself was not cancelled, so a cancelled watch ran out of time or lost its

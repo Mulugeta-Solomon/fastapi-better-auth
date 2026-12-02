@@ -7,7 +7,8 @@ baseline (`.github/scripts/upstream_files.py check`). Its result and its `change
 - on `failure` files, or comments on, one issue saying the files could not be compared;
 - on `success` closes that issue, then for each released tag files an issue when the tag changed
   and none is open under its title, does nothing when one is open (never a comment), and closes
-  it when the tag no longer differs from the baseline;
+  it when the tag no longer differs from the baseline; each close needs an issue last updated
+  before the job answered (`--upstream-files-at`; see `test_canary_report_answer_time.py`);
 - on `cancelled` does the same as on `failure`, and its issue says the job was cancelled before it
   finished, most likely by its time limit: the report job runs only when the run itself was not
   cancelled, so a cancelled job ran out of time or lost its runner, and a watch that hangs must
