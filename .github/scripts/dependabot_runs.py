@@ -64,10 +64,11 @@ STATE = re.compile(r"[a-z_]{1,32}")
 """A run's `status` and `conclusion` are lower-case words; both reach a log line."""
 TITLE = re.compile(
     r"(?P<ecosystem>[a-z][a-z0-9_]{0,31}) in (?P<directory>/[A-Za-z0-9._/-]{0,200})"
-    r"(?P<per_dependency> for [ -~]{0,2000})?"
+    r"(?P<per_dependency> for [^\x00-\x1f\x7f]{0,2000})?"
     r" - Update #[0-9]{1,20}"
 )
-"""ASCII and bounded. The names after ` for ` are registry text: printable, and never output."""
+"""Ecosystem and directory are ASCII and bounded. The names after ` for ` are registry text, never
+output, so any character but a control one (below 0x20, or 0x7f) is read; the bound stays."""
 MISSING = object()
 
 
