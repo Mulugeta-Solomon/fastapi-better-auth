@@ -75,8 +75,11 @@ far slower than linear on lines that each repeat a little under one percent of t
 member may be 2 MiB. Measured on 2026-12-02 on such lines: under a second a file at 5,000 lines a
 side, close to a minute at 20,000. The largest watched file had 1,583 lines at 1.7.29. `diff` at a
 terminal is not capped."""
-RENAMING_PAX_KEYS = frozenset({"path", "linkpath"})
-"""In a pax global header Python's tarfile gives these to every member after it; npm does not."""
+REFUSED_GLOBAL_PAX_KEYS = frozenset({"path", "linkpath", "size"})
+"""In a pax global header Python's tarfile gives these to every member after it, the size after
+it has worked out where the next header starts; npm does not."""
+MAX_LENGTH_DIGITS = 20
+"""A Content-Length longer than this is not a length; `int()` itself refuses very long strings."""
 MAX_DIFF_LINES = 400
 MAX_DIFF_BYTES = 48 * 1024
 """Per changed file in the summary. A line cap alone does not bound one enormous line."""
@@ -149,6 +152,24 @@ def registry_url(url: str) -> str:
     return url
 
 
+def cut_short(response: object, received: int, cap: int) -> bool:
+    """Whether the body ended before the length the response declared.
+
+    `read(n)` gives back what arrived when the connection closes early and raises nothing, so a
+    cut body would go on to fail its integrity check, which is not retried. The read stops one
+    byte past the cap, so that is as much as a longer body can be expected to give."""
+    headers: Any = getattr(response, "headers", None)
+    declared: object = None if headers is None else headers.get("Content-Length")
+    if not (
+        isinstance(declared, str)
+        and declared.isascii()
+        and declared.isdigit()
+        and len(declared) <= MAX_LENGTH_DIGITS
+    ):
+        return False
+    return received < min(int(declared), cap + 1)
+
+
 def fetch_bytes(
     url: str,
     cap: int,
@@ -166,8 +187,11 @@ def fetch_bytes(
         try:
             with reader.open(request, timeout=timeout) as response:
                 body: bytes = response.read(cap + 1)
+                if cut_short(response, len(body), cap):
+                    raise http.client.IncompleteRead(body)
         except urllib.error.HTTPError as exc:
             last_error = f"HTTP {exc.code}"
+            exc.close()
         except (OSError, http.client.HTTPException) as exc:
             last_error = type(exc).__name__
         else:
@@ -230,18 +254,39 @@ def outside_root(name: str) -> bool:
     return any(part in {"", ".", ".."} for part in name.split("/"))
 
 
+def archive_fault(raw: bytes, archive: tarfile.TarFile) -> str | None:
+    """Why an archive that was read to where `tarfile` stopped still cannot be answered, or None.
+
+    `tarfile` stops without an error at a damaged header after the first block, so a member
+    behind it reads as absent while npm's reader may go on to it: the reading must have stopped
+    at the end-of-archive blocks. And it gives some keys of a pax global header to every member
+    after it, which npm does not."""
+    rest = raw[archive.offset :]
+    if not rest or len(rest) % tarfile.BLOCKSIZE or rest.count(0) != len(rest):
+        return (
+            "the tarball was not read to its end-of-archive blocks: the reading stopped early,"
+            " at a damaged header or a cut, and npm may read past it"
+        )
+    if not REFUSED_GLOBAL_PAX_KEYS.isdisjoint(archive.pax_headers):
+        return (
+            "the tarball's global pax header holds a path, linkpath or size, which gives every"
+            " member another name or length here than npm installs"
+        )
+    return None
+
+
 def members(raw: bytes, paths: Iterable[str]) -> dict[str, bytes | None]:
     """Each path's bytes, read in memory by its exact name under `package/`; None when absent.
 
     A watched name that is a link, a directory or anything but a regular file, that appears more
     than once, or that is over the member cap is a loud failure, never a guess. So is a tarball
-    holding any member outside `package/`, or a global pax header that renames members: the file
-    hashed may not be the file npm installs."""
+    holding any member outside `package/`, one not read to its end, or one whose global pax
+    header changes its members: the file hashed may not be the file npm installs."""
     wanted = {f"{ROOT_DIRECTORY}{path}": path for path in paths}
     found: dict[str, bytes | None] = dict.fromkeys(wanted.values())
     seen: set[str] = set()
     strays = 0
-    renamed = False
+    fault: str | None = None
     try:
         with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
             for member in archive:
@@ -260,14 +305,12 @@ def members(raw: bytes, paths: Iterable[str]) -> dict[str, bytes | None]:
                 if handle is None:
                     fail(f"the tarball's {path} cannot be read")
                 found[path] = handle.read(MAX_MEMBER_BYTES + 1)
-            renamed = not RENAMING_PAX_KEYS.isdisjoint(archive.pax_headers)
-    except (tarfile.TarError, EOFError, OSError):
+            fault = archive_fault(raw, archive)
+    except (tarfile.TarError, EOFError, OSError, ValueError):
+        # ValueError: CPython 3.10 raises it, not a TarError, on a malformed sparse map.
         fail("the tarball is not a readable tar archive")
-    if renamed:
-        fail(
-            "the tarball's global pax header holds a path or linkpath, which gives every member"
-            " another name here than npm installs it under"
-        )
+    if fault is not None:
+        fail(fault)
     if strays:
         fail(
             f"the tarball holds {strays} member{'' if strays == 1 else 's'} outside package/ or"
@@ -861,6 +904,8 @@ def run_diff(registry: Registry, args: argparse.Namespace) -> int:
     encoding = sys.stdout.encoding or "utf-8"
     for change in changes:
         text = "".join(unified(change, before, after))
+        if not text:
+            text = f"{change.package} {change.path}: {no_text_difference(change)}\n"
         sys.stdout.write(text.encode(encoding, errors="replace").decode(encoding))
     return 0
 
