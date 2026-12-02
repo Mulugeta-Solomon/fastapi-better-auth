@@ -5,7 +5,9 @@ and its distribution carries no PEP 610 direct_url.json (i.e. it came from an in
 `--expect-version` (a dispatched canary's `wheel-version` input), it also exits non-zero when
 the installed version is any other: right after a publish a stale index can still serve the
 previous wheel, and a leg that tested that one says nothing about the new release. The version
-found is published as the step output `version` either way, so the leg's record names it.
+found is published as the step output `version` either way, so the leg's record names it; a
+version that is not a plausible one (`canary_results.WHEEL_VERSION`) is neither printed nor
+published, and fails the check.
 """
 
 from __future__ import annotations
@@ -19,6 +21,8 @@ import re
 import sys
 from collections.abc import Sequence
 
+from canary_results import WHEEL_VERSION
+
 DIST = "fastapi-better-auth-bridge"
 MODULE = "fastapi_better_auth"
 SITE_DIRS = frozenset({"site-packages", "dist-packages"})
@@ -26,6 +30,8 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 CHECKOUT_SRC = REPO_ROOT / "src"
 VERSION = re.compile(r"[0-9][0-9A-Za-z.+!-]{0,63}")
 """A plausible distribution version: it reaches an annotation and the job log."""
+SHOWN = 80
+"""How much of a version that is not plausible a problem line quotes."""
 
 
 def emit_output(name: str, value: str) -> None:
@@ -87,6 +93,13 @@ def check(dist_name: str, module_name: str, expected_version: str = "") -> list[
         return problems
 
     version = dist.version
+    if not WHEEL_VERSION.fullmatch(version):
+        # The metadata is the package's own text: it is neither printed nor emitted, and no later
+        # problem line may repeat it, so the check ends here.
+        problems.append(
+            f"{dist_name} reports a version that is not a plausible one: {version[:SHOWN]!r}"
+        )
+        return problems
     print(f"{dist_name} == {version}")
     emit_output("version", version)
 
