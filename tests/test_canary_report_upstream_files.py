@@ -189,6 +189,20 @@ def test_a_skipped_or_cancelled_job_plans_and_closes_nothing(
     assert gh.calls == []
 
 
+@pytest.mark.parametrize("result", ["skipped", "cancelled"])
+def test_a_skipped_or_cancelled_job_closes_nothing_when_the_other_plans_run(
+    script: Report, tmp_path: pathlib.Path, result: str
+) -> None:
+    """The watch decided, so the report does not stop early and every plan runs: this job's
+    issues are still left alone, by the plan itself and not by the early exit."""
+    gh = Gh({41: FAILED, 42: LATEST, 43: LINE_1_6})
+
+    code = report(script, tmp_path, gh, watch="success", files=result)
+
+    assert code == 0
+    assert gh.calls == []
+
+
 def test_a_comparison_alone_is_something_to_report(script: Report, tmp_path: pathlib.Path) -> None:
     """No leg ran and the watch did not decide, yet the files were compared: that is not
     "nothing to report"."""

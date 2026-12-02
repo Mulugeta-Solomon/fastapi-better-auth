@@ -587,18 +587,37 @@ def test_a_declared_version_that_is_not_exact_fails_loudly(
     assert "exact version" in err or "dependencies" in err
 
 
+TARBALL = "https://registry.npmjs.org/better-auth/-/better-auth-1.7.29.tgz"
+"""The URL the registry really names for this release: each case below changes one thing in it,
+so each refusal is the work of one check."""
+
+
 @pytest.mark.parametrize(
     ("dist", "cause"),
     [
         ({"tarball": "https://example.com/better-auth-1.7.29.tgz"}, "registry"),
         ({"tarball": "http://registry.npmjs.org/better-auth/-/better-auth-1.7.29.tgz"}, "https"),
         ({"tarball": "https://[registry.npmjs.org/better-auth/-/better-auth-1.7.29.tgz"}, "https"),
-        ({"tarball": "https://registry.npmjs.org/better-auth/-/x.tgz?y=1"}, "https"),
+        ({"tarball": f"{TARBALL}?y=1"}, "the tarball URL"),
+        ({"tarball": f"{TARBALL}#y"}, "the tarball URL"),
+        ({"tarball": "https://registry.npmjs.org/-/npm/v1/keys"}, "the tarball URL"),
+        ({"tarball": "https://registry.npmjs.org/better-auth"}, "the tarball URL"),
         ({"integrity": None}, "integrity"),
         ({"integrity": "sha1-" + "A" * 27 + "="}, "integrity"),
         ({"integrity": "sha512-" + "A" * 86 + "=="}, "does not match its integrity"),
     ],
-    ids=["other-host", "http", "unparsable", "query", "no-integrity", "sha1", "wrong-integrity"],
+    ids=[
+        "other-host",
+        "http",
+        "unparsable",
+        "query",
+        "fragment",
+        "another-registry-path",
+        "the-packument",
+        "no-integrity",
+        "sha1",
+        "wrong-integrity",
+    ],
 )
 def test_a_tarball_that_cannot_be_trusted_fails_loudly(
     script: Any,
