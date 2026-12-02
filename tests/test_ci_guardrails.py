@@ -494,6 +494,9 @@ def test_the_upstream_files_job_runs_only_the_script_with_a_read_only_checkout()
         assert word not in files.lower(), word
     assert "permissions:" not in files
     assert "continue-on-error" not in files
+    assert not re.search(r"^\s*env:", files, re.MULTILINE), "the job hands nothing to its steps"
+    checkout_inputs = re.findall(r"^          ([\w-]+):", found[0], re.MULTILINE)
+    assert checkout_inputs == ["persist-credentials"], "the checkout takes no other input"
 
 
 def test_the_upstream_files_job_exposes_its_changed_output() -> None:
