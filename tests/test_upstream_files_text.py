@@ -51,9 +51,14 @@ def lines(count: int, prefix: str = "line") -> str:
 
 
 def moved(
-    script: Any, tmp_path: pathlib.Path, workflow: Workflow, old: bytes | str, new: bytes | str
+    script: Any,
+    tmp_path: pathlib.Path,
+    workflow: Workflow,
+    old: bytes | str | None,
+    new: bytes | str | None,
 ) -> tuple[pathlib.Path, FakeRegistry]:
-    """A baseline recorded with `old` as the adapter, and the registry later with `new`."""
+    """A baseline recorded with `old` as the adapter (None: the file is absent), and the
+    registry later with `new`."""
     before = old.encode() if isinstance(old, str) else old
     after = new.encode() if isinstance(new, str) else new
     recorded = [
@@ -270,3 +275,86 @@ def test_each_character_that_is_not_a_tab_and_not_printable_is_escaped(
     script: Any, text: str, shown: str
 ) -> None:
     assert script.decoded(text.encode()) == [shown + "\n"]
+
+
+# --- bytes that differ and a text that does not ----------------------------------------------------
+
+SAME_TEXT = "the bytes differ, but the text is the same once decoded"
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (
+            b"export const a = 1;\nexport const b = 2;\n",
+            b"export const a = 1;\r\nexport const b = 2;\r\n",
+        ),
+        (b"// bytes \xff\n", b"// bytes \xfe\n"),
+    ],
+    ids=["crlf-only", "bytes-that-decode-alike"],
+)
+def test_a_change_with_no_text_difference_says_so_instead_of_an_empty_diff(
+    script: Any,
+    tmp_path: pathlib.Path,
+    workflow: Workflow,
+    capsys: pytest.CaptureFixture[str],
+    old: bytes,
+    new: bytes,
+) -> None:
+    baseline, registry = moved(script, tmp_path, workflow, old, new)
+
+    code, out = check(script, baseline, registry, capsys)
+
+    assert code == 0
+    assert workflow.outputs()["changed"] == "latest=1.7.29"
+    assert f"- changed: better-auth {ADAPTER}" in out
+    summary = workflow.summary_text()
+    assert SAME_TEXT.capitalize() in summary
+    assert "line endings, or bytes that are not UTF-8" in summary
+    assert "```" not in summary, "no empty fence"
+
+
+def test_a_file_that_appears_empty_says_it_is_empty(
+    script: Any,
+    tmp_path: pathlib.Path,
+    workflow: Workflow,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    baseline, registry = moved(script, tmp_path, workflow, None, b"")
+
+    code, out = check(script, baseline, registry, capsys)
+
+    assert code == 0
+    assert f"- appeared: better-auth {ADAPTER}" in out
+    summary = workflow.summary_text()
+    assert "The file is empty" in summary
+    assert SAME_TEXT not in summary.lower()
+    assert "```" not in summary
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (b"// ok\n", b"// bytes \xff\xfe that are not UTF-8\n"),
+        (b"// bytes \xff\n", b"// ok\n"),
+    ],
+    ids=["became-binary", "was-binary"],
+)
+def test_a_file_with_bytes_that_are_not_utf_8_is_reported_as_changed(
+    script: Any,
+    tmp_path: pathlib.Path,
+    workflow: Workflow,
+    capsys: pytest.CaptureFixture[str],
+    old: bytes,
+    new: bytes,
+) -> None:
+    baseline, registry = moved(script, tmp_path, workflow, old, new)
+
+    code, out = check(script, baseline, registry, capsys)
+
+    assert code == 0
+    assert workflow.outputs() == {"changed": "latest=1.7.29", "changed-prerelease": ""}
+    assert f"- changed: better-auth {ADAPTER}" in out
+    summary = workflow.summary_text()
+    assert "+// ok" in summary or "-// ok" in summary
+    assert SAME_TEXT not in summary.lower()
