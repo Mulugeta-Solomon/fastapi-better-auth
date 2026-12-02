@@ -116,6 +116,8 @@ def report(
     attempt: str = "1",
     now: dt.datetime | None = None,
     expect_wheel: str | None = None,
+    files: str = "skipped",
+    changed: str = "",
 ) -> int:
     expected = recorded_versions(results) if versions is None else list(versions)
     lanes = {**default_jobs(results), **(jobs or {})}
@@ -135,6 +137,10 @@ def report(
         json.dumps(expected),
         "--run-attempt",
         attempt,
+        "--upstream-files",
+        files,
+        "--upstream-files-changed",
+        changed,
         *([] if expect_wheel is None else ["--expect-wheel-version", expect_wheel]),
     ]
     return script.main(argv, gh=gh, clock=None if now is None else (lambda: now))
