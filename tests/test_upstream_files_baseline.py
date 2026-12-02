@@ -193,3 +193,160 @@ def test_a_whole_rewrite_replaces_a_baseline_it_cannot_read(
     record(script, path, build(recorded_releases(), TAGS_RECORDED))
 
     assert json.loads(path.read_text(encoding="utf-8"))["tags"]["latest"]["version"] == "1.7.28"
+
+
+# --- recording marks a release as seen, so it says which tags moved ------------------------------------
+
+MARKER = "FILE-TEXT-55d"
+
+
+def moved_registry() -> Any:
+    return build(
+        [*recorded_releases(), Release("1.7.29"), Release("1.8.0-beta.12")],
+        {**TAGS_RECORDED, "latest": "1.7.29", "beta": "1.8.0-beta.12"},
+    )
+
+
+def recorded_lines(
+    script: Any, path: pathlib.Path, registry: Any, capsys: pytest.CaptureFixture[str], *tags: str
+) -> list[str]:
+    capsys.readouterr()
+    assert script.main(["baseline", "--baseline", str(path), *tags], fetch=registry) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    return [line for line in captured.out.splitlines() if line.startswith("better-auth@")]
+
+
+def test_a_tag_that_did_not_move_is_recorded_as_recorded(
+    script: Any, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "baseline.json"
+    registry = build(recorded_releases(), TAGS_RECORDED)
+    record(script, path, registry)
+
+    lines = recorded_lines(script, path, registry, capsys)
+
+    assert lines == [
+        "better-auth@latest = 1.7.28, better-call 1.4.6 (as recorded)",
+        "better-auth@release-1.6 = 1.6.35, better-call 1.4.6 (as recorded)",
+        "better-auth@beta = 1.8.0-beta.11, better-call 1.4.6 (as recorded)",
+    ]
+
+
+def test_a_tag_that_moved_says_what_it_was_and_how_to_read_what_moved(
+    script: Any, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "baseline.json"
+    record(script, path, build(recorded_releases(), TAGS_RECORDED))
+
+    lines = recorded_lines(script, path, moved_registry(), capsys)
+
+    latest = (
+        "better-auth@latest = 1.7.29, better-call 1.4.6 (was 1.7.28: read what moved before you"
+        " commit this: diff --from 1.7.28 --to 1.7.29)"
+    )
+    beta = (
+        "better-auth@beta = 1.8.0-beta.12, better-call 1.4.6 (was 1.8.0-beta.11: read what moved"
+        " before you commit this: diff --from 1.8.0-beta.11 --to 1.8.0-beta.12)"
+    )
+    assert lines == [
+        latest,
+        "better-auth@release-1.6 = 1.6.35, better-call 1.4.6 (as recorded)",
+        beta,
+    ]
+
+
+def test_naming_a_tag_prints_only_that_tag_and_whether_it_moved(
+    script: Any, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "baseline.json"
+    record(script, path, build(recorded_releases(), TAGS_RECORDED))
+
+    lines = recorded_lines(script, path, moved_registry(), capsys, "latest")
+
+    assert len(lines) == 1
+    assert lines[0].startswith("better-auth@latest = 1.7.29, better-call 1.4.6 (was 1.7.28: ")
+
+
+def test_a_baseline_that_does_not_exist_has_no_earlier_record(
+    script: Any, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lines = recorded_lines(
+        script, tmp_path / "baseline.json", build(recorded_releases(), TAGS_RECORDED), capsys
+    )
+
+    assert lines == [
+        "better-auth@latest = 1.7.28, better-call 1.4.6 (no earlier record)",
+        "better-auth@release-1.6 = 1.6.35, better-call 1.4.6 (no earlier record)",
+        "better-auth@beta = 1.8.0-beta.11, better-call 1.4.6 (no earlier record)",
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{not json " + MARKER,
+        "[]",
+        json.dumps({"tags": MARKER}),
+        json.dumps({"tags": {"latest": MARKER, "beta": [MARKER]}}),
+        json.dumps({"tags": {"latest": {"version": MARKER}}}),
+        json.dumps({"tags": {"latest": {"version": "1.7.28\nforged " + MARKER}}}),
+        json.dumps({"tags": {"latest": {"version": "1.7.x"}, "beta": {"version": 1}}}),
+        "[" * 100_000 + "]" * 100_000,
+    ],
+    ids=[
+        "not-json",
+        "a-list",
+        "tags-a-string",
+        "entries-not-objects",
+        "marker-version",
+        "forged-line",
+        "implausible-versions",
+        "nests-too-deep",
+    ],
+)
+def test_a_whole_rewrite_of_an_unreadable_file_works_and_prints_nothing_from_it(
+    script: Any, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], text: str
+) -> None:
+    path = tmp_path / "baseline.json"
+    path.write_text(text, encoding="utf-8")
+    capsys.readouterr()
+
+    assert (
+        script.main(
+            ["baseline", "--baseline", str(path)], fetch=build(recorded_releases(), TAGS_RECORDED)
+        )
+        == 0
+    )
+
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert MARKER not in captured.out
+    assert "forged" not in captured.out
+    assert captured.out.count("(no earlier record)") == 3
+    assert json.loads(path.read_text(encoding="utf-8"))["tags"]["latest"]["version"] == "1.7.28"
+
+
+def test_only_the_tags_with_a_plausible_earlier_version_say_what_they_were(
+    script: Any, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "baseline.json"
+    entries = {"latest": {"version": "1.7.27"}, "beta": {"version": MARKER}}
+    path.write_text(json.dumps({"tags": entries}), encoding="utf-8")
+
+    lines = recorded_lines(script, path, build(recorded_releases(), TAGS_RECORDED), capsys)
+
+    assert (
+        "(was 1.7.27: read what moved before you commit this: diff --from 1.7.27 --to 1.7.28)"
+        in (lines[0])
+    )
+    assert lines[1].endswith("(no earlier record)")
+    assert lines[2].endswith("(no earlier record)")
+    assert MARKER not in "".join(lines)
+
+
+def test_contributing_names_the_tag_the_issue_is_for_and_what_no_tag_names_does() -> None:
+    text = (REPOSITORY / "CONTRIBUTING.md").read_text(encoding="utf-8")
+
+    assert "python .github/scripts/upstream_files.py baseline latest" in text
+    assert "prints each one that moved" in text
