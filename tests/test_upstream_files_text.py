@@ -252,6 +252,7 @@ def test_the_hashes_are_of_the_raw_bytes(
     ("text", "shown"),
     [
         ("a\tb", "a\tb"),
+        ("a\tb\x1b", "a\tb" + r"\x1b"),
         ("caf" + chr(0xE9), "caf" + chr(0xE9)),
         ("\x1b", r"\x1b"),
         ("\x00", r"\x00"),
@@ -260,7 +261,17 @@ def test_the_hashes_are_of_the_raw_bytes(
         (chr(0xA0), r"\xa0"),
         ("\U000e0001", r"\U000e0001"),
     ],
-    ids=["tab", "accent", "esc", "nul", "del", "override", "no-break-space", "tag-character"],
+    ids=[
+        "tab",
+        "tab-beside-esc",
+        "accent",
+        "esc",
+        "nul",
+        "del",
+        "override",
+        "no-break-space",
+        "tag-character",
+    ],
 )
 def test_each_character_that_is_not_a_tab_and_not_printable_is_escaped(
     script: Any, text: str, shown: str
