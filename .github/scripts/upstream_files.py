@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import contextlib
 import difflib
 import hashlib
 import hmac
@@ -643,10 +644,32 @@ def write_summary(text: str) -> None:
         handle.write(text)
 
 
+def answer(registry: Registry, tag: str, recorded: Entry) -> Outcome | None:
+    """The tag compared with its baseline entry. A pre-release tag that cannot be answered is
+    information, as its conformance lane is: one warning with the reason, and None."""
+    if not is_prerelease(tag):
+        return compare(registry, tag, recorded)
+    captured = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(captured):
+            return compare(registry, tag, recorded)
+    except SystemExit:
+        reason = " ".join(captured.getvalue().removeprefix("::error::").split())
+    print(f"::warning::better-auth@{tag} could not be compared: {reason}", file=sys.stderr)
+    return None
+
+
 def run_check(registry: Registry, path: Path) -> int:
     recorded = load_baseline(path)
-    outcomes = [compare(registry, tag, recorded[tag]) for tag in DIST_TAGS]
-    head = [line for outcome in outcomes for line in tag_lines(outcome)]
+    outcomes: list[Outcome] = []
+    head: list[str] = []
+    for tag in DIST_TAGS:
+        outcome = answer(registry, tag, recorded[tag])
+        if outcome is None:
+            head.append(f"better-auth@{tag}: could not be compared (pre-release: information only)")
+            continue
+        outcomes.append(outcome)
+        head += tag_lines(outcome)
     changed = [o for o in outcomes if o.changed]
     released = [f"{o.tag}={o.after.version}" for o in changed if not is_prerelease(o.tag)]
     upcoming = [f"{o.tag}={o.after.version}" for o in changed if is_prerelease(o.tag)]
