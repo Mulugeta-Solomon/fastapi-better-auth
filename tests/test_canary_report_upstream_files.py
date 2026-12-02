@@ -173,6 +173,28 @@ def test_every_changed_released_tag_files_its_own_issue(
     assert "1.6.36" in body_of(gh, LINE_1_6)
 
 
+def test_the_could_not_compare_issue_closes_while_a_line_that_is_still_changed_is_left_alone(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    gh = Gh({41: FAILED, 42: LATEST})
+
+    report(script, tmp_path, gh, files="success", changed="latest=1.7.31")
+
+    assert numbers(gh.of("close")) == ["41"]
+    assert [call for call in gh.calls if call[:2] != ["issue", "close"]] == []
+
+
+def test_every_open_issue_under_a_line_title_closes_when_the_line_is_back_at_its_baseline(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    gh = Gh({42: LATEST, 44: LATEST, 43: LINE_1_6})
+
+    report(script, tmp_path, gh, files="success", changed="release-1.6=1.6.36")
+
+    assert numbers(gh.of("close")) == ["42", "44"]
+    assert gh.of("create") == []
+
+
 def test_a_tag_back_at_its_baseline_closes_its_issue_naming_the_run(
     script: Report, tmp_path: pathlib.Path
 ) -> None:
@@ -309,6 +331,7 @@ def test_a_comparison_alone_is_something_to_report(script: Report, tmp_path: pat
         "latest=1.7.30\nrelease-1.6=1.6.36",
         " latest=1.7.30",
         "latest=1.7.30  release-1.6=1.6.36",
+        "latest=1.7.30 ",
         "latest=1.7.30,release-1.6=1.6.36",
         "latest=<b>1.7.30</b>",
         "latest=" + chr(0x661) + "." + chr(0x662) + "." + chr(0x663),
@@ -324,6 +347,7 @@ def test_a_comparison_alone_is_something_to_report(script: Report, tmp_path: pat
         "newline",
         "leading-space",
         "double-space",
+        "trailing-space",
         "comma",
         "markup",
         "arabic-indic-digits",
