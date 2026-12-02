@@ -17,6 +17,11 @@ notes". The full release notes for each version are on the
 
 ### Project
 
+- The canary now also reports when Better Auth changes one of its built files this library's
+  behaviour was read from, which the live tests miss when the change is one they do not cover. It
+  hashes those files at each tag it sweeps and compares them with a recorded baseline: a change is
+  in the run's summary with its diff, and on a released line files one issue that is never
+  commented on. A change never turns the run red. `CONTRIBUTING.md` says what to do about one.
 - The live tests now also run against two Better Auth servers whose database generates the ids,
   `generateId: "serial"` and `"uuid"`, so native Postgres `integer` and `uuid` id columns are
   tested: the SQL stores on `asyncpg`, `psycopg` and `psycopg2`, Mode C, impersonation, and bans: a

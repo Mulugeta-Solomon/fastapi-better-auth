@@ -1,0 +1,116 @@
+{
+  "note": "Written only by `python .github/scripts/upstream_files.py baseline`; never edit it by hand. For each dist-tag the canary sweeps: the version the tag pointed at when this was recorded, the exact better-call version that release declares, and the sha256 of each watched file, null where that version has none. It means last seen, not last read: the documents cite lines read at the versions they name, and recording a version here claims nothing about anyone having read it. CONTRIBUTING.md says when to record it.",
+  "tags": {
+    "beta": {
+      "better-call": "1.4.6",
+      "files": {
+        "@better-auth/core": {
+          "dist/db/get-tables.mjs": "5f5720c2b7ab73c557ebc3d881e2047901da566bdc4a79f042977d61ec2c9329",
+          "dist/db/schema-check.mjs": "8a2dacf6d235e83039a838dff8f884f0759cd896c34adbcd9305d30bc959dc5c",
+          "dist/db/schema-diff.mjs": "29afb8e15055a21f8753d388f197e72a44a629043176e634a5ed2e928ed2e45b",
+          "dist/db/schema/session.mjs": "f5b7ba251c45a8fa5391232a0f69e92127017412cfb2cd6722746f884837e4cf",
+          "dist/db/schema/shared.mjs": "5c7415d16c51d6e381479dae39d51f352ba2f264c7c17c387185e61c55e43fd6",
+          "dist/db/schema/user.mjs": "3ccdac91d028635da7cbed93151358e95a3ed5ef3421fe9f18c8c5203ba127c1",
+          "dist/db/type.d.mts": "bca2d20b8ea2e7cf57780fc1822dc11a55191b5818c81b1c211085a43e9296c0",
+          "dist/env/env-impl.mjs": "f83431e20abdeac57265b22df812e364738deed7b7b2145321de93933c8b43fa",
+          "dist/types/init-options.d.mts": "56c2ed781557023c66ce2b3e71a25dd62f95482963cd9e2690cef86c288ff350",
+          "dist/utils/ip.mjs": "5819a84d11d43c2aa7dcf10bed668d41b32fe5398140d5c7139807044d692df5"
+        },
+        "better-auth": {
+          "dist/api/index.mjs": "5d3b47c0cc7bb6ec482120dfed67c229a6b81c127fb8be8f56936de569a1b848",
+          "dist/api/middlewares/origin-check.mjs": "d1e4880d759a3afe0fa91044e621ce7dc1efd5e3513dd7e36c1038613e25eeb3",
+          "dist/api/rate-limiter/index.mjs": "0e533f901287f817a77453a3661a1450eec3b2ad50ba96adfcecd57e8ae710d5",
+          "dist/api/routes/session.mjs": "5a2a661144d0e4c19a163487f89fc3aaf9066c93e506aedfdacea7b5add935df",
+          "dist/api/to-auth-endpoints.mjs": "38cdbc62add23b0e917298039796e47a1ae9214abce014683a0804238854744d",
+          "dist/auth/base.mjs": "946c6405cf5346ae0857921cd37d1f6763c1665205e27b478d63d7675d667dd5",
+          "dist/context/create-context.mjs": "3092f6c7ad1267802458720dfa7240400f9a6038c600360efe1eee81ccbaab8e",
+          "dist/cookies/index.mjs": "3321fdb6b30ede87a06354aaa6b848db48aec7c4d209f4ac28a26bc1d36fe2a8",
+          "dist/db/get-migration.mjs": "3f5bdad9b790ee8e0e958a0645b01957c6fa029c75b34da461be0aff0713528a",
+          "dist/db/internal-adapter.mjs": "135ffe3d742fc5ced5d55df66de0af6aa3c052ab8d7d8d3a42d1d6b7f9c2c642",
+          "dist/db/schema.mjs": "150c364c8c70f01caf013e351f17a969a451a68987dfae07ca3fcea52dd9ec13",
+          "dist/plugins/admin/admin.mjs": "f986f1a7197c1310d3a368a901f3d4e8b8514f78c638bcf3a86c4f019b11620b",
+          "dist/plugins/admin/routes.mjs": "9311f5d7f7cc7714310599c303e972872dee6556ef470485f9196da4c59ce114",
+          "dist/plugins/admin/schema.mjs": "cd7ffe4cf279c1136bda5bc1d5e05e33f79daba62b49094e3d2df8132c3a8046",
+          "dist/plugins/bearer/index.mjs": "0e6bb2709f060e26b9ca895f2b97d6a97f976d59662b51f96942169178dd0452",
+          "dist/plugins/organization/routes/crud-org.mjs": "fe4aac46a899d9ce2ca8993d72928c2124ace78803a49d73c754d36af4b82267",
+          "dist/utils/constants.mjs": "59dfcb30a854f02d29e3a805aa0523b3f687fbdccfe1a35cb7e7aeff68cc2d2c"
+        }
+      },
+      "version": "1.8.0-beta.12"
+    },
+    "latest": {
+      "better-call": "1.4.6",
+      "files": {
+        "@better-auth/core": {
+          "dist/db/get-tables.mjs": "5f5720c2b7ab73c557ebc3d881e2047901da566bdc4a79f042977d61ec2c9329",
+          "dist/db/schema-check.mjs": "8a2dacf6d235e83039a838dff8f884f0759cd896c34adbcd9305d30bc959dc5c",
+          "dist/db/schema-diff.mjs": "29afb8e15055a21f8753d388f197e72a44a629043176e634a5ed2e928ed2e45b",
+          "dist/db/schema/session.mjs": "f5b7ba251c45a8fa5391232a0f69e92127017412cfb2cd6722746f884837e4cf",
+          "dist/db/schema/shared.mjs": "5c7415d16c51d6e381479dae39d51f352ba2f264c7c17c387185e61c55e43fd6",
+          "dist/db/schema/user.mjs": "3ccdac91d028635da7cbed93151358e95a3ed5ef3421fe9f18c8c5203ba127c1",
+          "dist/db/type.d.mts": "bca2d20b8ea2e7cf57780fc1822dc11a55191b5818c81b1c211085a43e9296c0",
+          "dist/env/env-impl.mjs": "f83431e20abdeac57265b22df812e364738deed7b7b2145321de93933c8b43fa",
+          "dist/types/init-options.d.mts": "56c2ed781557023c66ce2b3e71a25dd62f95482963cd9e2690cef86c288ff350",
+          "dist/utils/ip.mjs": "5819a84d11d43c2aa7dcf10bed668d41b32fe5398140d5c7139807044d692df5"
+        },
+        "better-auth": {
+          "dist/api/index.mjs": "202effbcb26ca59637b20749507c9e64f42c1aed49452439d655cc6dde0b41aa",
+          "dist/api/middlewares/origin-check.mjs": "d1e4880d759a3afe0fa91044e621ce7dc1efd5e3513dd7e36c1038613e25eeb3",
+          "dist/api/rate-limiter/index.mjs": "0e533f901287f817a77453a3661a1450eec3b2ad50ba96adfcecd57e8ae710d5",
+          "dist/api/routes/session.mjs": "5a2a661144d0e4c19a163487f89fc3aaf9066c93e506aedfdacea7b5add935df",
+          "dist/api/to-auth-endpoints.mjs": "38cdbc62add23b0e917298039796e47a1ae9214abce014683a0804238854744d",
+          "dist/auth/base.mjs": "946c6405cf5346ae0857921cd37d1f6763c1665205e27b478d63d7675d667dd5",
+          "dist/context/create-context.mjs": "3092f6c7ad1267802458720dfa7240400f9a6038c600360efe1eee81ccbaab8e",
+          "dist/cookies/index.mjs": "3321fdb6b30ede87a06354aaa6b848db48aec7c4d209f4ac28a26bc1d36fe2a8",
+          "dist/db/get-migration.mjs": "3f5bdad9b790ee8e0e958a0645b01957c6fa029c75b34da461be0aff0713528a",
+          "dist/db/internal-adapter.mjs": "fc9ed507053a86a188a66736fbb66e2e11bbc822a7ffb33e353bff26e26bb66a",
+          "dist/db/schema.mjs": "150c364c8c70f01caf013e351f17a969a451a68987dfae07ca3fcea52dd9ec13",
+          "dist/plugins/admin/admin.mjs": "f986f1a7197c1310d3a368a901f3d4e8b8514f78c638bcf3a86c4f019b11620b",
+          "dist/plugins/admin/routes.mjs": "9311f5d7f7cc7714310599c303e972872dee6556ef470485f9196da4c59ce114",
+          "dist/plugins/admin/schema.mjs": "cd7ffe4cf279c1136bda5bc1d5e05e33f79daba62b49094e3d2df8132c3a8046",
+          "dist/plugins/bearer/index.mjs": "0e6bb2709f060e26b9ca895f2b97d6a97f976d59662b51f96942169178dd0452",
+          "dist/plugins/organization/routes/crud-org.mjs": "fe4aac46a899d9ce2ca8993d72928c2124ace78803a49d73c754d36af4b82267",
+          "dist/utils/constants.mjs": "59dfcb30a854f02d29e3a805aa0523b3f687fbdccfe1a35cb7e7aeff68cc2d2c"
+        }
+      },
+      "version": "1.7.29"
+    },
+    "release-1.6": {
+      "better-call": "1.4.0",
+      "files": {
+        "@better-auth/core": {
+          "dist/db/get-tables.mjs": "3feb6a54d6fc71515eb0cd657bad0c28e3126a6a926b1d623b0fd29bd3c9f5fb",
+          "dist/db/schema-check.mjs": null,
+          "dist/db/schema-diff.mjs": null,
+          "dist/db/schema/session.mjs": "3507a3f7537a0747d50daeac18da36ebb3291c964046fa30e02020ac0214d458",
+          "dist/db/schema/shared.mjs": "1f17094fc11d8ad6ac1ee4105e9ed151dea15dc5904e8d6313dec84059abc49b",
+          "dist/db/schema/user.mjs": "ec678d533e5300950243acc8b07a353aea815e98b4698b7f74d0f9674cdf9daf",
+          "dist/db/type.d.mts": "e95db7b350cdae323a7cf3464a7008732d657d74321952a94098b8bbdafac3f4",
+          "dist/env/env-impl.mjs": "0dc70e1b7764c5081f00ae736664dd7b49b8405f24251c3a203799c55f3f2375",
+          "dist/types/init-options.d.mts": "6e4901210d14ee1222d00e231e8e5c2f9fd606b8ff7042d71daab2ba6aa33e65",
+          "dist/utils/ip.mjs": "b83d04a1134b14ab6a3e6df4011219eae9460d7ba446f7d6ebb1cc7613084858"
+        },
+        "better-auth": {
+          "dist/api/index.mjs": "9ed0e57abd4125cb34dacfc6f486c144b5bbc2fc4ea5f95b54a302c5254f6822",
+          "dist/api/middlewares/origin-check.mjs": "103714fc95928483d5f00e44a1b9782de98bbc8e3a1510257d410f681f3c2006",
+          "dist/api/rate-limiter/index.mjs": "9b37b3c9ccda67209ae45e9684df44e97b1bab66e51716c9fd2b09c58354517c",
+          "dist/api/routes/session.mjs": "194df3ae502275c6ed1c5644bfd5aa727a1dc63c01711644af6d470ff20b42ae",
+          "dist/api/to-auth-endpoints.mjs": "bdd6ee0fee9dd3c0467c26c86612f74750d1618bbec1f1421c575efb7e468ea6",
+          "dist/auth/base.mjs": "0ebeef04b296a428853d70ad74ce359748a2215cdc007958fc6118a127e63b76",
+          "dist/context/create-context.mjs": "579065017c5601dedac6ad95666835307b279e8f8ae45311d74d4e336f032d7c",
+          "dist/cookies/index.mjs": "c9fae72096771f4136183278073d1e97c327c599d553d6171af1b6f72a50a18f",
+          "dist/db/get-migration.mjs": "df24238ff480a43b5e9eaa0450ae2dfe29d6e3eb47726f143fa5f392efa72658",
+          "dist/db/internal-adapter.mjs": "ba6b7fa04484f77b6b66b24da63f973b17b36b28b50afdaa6abb4d9603062ac4",
+          "dist/db/schema.mjs": "3a9bce08758c9298b08b6193bcee8a5c889a1fdbd6c738b140fbf4ac6a4ec4e2",
+          "dist/plugins/admin/admin.mjs": "ad0028908cfd4c4ffb16c961ce97c5cdf5134d938481d0d05678084236a12bac",
+          "dist/plugins/admin/routes.mjs": "2ad055aa8fd925394387f2ed93757c8a52456f32c9b36d958c990dd2240762a4",
+          "dist/plugins/admin/schema.mjs": "5d14ae5ad3576de48e8cdaf40b4ee46deeda28cdb33a4565e8ad03df581946bf",
+          "dist/plugins/bearer/index.mjs": "d02f7f2df2372cdf372bcee8c68e93ae2c46b0216eb0104f06a58562db3f1fbd",
+          "dist/plugins/organization/routes/crud-org.mjs": "f0add64d273802522df418cd31e3dcf8450f6b2c6736aa84bbe045c9556992ea",
+          "dist/utils/constants.mjs": "6a5401480763fa0809e00005f07ebfe0dc74a74d52017516a684907cdd39874a"
+        }
+      },
+      "version": "1.6.35"
+    }
+  }
+}

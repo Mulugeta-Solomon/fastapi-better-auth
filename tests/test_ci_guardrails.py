@@ -67,8 +67,8 @@ JOB_TIMEOUT = re.compile(r"^    timeout-minutes: (?P<minutes>\d+)\s*$", re.MULTI
 """A job-level bound: four spaces deep, beside `runs-on:`, not a step's own six-space one."""
 MAX_JOB_MINUTES = 60
 RUNS_ON = re.compile(r"^    runs-on:", re.MULTILINE)
-MIN_RUNNER_JOBS = 14
-"""test.yml's seven, release.yml's three and canary.yml's four: a locator that found fewer is broken."""
+MIN_RUNNER_JOBS = 15
+"""test.yml's seven, release.yml's three and canary.yml's five: a locator that found fewer is broken."""
 UNLOCKED_SYNC_JOBS = {"floors"}
 """`floors` re-locks with `--resolution lowest-direct` on purpose and then syncs `--frozen`."""
 
@@ -456,6 +456,81 @@ def test_every_matrix_leg_records_and_uploads_its_verdict() -> None:
         record, upload = job.index("canary_report.py record"), job.index("actions/upload-artifact")
         assert job.index("id: conformance") < record < upload
         assert "${{ !cancelled() }}" in job[job.rindex("- name", 0, record) : record]
+
+
+JOB_IF = re.compile(r"^    if: (?P<value>.*(?:\n      .*)*)", re.MULTILINE)
+"""A job-level `if:`, with the folded lines under it."""
+FILES_JOB = "upstream-files"
+
+
+def job_if(job: str) -> str:
+    found = JOB_IF.findall(job)
+    assert len(found) == 1, found
+    return found[0]
+
+
+def test_the_upstream_files_job_runs_exactly_when_the_conformance_lanes_do() -> None:
+    """The weekly sweep, a dispatch, and a daily tick on which Better Auth published or the
+    watch could not decide: on every other daily tick it is skipped, and the reporter reads a
+    skip as nothing."""
+    canary = jobs(CANARY)
+    files = canary[FILES_JOB]
+
+    assert re.search(r"^    name: upstream files this library reads$", files, re.MULTILINE)
+    assert re.search(r"^    needs: upstream-check$", files, re.MULTILINE)
+    assert job_if(files) == job_if(canary["conformance"])
+
+
+def test_the_upstream_files_job_runs_only_the_script_with_a_read_only_checkout() -> None:
+    files = jobs(CANARY)[FILES_JOB]
+    found = steps(files)
+    blocks = [block for step in found for block in run_blocks(step)]
+
+    assert len(found) == 2
+    assert "uses: actions/checkout@" in found[0]
+    assert "persist-credentials: false" in found[0]
+    assert blocks == ["python3 .github/scripts/upstream_files.py check"]
+    for word in ("docker", "npm", "npx", "node", "uv ", "setup-uv", "pip ", "token"):
+        assert word not in files.lower(), word
+    assert "permissions:" not in files
+    assert "continue-on-error" not in files
+    assert not re.search(r"^\s*env:", files, re.MULTILINE), "the job hands nothing to its steps"
+    checkout_inputs = re.findall(r"^          ([\w-]+):", found[0], re.MULTILINE)
+    assert checkout_inputs == ["persist-credentials"], "the checkout takes no other input"
+
+
+def test_the_upstream_files_job_exposes_its_changed_output() -> None:
+    files = jobs(CANARY)[FILES_JOB]
+    step = re.search(r"^        id: (?P<id>[a-z-]+)$", files, re.MULTILINE)
+
+    assert step is not None
+    assert f"      changed: ${{{{ steps.{step['id']}.outputs.changed }}}}\n" in files
+
+
+def test_the_report_job_hands_the_upstream_files_result_and_output_over_through_env() -> None:
+    (writer,) = [job for job in jobs(CANARY).values() if "issues: write" in job]
+    needs = re.search(r"^    needs: \[(?P<names>.*)\]$", writer, re.MULTILINE)
+
+    assert needs is not None
+    assert FILES_JOB in {name.strip() for name in needs["names"].split(",")}
+    assert "UPSTREAM_FILES: ${{ needs.upstream-files.result }}\n" in writer
+    assert "UPSTREAM_FILES_CHANGED: ${{ needs.upstream-files.outputs.changed }}\n" in writer
+    (block,) = [b for step in steps(writer) for b in run_blocks(step) if "canary_report.py" in b]
+    assert '--upstream-files "$UPSTREAM_FILES"' in block
+    assert '--upstream-files-changed "$UPSTREAM_FILES_CHANGED"' in block
+
+
+def test_the_report_job_says_what_the_upstream_files_job_does_to_a_run() -> None:
+    (writer,) = [job for job in jobs(CANARY).values() if "issues: write" in job]
+    comment = " ".join(
+        line.strip().lstrip("# ") for line in writer.splitlines() if line.strip().startswith("#")
+    )
+
+    assert "a green run means every released-version leg passed" in comment
+    assert (
+        "The upstream-files job fails a run only when it cannot compare; a changed file is"
+        " reported, never a failure."
+    ) in comment
 
 
 # --- harness and Dependabot -------------------------------------------------------------------

@@ -613,6 +613,10 @@ def test_an_implausible_run_url_is_refused(
         '["1.7.1"]',
         "--run-attempt",
         "1",
+        "--upstream-files",
+        "skipped",
+        "--upstream-files-changed",
+        "",
     ]
 
     with pytest.raises(SystemExit):
@@ -647,6 +651,10 @@ def test_an_unreadable_issue_list_acts_on_nothing(script: Report, tmp_path: path
                 '["1.7.1"]',
                 "--run-attempt",
                 "1",
+                "--upstream-files",
+                "skipped",
+                "--upstream-files-changed",
+                "",
             ],
             gh=broken,
         )

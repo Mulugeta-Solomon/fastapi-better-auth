@@ -143,6 +143,56 @@ not print one.
   job, the list of required checks in the repository settings must change in the same sitting.
 - **Security problems** are reported privately; see [SECURITY.md](SECURITY.md).
 
+## When Better Auth changes a file this library reads
+
+Every canary run that sweeps compares the built Better Auth files this library reads with
+`.github/upstream-baseline.json`; [COMPATIBILITY.md](COMPATIBILITY.md#better-auths-own-files)
+says what is watched and why. When one changed on a released line, an issue named for that line
+is open on `main`, and that run's summary holds the diff. Then:
+
+1. Read what moved, in the run's summary or in full on your machine. `diff` refuses to run inside
+   GitHub Actions, because it prints upstream text:
+
+   ```bash
+   python .github/scripts/upstream_files.py diff --tag latest
+   ```
+
+   `--package better-auth --path dist/db/internal-adapter.mjs` narrows it to one file, and
+   `--from 1.7.28 --to 1.7.29` compares two versions instead of the tag and its baseline.
+2. If anything this library depends on moved, write it down in
+   [COMPATIBILITY.md](COMPATIBILITY.md) under a "Between X and Y" heading, as the existing ones
+   are, citing the file and the lines at the version you read. A change that breaks a behaviour
+   needs its fix or its test in the same pull request.
+3. Record what you have seen, naming the tag the issue is for:
+
+   ```bash
+   python .github/scripts/upstream_files.py baseline latest
+   ```
+
+   With no tag names it records every tag as it resolves now, and prints each one that moved since
+   the last record: recording a release marks it as seen, so read what moved first. This command
+   is the only writer of the baseline; never edit the file by hand.
+4. Commit the baseline and the COMPATIBILITY.md change in one pull request. The comparison runs
+   on the weekly canary and on days Better Auth publishes, so the issue closes at the next such
+   run after the merge, or when the canary is dispatched by hand on `main`.
+
+Closing the issue by hand does not stop it: the next run that compares opens it again, until the
+baseline is recorded.
+
+A change on `beta` files no issue: it is in the run's summary, for when you want to know what is
+coming, and a `beta` that cannot be compared is a warning and a line in the summary, nothing more.
+If the job could not compare a released line, or was cancelled before it finished (most likely by
+its time limit), its own issue says so, and the job's error names the cause.
+
+A built Better Auth file newly cited in a document, in `src/` or in a test fails
+`tests/test_upstream_watch_list.py` until it has a line in `.github/scripts/upstream_watch_list.py`,
+watched or excluded, with its reason. A newly watched file changes what the baseline must hold, so
+record the baseline again in the same pull request, with no tag names. A baseline that lacks the
+new file cannot be rewritten in part: `baseline latest` against one is refused and leaves the file
+as it was. With no tag names every tag is recorded as it resolves now, and the command prints each
+one that moved. Recording a tag that moved says that release was seen, so read it first
+(`diff --from <recorded> --to <new>`) and do step 2 for it.
+
 ## How a release happens
 
 The maintainer releases. The steps:
