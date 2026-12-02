@@ -7,7 +7,10 @@ begins `::` is a command to the runner.
 
 from __future__ import annotations
 
+import io
+import os
 import pathlib
+import subprocess
 import sys
 from typing import Any
 
@@ -17,7 +20,9 @@ from tests.script_loader import SCRIPTS, sibling_names
 from tests.upstream_files_support import (
     ADAPTER,
     CONSTANTS,
+    CORE,
     ROOT,
+    SCHEMA_CHECK,
     TAGS_RECORDED,
     FakeRegistry,
     Release,
@@ -165,6 +170,85 @@ def test_a_request_it_cannot_answer_is_refused(
     cause: str,
 ) -> None:
     assert cause in refused(script, baseline, moved(), capsys, *args)
+
+
+def both_packages_moved() -> FakeRegistry:
+    release = Release(
+        "1.7.29",
+        peer="1.4.7",
+        files={ROOT: {ADAPTER: LONG.encode()}, CORE: {SCHEMA_CHECK: b"// core moved\n"}},
+    )
+    return build([*recorded_releases(), release], {**TAGS_RECORDED, "latest": "1.7.29"})
+
+
+def test_one_package_alone_shows_that_packages_files_and_none_of_the_others(
+    script: Any, baseline: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = diff(script, baseline, both_packages_moved(), capsys, "--package", CORE)
+
+    assert "+// core moved" in out
+    assert f"+++ {CORE}@1.7.29/{SCHEMA_CHECK}" in out
+    assert ADAPTER not in out
+    assert "line199" not in out
+    assert "1 watched file differ" in out
+
+
+def test_a_release_that_declares_another_better_call_says_so(
+    script: Any, baseline: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = diff(script, baseline, both_packages_moved(), capsys)
+
+    assert "better-auth@latest: 1.7.28 to 1.7.29: better-call 1.4.6 -> 1.4.7" in out
+
+
+def test_a_release_that_declares_the_same_better_call_says_nothing_of_it(
+    script: Any, baseline: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = diff(script, baseline, moved(), capsys)
+
+    assert "better-call" not in out
+
+
+def test_a_character_the_terminal_cannot_encode_is_printed_with_exit_0(
+    script: Any, baseline: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Windows console is cp1252: U+2713 has no place in it, and `diff` must not die on it."""
+    release = Release("1.7.29", files={ROOT: {ADAPTER: f"// done {chr(0x2713)}\n".encode()}})
+    registry = build([*recorded_releases(), release], {**TAGS_RECORDED, "latest": "1.7.29"})
+    terminal = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict")
+    monkeypatch.setattr(sys, "stdout", terminal)
+
+    code = script.main(["diff", "--baseline", str(baseline)], fetch=registry)
+
+    terminal.flush()
+    assert code == 0
+    assert "+// done ?" in terminal.buffer.getvalue().decode("cp1252")
+
+
+def test_the_script_as_ci_runs_it_refuses_diff_before_any_network(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A subprocess, `python .github/scripts/upstream_files.py diff`, with no `-I`: the script
+    finds its siblings through its own directory, as it does in the workflow."""
+    env = {**os.environ, "GITHUB_ACTIONS": "true"}
+    for name in ("GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "PYTHONSAFEPATH", "PYTHONPATH"):
+        env.pop(name, None)
+
+    finished = subprocess.run(
+        [sys.executable, ".github/scripts/upstream_files.py", "diff"],
+        cwd=SCRIPTS.parents[1],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert finished.returncode == 1
+    assert finished.stdout == ""
+    assert finished.stderr.startswith("::error::")
+    assert "GITHUB_ACTIONS" in finished.stderr
+    assert len(finished.stderr.splitlines()) == 1
 
 
 def top_level_imports(path: pathlib.Path) -> set[str]:
