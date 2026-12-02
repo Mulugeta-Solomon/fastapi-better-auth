@@ -819,6 +819,13 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
         required=True,
         help="needs.upstream-files.outputs.changed: `tag=version` entries, or empty",
     )
+    # Optional: a job that did not succeed has none, and a succeeded one without it is refused.
+    summary.add_argument(
+        "--upstream-watch-at", default="", help="needs.upstream-check.outputs.at, or empty"
+    )
+    summary.add_argument(
+        "--upstream-files-at", default="", help="needs.upstream-files.outputs.at, or empty"
+    )
     return parser.parse_args(argv)
 
 

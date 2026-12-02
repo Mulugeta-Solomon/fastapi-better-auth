@@ -23,6 +23,10 @@ STALE_OCTOBER = {
 }
 OCTOBER = "2026-10-15T21:44:29Z"
 T0 = dt.datetime(2026, 11, 24, 12, 0, 0, tzinfo=dt.timezone.utc)
+ANSWERED = "2026-11-01T00:00:00Z"
+"""When the watch and the file check answered, unless a test says otherwise: after OCTOBER, the
+update time every `Gh` issue has by default, so a success still closes it, and before T0, the
+earliest `now` a test pins, so it is never in the future."""
 LANE_NAMES = {"head": "HEAD conformance", "wheel": "published-wheel"}
 
 
@@ -118,6 +122,8 @@ def report(
     expect_wheel: str | None = None,
     files: str = "skipped",
     changed: str = "",
+    watch_at: str = ANSWERED,
+    files_at: str = ANSWERED,
 ) -> int:
     expected = recorded_versions(results) if versions is None else list(versions)
     lanes = {**default_jobs(results), **(jobs or {})}
@@ -141,6 +147,10 @@ def report(
         files,
         "--upstream-files-changed",
         changed,
+        "--upstream-watch-at",
+        watch_at,
+        "--upstream-files-at",
+        files_at,
         *([] if expect_wheel is None else ["--expect-wheel-version", expect_wheel]),
     ]
     return script.main(argv, gh=gh, clock=None if now is None else (lambda: now))

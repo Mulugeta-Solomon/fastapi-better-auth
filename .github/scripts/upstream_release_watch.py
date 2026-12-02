@@ -16,7 +16,8 @@ publish, such as `latest` pointed at an older release): the watch reads publish 
 a tag moved, so that is not seen until the weekly sweep.
 
 Any query that cannot be answered exits non-zero, because a watch that fails quietly reads as
-"upstream is stable" forever.
+"upstream is stable" forever. A watch that answers writes one more output, `at`, last: when it
+answered (UTC).
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ import time
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 
+from canary_results import TIMESTAMP_FORMAT
 from canary_tags import DIST_TAGS
 
 if TYPE_CHECKING:
@@ -60,6 +62,14 @@ def emit_output(name: str, value: str) -> None:
         return
     with open(destination, "a", encoding="utf-8") as handle:
         handle.write(f"{name}={value}\n")
+
+
+def emit_answer_time(clock: Clock) -> None:
+    """The `at` output: when the answer was reached, in UTC to the second. The report job closes
+    an issue on this job's success only when the issue is older than that, so a re-run that hands
+    it an old success cannot close what a newer run filed. It is written last, after the answer,
+    and only by a script that succeeded."""
+    emit_output("at", clock().astimezone(dt.timezone.utc).strftime(TIMESTAMP_FORMAT))
 
 
 def report(line: str) -> None:
@@ -164,7 +174,8 @@ def main(
 ) -> int:
     args = parse(argv)
     hour, minute = daily_tick(args.schedule)
-    now = (clock or (lambda: dt.datetime.now(dt.timezone.utc)))()
+    clock = clock or (lambda: dt.datetime.now(dt.timezone.utc))
+    now = clock()
     opens = window_start(now, hour, minute)
     document = fetch_packument(args.timeout, args.attempts, opener, sleep)
     releases = {tag: tagged_release(document, tag) for tag in DIST_TAGS}
@@ -182,6 +193,7 @@ def main(
     report("-> run the conformance lanes" if released else "-> nothing to do")
     emit_output("should-run", "true" if released else "false")
     emit_output("released", " ".join(released))
+    emit_answer_time(clock)
     return 0
 
 

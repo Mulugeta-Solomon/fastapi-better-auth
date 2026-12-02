@@ -44,6 +44,7 @@ jobs:
     outputs:
       should-run: ${{ steps.watch.outputs.should-run }}
       released: ${{ steps.watch.outputs.released }}
+      at: ${{ steps.watch.outputs.at }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -245,6 +246,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       changed: ${{ steps.files.outputs.changed }}
+      at: ${{ steps.files.outputs.at }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -302,6 +304,11 @@ jobs:
           # the reporter before anything is planned.
           UPSTREAM_FILES: ${{ needs.upstream-files.result }}
           UPSTREAM_FILES_CHANGED: ${{ needs.upstream-files.outputs.changed }}
+          # When each of those two jobs answered (UTC). "Re-run failed jobs" hands this job a
+          # succeeded job's answer from an earlier attempt, so a success closes only issues last
+          # updated before its answer.
+          UPSTREAM_WATCH_AT: ${{ needs.upstream-check.outputs.at }}
+          UPSTREAM_FILES_AT: ${{ needs.upstream-files.outputs.at }}
         run: >-
           python3 .github/scripts/canary_report.py report --results-dir canary-results
           --run-url "$RUN_URL" --upstream-watch "$UPSTREAM_WATCH"
@@ -309,3 +316,4 @@ jobs:
           --expected-versions "$EXPECTED_VERSIONS" --run-attempt "$GITHUB_RUN_ATTEMPT"
           --expect-wheel-version "$EXPECTED_WHEEL_VERSION"
           --upstream-files "$UPSTREAM_FILES" --upstream-files-changed "$UPSTREAM_FILES_CHANGED"
+          --upstream-watch-at "$UPSTREAM_WATCH_AT" --upstream-files-at "$UPSTREAM_FILES_AT"
