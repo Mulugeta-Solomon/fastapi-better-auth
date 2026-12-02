@@ -8,8 +8,12 @@ baseline (`.github/scripts/upstream_files.py check`). Its result and its `change
 - on `success` closes that issue, then for each released tag files an issue when the tag changed
   and none is open under its title, does nothing when one is open (never a comment), and closes
   it when the tag no longer differs from the baseline;
-- on `skipped` or `cancelled` plans nothing and closes nothing: the daily tick skips the job on
-  every day without a release, and a skip must never read as "caught up";
+- on `cancelled` does the same as on `failure`, and its issue says the job was cancelled before it
+  finished, most likely by its time limit: the report job runs only when the run itself was not
+  cancelled, so a cancelled job ran out of time or lost its runner, and a watch that hangs must
+  not stay quiet for ever;
+- on `skipped` plans nothing and closes nothing: the daily tick skips the job on every day
+  without a release, and a skip must never read as "caught up";
 - refuses a malformed `changed` value with an `::error::`, plans nothing for this job, and fails
   the report, while every other plan still runs.
 
@@ -177,30 +181,80 @@ def test_a_comparison_that_found_no_released_change_plans_nothing(
 # --- the job did not run ----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("result", ["skipped", "cancelled"])
-def test_a_skipped_or_cancelled_job_plans_and_closes_nothing(
-    script: Report, tmp_path: pathlib.Path, result: str
-) -> None:
+def test_a_skipped_job_plans_and_closes_nothing(script: Report, tmp_path: pathlib.Path) -> None:
     gh = Gh({41: FAILED, 42: LATEST, 43: LINE_1_6})
 
-    code = report(script, tmp_path / "never-downloaded", gh, files=result)
+    code = report(script, tmp_path / "never-downloaded", gh, files="skipped")
 
     assert code == 0
     assert gh.calls == []
 
 
-@pytest.mark.parametrize("result", ["skipped", "cancelled"])
-def test_a_skipped_or_cancelled_job_closes_nothing_when_the_other_plans_run(
-    script: Report, tmp_path: pathlib.Path, result: str
+def test_a_skipped_job_closes_nothing_when_the_other_plans_run(
+    script: Report, tmp_path: pathlib.Path
 ) -> None:
     """The watch decided, so the report does not stop early and every plan runs: this job's
     issues are still left alone, by the plan itself and not by the early exit."""
     gh = Gh({41: FAILED, 42: LATEST, 43: LINE_1_6})
 
-    code = report(script, tmp_path, gh, watch="success", files=result)
+    code = report(script, tmp_path, gh, watch="success", files="skipped")
 
     assert code == 0
     assert gh.calls == []
+
+
+# --- the job was cancelled: it ran out of time or lost its runner -----------------------------------
+
+
+def test_a_cancelled_job_files_the_could_not_compare_issue_and_says_why(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    """The report job runs only when the run was not cancelled, so a cancelled upstream-files
+    job is one that passed its `timeout-minutes` or lost its runner. A watch that hangs must not
+    stay quiet for ever. The report does not stop early on it."""
+    gh = Gh({})
+
+    code = report(script, tmp_path / "never-downloaded", gh, files="cancelled")
+
+    assert code == 0
+    assert created_titles(gh) == [FAILED]
+    body = body_of(gh, FAILED)
+    assert RUN_URL in body
+    assert "cancelled before it finished" in body
+    assert "time limit" in body
+
+
+def test_a_cancelled_job_comments_on_the_open_could_not_compare_issue(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    gh = Gh({41: FAILED})
+
+    report(script, tmp_path / "never-downloaded", gh, files="cancelled")
+
+    assert numbers(gh.of("comment")) == ["41"]
+    assert "cancelled before it finished" in gh.of("comment")[0][-1]
+    assert gh.of("create") == []
+    assert gh.of("close") == []
+
+
+def test_a_cancelled_job_leaves_the_per_tag_issues_alone_and_closes_nothing(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    gh = Gh({42: LATEST, 43: LINE_1_6})
+
+    report(script, tmp_path, gh, watch="success", files="cancelled")
+
+    assert gh.of("close") == []
+    assert gh.of("comment") == []
+    assert created_titles(gh) == [FAILED]
+
+
+def test_a_failed_job_does_not_say_it_was_cancelled(script: Report, tmp_path: pathlib.Path) -> None:
+    gh = Gh({})
+
+    report(script, tmp_path, gh, files="failure")
+
+    assert "cancelled" not in body_of(gh, FAILED)
 
 
 def test_a_comparison_alone_is_something_to_report(script: Report, tmp_path: pathlib.Path) -> None:
