@@ -23,9 +23,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 CITATION = re.compile(
     r"(?:(?P<package>@better-auth/[a-z0-9-]+|better-auth|better-call|auth)"
     r"(?:@[0-9A-Za-z.+-]+)?/)?"
-    r"(?P<path>dist/[A-Za-z0-9_./-]+?\.(?:mjs|d\.mts))(?![A-Za-z0-9_.-])"
+    r"(?P<path>dist/[A-Za-z0-9_./-]+?\.(?:mjs|d\.mts))(?![A-Za-z0-9_-]|\.[A-Za-z0-9_])"
 )
-"""A path under `dist/` ending `.mjs` or `.d.mts`; the package when one is written onto it."""
+"""A path under `dist/` ending `.mjs` or `.d.mts`; the package when one is written onto it. A full
+stop after it ends a sentence, unless a word character follows it (`.map`): then it is a longer
+name."""
 BARE_NAME = re.compile(r"`(?P<name>[A-Za-z0-9_-]+\.(?:mjs|d\.mts))`")
 """A file named on its own after a full path in the same sentence, as `user.mjs` is."""
 MIN_CITED_PATHS = 25
