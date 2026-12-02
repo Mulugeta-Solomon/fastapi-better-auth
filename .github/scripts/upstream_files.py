@@ -475,16 +475,51 @@ def render_baseline(entries: Mapping[str, Entry]) -> bytes:
     return (json.dumps(document, indent=2, sort_keys=True, ensure_ascii=True) + "\n").encode()
 
 
+def earlier_versions(path: Path) -> dict[str, str]:
+    """The version each tag was recorded at, read leniently from the file about to be replaced.
+
+    It never fails and never gives back anything but a plausible version: the file may be the
+    very thing a whole rewrite replaces because it cannot be read."""
+    try:
+        data: object = json.loads(path.read_bytes())
+    except (OSError, ValueError, RecursionError):
+        return {}
+    tags = cast("dict[str, object]", data).get("tags") if isinstance(data, dict) else None
+    if not isinstance(tags, dict):
+        return {}
+    found: dict[str, str] = {}
+    for tag, item in cast("dict[str, object]", tags).items():
+        version = cast("dict[str, object]", item).get("version") if isinstance(item, dict) else None
+        if tag in DIST_TAGS and is_version(version):
+            found[tag] = version
+    return found
+
+
+def recorded_line(tag: str, release: Release, earlier: str | None) -> str:
+    """What `baseline` prints for a tag it records: recording marks a release as seen, so a tag
+    that moved since the last record says so, with the command that reads what moved."""
+    line = f"better-auth@{tag} = {release.version}, better-call {release.peer}"
+    if earlier is None:
+        return f"{line} (no earlier record)"
+    if earlier == release.version:
+        return f"{line} (as recorded)"
+    return (
+        f"{line} (was {earlier}: read what moved before you commit this:"
+        f" diff --from {earlier} --to {release.version})"
+    )
+
+
 def record_baseline(registry: Registry, path: Path, tags: Sequence[str]) -> int:
     named = list(tags) or list(DIST_TAGS)
     for tag in named:
         if tag not in DIST_TAGS:
             fail(f"{tag!r} is not a tag the canary sweeps: {', '.join(DIST_TAGS)}")
     entries = {} if set(named) == set(DIST_TAGS) else load_baseline(path)
+    earlier = earlier_versions(path)
     for tag in named:
         release = registry.release(registry.tagged(tag))
         entries[tag] = Entry(release.version, release.peer, release.hashes())
-        print(f"better-auth@{tag} = {release.version}, better-call {release.peer}")
+        print(recorded_line(tag, release, earlier.get(tag)))
     data = render_baseline({tag: entries[tag] for tag in sorted(entries)})
     if path.is_file() and path.read_bytes() == data:
         print(f"{path.name} unchanged")

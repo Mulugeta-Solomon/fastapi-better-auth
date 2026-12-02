@@ -163,14 +163,15 @@ is open on `main`, and that run's summary holds the diff. Then:
    [COMPATIBILITY.md](COMPATIBILITY.md) under a "Between X and Y" heading, as the existing ones
    are, citing the file and the lines at the version you read. A change that breaks a behaviour
    needs its fix or its test in the same pull request.
-3. Record what you have seen:
+3. Record what you have seen, naming the tag the issue is for:
 
    ```bash
-   python .github/scripts/upstream_files.py baseline
+   python .github/scripts/upstream_files.py baseline latest
    ```
 
-   Given tag names (`baseline latest`), it records only those. This command is the only writer of
-   the baseline; never edit the file by hand.
+   With no tag names it records every tag as it resolves now, and prints each one that moved since
+   the last record: recording a release marks it as seen, so read what moved first. This command
+   is the only writer of the baseline; never edit the file by hand.
 4. Commit the baseline and the COMPATIBILITY.md change in one pull request. The first canary run
    on `main` after it finds the line matching the baseline and closes the issue.
 

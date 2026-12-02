@@ -358,7 +358,7 @@ def test_a_tarball_holding_the_same_path_under_two_roots_cannot_be_answered(
 
 @pytest.mark.parametrize(
     "name",
-    [f"package/../{PATH}", f"package/./{PATH}", "package/dist//a.mjs"],
+    [f"package/../{PATH}", f"package/./{PATH}", "package/dist//a.js"],
     ids=["dot-dot", "dot", "empty-component"],
 )
 def test_a_member_with_an_empty_dot_or_dot_dot_component_cannot_be_answered(
