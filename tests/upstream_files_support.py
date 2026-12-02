@@ -44,7 +44,9 @@ def load() -> Any:
 
 
 def watched() -> Mapping[str, Mapping[str, str]]:
-    return cast("Mapping[str, Mapping[str, str]]", load_script_module("upstream_watch_list").WATCHED)
+    return cast(
+        "Mapping[str, Mapping[str, str]]", load_script_module("upstream_watch_list").WATCHED
+    )
 
 
 def tgz(members: Mapping[str, Member]) -> bytes:

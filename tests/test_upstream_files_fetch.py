@@ -12,11 +12,12 @@ fake registry.
 from __future__ import annotations
 
 import gzip
+import http.client
 import io
 import tarfile
 import urllib.error
 import urllib.request
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import pytest
@@ -38,6 +39,10 @@ def refused(capsys: pytest.CaptureFixture[str], exited: pytest.ExceptionInfo[Sys
     assert captured.out == ""
     assert captured.err.startswith("::error::")
     return captured.err
+
+
+def no_sleep(_: float) -> None:
+    return None
 
 
 # --- https on the registry's own host --------------------------------------------------------
@@ -91,10 +96,11 @@ class Opener:
 def test_a_request_names_a_generic_client_and_carries_a_timeout(script: Any) -> None:
     opener = Opener([b"payload"])
 
-    assert script.fetch_bytes(URL, 100, opener=opener, sleep=lambda _: None) == b"payload"
+    assert script.fetch_bytes(URL, 100, opener=opener, sleep=no_sleep) == b"payload"
 
     ((request, timeout),) = opener.seen
     agent = request.get_header("User-agent")
+    assert agent is not None
     assert agent == script.USER_AGENT
     for named in ("fastapi", "bridge", "better", "sora", "@", "mulugeta"):
         assert named not in agent.lower(), named
@@ -120,7 +126,7 @@ def test_a_request_is_attempted_three_times_then_fails_loudly(
 def test_a_timeout_is_retried_like_any_other_failure(script: Any) -> None:
     opener = Opener([TimeoutError("slow"), b"payload"])
 
-    assert script.fetch_bytes(URL, 100, opener=opener, sleep=lambda _: None) == b"payload"
+    assert script.fetch_bytes(URL, 100, opener=opener, sleep=no_sleep) == b"payload"
     assert len(opener.seen) == 2
 
 
@@ -130,7 +136,7 @@ def test_a_body_over_the_cap_is_refused_and_not_retried(
     opener = Opener([b"x" * 101, b"x" * 101, b"x" * 101])
 
     with pytest.raises(SystemExit) as exited:
-        script.fetch_bytes(URL, 100, opener=opener, sleep=lambda _: None)
+        script.fetch_bytes(URL, 100, opener=opener, sleep=no_sleep)
 
     assert "cap of 100 bytes" in refused(capsys, exited)
     assert len(opener.seen) == 1
@@ -142,9 +148,7 @@ def test_a_request_off_the_registry_is_never_made(
     opener = Opener([b"payload"])
 
     with pytest.raises(SystemExit) as exited:
-        script.fetch_bytes(
-            "https://example.com/x.tgz", 100, opener=opener, sleep=lambda _: None
-        )
+        script.fetch_bytes("https://example.com/x.tgz", 100, opener=opener, sleep=no_sleep)
 
     refused(capsys, exited)
     assert opener.seen == []
@@ -153,18 +157,28 @@ def test_a_request_off_the_registry_is_never_made(
 def test_the_default_opener_follows_no_redirect(script: Any) -> None:
     """urllib follows a 30x to any host by default; the script's opener refuses every one, so a
     redirect is a failed attempt rather than a read from another host."""
-    handlers = [h for h in script.OPENER.handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
+    handlers = [
+        h for h in script.OPENER.handlers if isinstance(h, urllib.request.HTTPRedirectHandler)
+    ]
     assert len(handlers) == 1
     request = urllib.request.Request(URL)
 
-    assert handlers[0].redirect_request(request, None, 302, "Found", {}, "https://example.com/") is None
+    assert (
+        handlers[0].redirect_request(
+            request, io.BytesIO(), 302, "Found", http.client.HTTPMessage(), "https://example.com/"
+        )
+        is None
+    )
 
 
 # --- the tarball: integrity, compressed and inflated size --------------------------------------
 
 
-def serve(data: bytes) -> Any:
-    return lambda url, cap: data
+def serve(data: bytes) -> Callable[[str, int], bytes]:
+    def fetch(url: str, cap: int) -> bytes:
+        return data
+
+    return fetch
 
 
 def test_a_tarball_that_matches_its_integrity_is_inflated(script: Any) -> None:
