@@ -162,10 +162,11 @@ def test_a_tag_back_at_its_baseline_closes_its_issue_naming_the_run(
     assert gh.of("comment") == []
 
 
-def test_a_comparison_never_files_for_a_pre_release_tag(
+def test_a_comparison_that_found_no_released_change_plans_nothing(
     script: Report, tmp_path: pathlib.Path
 ) -> None:
-    """A pre-release change is in the run's summary only; the reporter has no title for it."""
+    """`check` puts a pre-release change in `changed-prerelease`, which the report job is never
+    handed; with `changed` empty and no issue open, nothing is filed or closed."""
     gh = Gh({})
 
     report(script, tmp_path, gh, files="success", changed="")

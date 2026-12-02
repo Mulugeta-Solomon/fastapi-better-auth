@@ -41,10 +41,21 @@ def scanned_files() -> Iterator[pathlib.Path]:
     yield from sorted((ROOT / "harness" / "auth-server" / "src").rglob("*.mjs"))
 
 
-def citations() -> list[tuple[str, str | None, str]]:
-    """(path, the package written onto it or None, where), for every citation."""
+def watch_tests(path: pathlib.Path) -> bool:
+    """This file and the upstream-files tests: they name watched paths because they are watched,
+    so they never count as the citation that keeps a line on the list."""
+    return path.parent == ROOT / "tests" and (
+        path.name.startswith("test_upstream_") or path.name == "upstream_files_support.py"
+    )
+
+
+def citations(*, keeping: bool = False) -> list[tuple[str, str | None, str]]:
+    """(path, the package written onto it or None, where), for every citation; with `keeping`,
+    only the citations that can keep a line on the list."""
     found: list[tuple[str, str | None, str]] = []
     for path in scanned_files():
+        if keeping and watch_tests(path):
+            continue
         text = path.read_text(encoding="utf-8")
         for match in CITATION.finditer(text):
             line = text.count("\n", 0, match.start()) + 1
@@ -90,10 +101,11 @@ def test_every_cited_upstream_path_is_watched_or_excluded() -> None:
 def test_every_listed_path_is_cited() -> None:
     """A line left behind after its citation was removed watches a file nothing reads. A file
     cited by its bare name counts, as `user.mjs` is after `dist/db/schema/session.mjs`."""
-    cited = {path for path, _, _ in citations()}
+    cited = {path for path, _, _ in citations(keeping=True)}
     bare = {
         match["name"]
         for path in scanned_files()
+        if not watch_tests(path)
         for match in BARE_NAME.finditer(path.read_text(encoding="utf-8"))
     }
 
@@ -131,7 +143,8 @@ def test_better_call_is_never_downloaded() -> None:
 # --- the committed baseline -------------------------------------------------------------------
 
 BASELINE = ROOT / ".github" / "upstream-baseline.json"
-PLAUSIBLE = re.compile(r"(?:1|2)\.\d{1,2}\.\d{1,3}(?:-(?:alpha|beta|rc)\.\d{1,3})?")
+PLAUSIBLE = load_script_module("canary_results").VERSION
+"""The pattern the script holds every recorded version to, so a real tag never fails here."""
 
 
 def committed() -> dict[str, Any]:
