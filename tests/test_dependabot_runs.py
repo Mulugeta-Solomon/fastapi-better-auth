@@ -647,7 +647,9 @@ BAD_TITLES = {
     "leading-text": f"x {MARKER} in / - Update #1",
     "lowercase-update": f"{MARKER} in / - update #1",
     "non-ascii-directory": f"{MARKER} in /{chr(0xE9)} - Update #1",
-    "non-ascii-names": f"{MARKER} in / for {chr(0xE9)} - Update #1",
+    "delete-in-names": f"{MARKER} in / for x{chr(0x7F)}y - Update #1",
+    "null-in-names": f"{MARKER} in / for x{chr(0)}y - Update #1",
+    "escape-in-names": f"{MARKER} in / for x{chr(0x1B)}[31my - Update #1",
     "arabic-indic-number": f"{MARKER} in / - Update #{chr(0x661)}",
     "line-break-in-names": f"{MARKER} in / for x\n::error::y - Update #1",
     "carriage-return-in-names": f"{MARKER} in / for x\r::error::y - Update #1",
@@ -950,6 +952,60 @@ def test_no_completed_scheduled_run_in_the_window_cannot_be_answered(
     assert outcome.code == 1
     assert len(outcome.error_lines()) == 1
     assert outcome.output == ""
+
+
+NON_ASCII_NAMES = f"caf{chr(0xE9)}, na{chr(0xEF)}ve-{chr(0x43F)}{chr(0x430)}{chr(0x43A)}, {chr(0x65E5)}{chr(0x672C)}"
+
+
+def test_a_per_dependency_run_whose_names_are_not_ascii_is_read_and_not_judged(
+    script: Script, workflow: Workflow, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Registry names can hold any letter. None of them is ever output, so none can refuse the
+    read for as long as the run stays in the window."""
+    title = f"uv in / for {NON_ASCII_NAMES} - Update #2"
+    runs = [row(1, SCHEDULED), row(2, title, "failure")]
+
+    outcome = answer(script, workflow, capsys, runs)
+
+    assert outcome.code == 0
+    assert keys(outcome) == ("", "uv:/")
+    assert "run ids: 2" in outcome.stdout
+    for text in (outcome.stdout, outcome.stderr, outcome.output, outcome.summary):
+        for name in (chr(0xE9), chr(0x65E5), chr(0x43F), "caf"):
+            assert name not in text
+
+
+@pytest.mark.parametrize("breaker", ["\n", "\r", "\t", chr(0x7F), chr(0)], ids=repr)
+def test_a_control_character_among_non_ascii_names_still_cannot_be_answered(
+    script: Script, workflow: Workflow, capsys: pytest.CaptureFixture[str], breaker: str
+) -> None:
+    title = f"{MARKER} in / for {NON_ASCII_NAMES}{breaker}x - Update #2"
+
+    outcome = answer(script, workflow, capsys, [row(1, SCHEDULED), row(2, title)])
+
+    assert_cannot_answer(outcome)
+    assert NON_ASCII_NAMES not in outcome.stdout + outcome.stderr
+
+
+def test_the_non_ascii_names_are_bounded_to_two_thousand_characters(
+    script: Script, workflow: Workflow, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fits = answer(
+        script,
+        workflow,
+        capsys,
+        [row(1, SCHEDULED), row(2, f"uv in / for {chr(0xE9) * 2000} - Update #2")],
+    )
+    workflow.output.write_text("", encoding="utf-8")
+    over = answer(
+        script,
+        workflow,
+        capsys,
+        [row(1, SCHEDULED), row(2, f"{MARKER} in / for {chr(0xE9) * 2001} - Update #2")],
+    )
+
+    assert fits.code == 0
+    assert_cannot_answer(over)
 
 
 # --- how many keys the reporter will read -------------------------------------------------------
