@@ -227,7 +227,8 @@ def test_if_github_reports_the_lane_failed_the_beta_issue_is_still_its_only_writ
 # --- a re-run that leaves the beta leg's earlier failure in place ------------------------------
 # With continue-on-error, a failing beta leg no longer fails its lane, so "Re-run failed jobs"
 # need not re-run it: its attempt-1 failure is still this run's word on that leg. It covers the
-# leg and plans nothing by itself (attempt 1's report spoke for it).
+# leg; it comments on nothing, and files its issue only when none is open (attempt 1's report
+# spoke for it, unless its `gh issue create` failed; see test_canary_report_carried_prerelease.py).
 
 OWN_BETA_ISSUE = {50: f"{PRE}conformance failure against better-auth@beta ({BETA})"}
 

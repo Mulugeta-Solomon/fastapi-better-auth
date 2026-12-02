@@ -505,6 +505,7 @@ def test_the_upstream_files_job_exposes_its_changed_output() -> None:
 
     assert step is not None
     assert f"      changed: ${{{{ steps.{step['id']}.outputs.changed }}}}\n" in files
+    assert f"      at: ${{{{ steps.{step['id']}.outputs.at }}}}\n" in files, "when it answered"
 
 
 def test_the_report_job_hands_the_upstream_files_result_and_output_over_through_env() -> None:
@@ -518,6 +519,13 @@ def test_the_report_job_hands_the_upstream_files_result_and_output_over_through_
     (block,) = [b for step in steps(writer) for b in run_blocks(step) if "canary_report.py" in b]
     assert '--upstream-files "$UPSTREAM_FILES"' in block
     assert '--upstream-files-changed "$UPSTREAM_FILES_CHANGED"' in block
+    # When each job answered: a re-run keeps a succeeded job's outputs, so a success closes only
+    # issues older than its answer. Through env, never expanded inside `run`.
+    assert "UPSTREAM_FILES_AT: ${{ needs.upstream-files.outputs.at }}\n" in writer
+    assert "UPSTREAM_WATCH_AT: ${{ needs.upstream-check.outputs.at }}\n" in writer
+    assert '--upstream-files-at "$UPSTREAM_FILES_AT"' in block
+    assert '--upstream-watch-at "$UPSTREAM_WATCH_AT"' in block
+    assert "outputs.at" not in block
 
 
 def test_the_report_job_says_what_the_upstream_files_job_does_to_a_run() -> None:

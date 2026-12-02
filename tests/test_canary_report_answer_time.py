@@ -303,7 +303,7 @@ def test_a_job_that_did_not_succeed_comments_and_closes_as_before_with_no_usable
     result: str,
     value: str,
 ) -> None:
-    gh = Gh({7: WATCH_TITLE, 41: FAILED})
+    gh = Gh({7: WATCH_TITLE, 41: FAILED, 42: LATEST})  # #42 is left alone, as before
 
     code = report(script, tmp_path, gh, watch=result, files=result, watch_at=value,
                   files_at=value, now=T0)  # fmt: skip
