@@ -83,7 +83,8 @@ NOTICE_RESERVE = 4 * 1024
 ROOT_DIRECTORY = "package/"
 """npm packs every file under `package/`; a watched path is read only under that exact name."""
 INTEGRITY = re.compile(r"sha512-(?P<digest>[A-Za-z0-9+/]{86}==)")
-TARBALL_PATH = re.compile(r"/(?:@[a-z0-9-]+/)?[a-z0-9-]+/-/[a-z0-9-]+-[0-9A-Za-z.+-]+\.tgz")
+PRINTABLE_ASCII = re.compile(r"[!-~]*")
+"""Above a space and not above a tilde: no control character, no space, nothing non-ASCII."""
 SHA256 = re.compile(r"[0-9a-f]{64}")
 BASELINE = Path(__file__).resolve().parents[1] / "upstream-baseline.json"
 COMMAND = "python .github/scripts/upstream_files.py"
@@ -124,14 +125,18 @@ OPENER: Opener = urllib.request.build_opener(_NoRedirect)
 
 
 def registry_url(url: str) -> str:
-    """The URL itself, when it is https on the registry's own host; otherwise a loud failure."""
+    """The URL itself, when it is https on the registry's own host; otherwise a loud failure.
+
+    `urlsplit` drops tabs and newlines before it checks, while the string that is fetched and
+    printed is the original, so a character outside the printable ASCII range is refused first."""
     try:
         parts = urllib.parse.urlsplit(url)
         port = parts.port
     except ValueError:
         fail(f"refusing a URL that is not https on {REGISTRY_HOST}, the registry")
     if (
-        parts.scheme != "https"
+        not PRINTABLE_ASCII.fullmatch(url)
+        or parts.scheme != "https"
         or parts.hostname != REGISTRY_HOST
         or parts.netloc != REGISTRY_HOST
         or port is not None
@@ -258,6 +263,11 @@ def packument_url(package: str) -> str:
     return f"{REGISTRY}/{package.replace('/', '%2f')}"
 
 
+def tarball_url(package: str, version: str) -> str:
+    """The one URL the registry names for a package's tarball at a version."""
+    return f"{REGISTRY}/{package}/-/{package.rsplit('/', 1)[-1]}-{version}.tgz"
+
+
 @dataclass(frozen=True)
 class Release:
     """One better-auth release as read: the declared better-call, and each watched file."""
@@ -346,18 +356,11 @@ class Registry:
         url = fields.get("tarball")
         if not isinstance(url, str):
             fail(f"the {package} {version} manifest names no tarball")
-        try:
-            parts = urllib.parse.urlsplit(url)
-        except ValueError:
-            fail(f"the tarball URL of {package} {version} is not https on {REGISTRY_HOST}")
-        if (
-            parts.scheme != "https"
-            or parts.netloc != REGISTRY_HOST
-            or parts.query
-            or parts.fragment
-            or not TARBALL_PATH.fullmatch(parts.path)
-        ):
-            fail(f"the tarball URL of {package} {version} is not https on {REGISTRY_HOST}")
+        if url != tarball_url(package, version):
+            fail(
+                f"the tarball URL of {package} {version} is not https on {REGISTRY_HOST}, the"
+                " registry's own URL for that package and version"
+            )
         return url, fields.get("integrity")
 
 
