@@ -108,7 +108,7 @@ def test_the_registry_itself_is_accepted(script: Any) -> None:
 class Opener:
     """Stands in for urllib's opener: each `open` takes the next outcome."""
 
-    def __init__(self, outcomes: Sequence[bytes | BaseException]) -> None:
+    def __init__(self, outcomes: Sequence[bytes | BaseException | io.BytesIO]) -> None:
         self.outcomes = list(outcomes)
         self.seen: list[tuple[urllib.request.Request, float]] = []
 
@@ -117,7 +117,15 @@ class Opener:
         outcome = self.outcomes.pop(0)
         if isinstance(outcome, BaseException):
             raise outcome
-        return io.BytesIO(outcome)
+        return outcome if isinstance(outcome, io.BytesIO) else io.BytesIO(outcome)
+
+
+class Declared(io.BytesIO):
+    """A response body that arrives with a Content-Length header."""
+
+    def __init__(self, body: bytes, length: str) -> None:
+        super().__init__(body)
+        self.headers = {"Content-Length": length}
 
 
 def test_a_request_names_a_generic_client_and_carries_a_timeout(script: Any) -> None:
@@ -187,6 +195,66 @@ def test_three_404s_fail_and_name_the_status(
     assert "HTTP 404" in err
     assert "3 attempts" in err
     assert len(opener.seen) == 3
+
+
+def test_an_http_error_is_closed_once_its_status_is_read(script: Any) -> None:
+    """The error holds the response. Left open it is only released when collected, which Python
+    3.15 reports as a ResourceWarning."""
+    held = io.BytesIO(b"busy")
+    unavailable = urllib.error.HTTPError(
+        URL, 503, "Service Unavailable", http.client.HTTPMessage(), held
+    )
+    opener = Opener([unavailable, b"payload"])
+
+    assert script.fetch_bytes(URL, 100, opener=opener, sleep=no_sleep) == b"payload"
+    assert held.closed
+
+
+def test_a_body_cut_short_of_its_declared_length_is_retried(script: Any) -> None:
+    """`read(n)` gives back what arrived when the connection closes early, and raises nothing:
+    without this the cut body fails its integrity check, and that is never retried."""
+    opener = Opener([Declared(b"payl", "7"), Declared(b"payload", "7")])
+
+    assert script.fetch_bytes(URL, 100, opener=opener, sleep=no_sleep) == b"payload"
+    assert len(opener.seen) == 2
+
+
+def test_three_short_bodies_fail_loudly(script: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    opener = Opener([Declared(b"payl", "7"), Declared(b"", "7"), Declared(b"paylo", "7")])
+
+    with pytest.raises(SystemExit) as exited:
+        script.fetch_bytes(URL, 100, opener=opener, sleep=no_sleep)
+
+    err = refused(capsys, exited)
+    assert "IncompleteRead" in err
+    assert "3 attempts" in err
+
+
+def test_a_body_over_the_cap_is_refused_whatever_length_it_declares(
+    script: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The read stops one byte past the cap, so a longer declared length is not a short body."""
+    opener = Opener([Declared(b"x" * 500, "5000"), Declared(b"x" * 500, "5000")])
+
+    with pytest.raises(SystemExit) as exited:
+        script.fetch_bytes(URL, 100, opener=opener, sleep=no_sleep)
+
+    assert "cap of 100 bytes" in refused(capsys, exited)
+    assert len(opener.seen) == 1
+
+
+@pytest.mark.parametrize(
+    "length",
+    ["", "abc", "-1", "7 ", "9" * 30, chr(0x0661) + chr(0x0662)],
+    ids=["empty", "letters", "negative", "trailing-space", "thirty-digits", "non-ascii-digits"],
+)
+def test_a_declared_length_that_is_not_a_plain_number_is_not_acted_on(
+    script: Any, length: str
+) -> None:
+    opener = Opener([Declared(b"payload", length), b"never asked for"])
+
+    assert script.fetch_bytes(URL, 100, opener=opener, sleep=no_sleep) == b"payload"
+    assert len(opener.seen) == 1
 
 
 def test_a_body_of_exactly_the_cap_is_read(script: Any) -> None:
@@ -444,13 +512,18 @@ def pax_tar(global_header: dict[str, str], members: dict[str, bytes]) -> bytes:
     return buffer.getvalue()
 
 
-@pytest.mark.parametrize("key", ["path", "linkpath"])
-def test_a_global_pax_header_that_renames_members_cannot_be_answered(
-    script: Any, capsys: pytest.CaptureFixture[str], key: str
+@pytest.mark.parametrize(
+    "header",
+    [{"path": f"package/{PATH}"}, {"linkpath": f"package/{PATH}"}, {"size": "1"}],
+    ids=["path", "linkpath", "size"],
+)
+def test_a_global_pax_header_that_changes_members_cannot_be_answered(
+    script: Any, capsys: pytest.CaptureFixture[str], header: dict[str, str]
 ) -> None:
-    """Python's tarfile gives a global header's `path` to every member after it, and npm's reader
-    does not, so the name read here would not be the name npm installs the member under."""
-    raw = pax_tar({key: f"package/{PATH}"}, {"package/dist/other.js": b"installed elsewhere"})
+    """Python's tarfile gives a global header's `path`, `linkpath` and `size` to every member after
+    it, the size after it has already worked out where the next header starts. npm's reader does
+    not, so the name or the bytes read here would not be what npm installs."""
+    raw = pax_tar(header, {"package/dist/other.js": b"installed elsewhere"})
 
     with pytest.raises(SystemExit) as exited:
         script.members(raw, [PATH])
@@ -458,6 +531,49 @@ def test_a_global_pax_header_that_renames_members_cannot_be_answered(
     err = refused(capsys, exited)
     assert "global pax header" in err
     assert len(err.splitlines()) == 1
+
+
+def test_a_tar_that_stops_at_a_damaged_header_cannot_be_answered(
+    script: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`tarfile` ends its reading without an error at a damaged header after the first block, so
+    a member behind it reads as absent; npm's reader may go on past the damage."""
+    whole = raw_tar({"package/dist/first.js": b"first", f"package/{PATH}": b"cookie"})
+    damaged = whole[:1024] + b"\x01" * 512 + whole[1024:]
+
+    with pytest.raises(SystemExit) as exited:
+        script.members(damaged, [PATH])
+
+    err = refused(capsys, exited)
+    assert "end-of-archive" in err
+    assert len(err.splitlines()) == 1
+
+
+def test_a_tar_cut_before_its_end_blocks_cannot_be_answered(
+    script: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    whole = raw_tar({f"package/{PATH}": b"cookie"})
+
+    with pytest.raises(SystemExit) as exited:
+        script.members(whole[:1024], [PATH])
+
+    assert "end-of-archive" in refused(capsys, exited)
+
+
+def test_a_tar_whose_reader_raises_a_value_error_is_refused(
+    script: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CPython 3.10 raises ValueError, not TarError, on a malformed sparse map in a pax header."""
+
+    def malformed(*_: object, **__: object) -> None:
+        raise ValueError("invalid literal for int() with base 10")
+
+    monkeypatch.setattr(tarfile, "open", malformed)
+
+    with pytest.raises(SystemExit) as exited:
+        script.members(b"", [PATH])
+
+    assert "not a readable tar archive" in refused(capsys, exited)
 
 
 def test_a_global_pax_header_that_renames_nothing_is_read(script: Any) -> None:

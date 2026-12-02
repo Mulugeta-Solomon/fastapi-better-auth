@@ -319,6 +319,25 @@ def test_a_change_with_no_text_difference_says_so_instead_of_an_empty_diff(
     assert "```" not in summary, "no empty fence"
 
 
+def test_at_a_terminal_a_change_with_no_text_difference_says_so_too(
+    script: Any,
+    tmp_path: pathlib.Path,
+    workflow: Workflow,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`diff` counts the file among those that differ; with no hunk to print for it, it names the
+    file and says why, as the summary does."""
+    old = b"export const a = 1;\nexport const b = 2;\n"
+    baseline, registry = moved(script, tmp_path, workflow, old, old.replace(b"\n", b"\r\n"))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY")
+
+    out = terminal_diff(script, baseline, registry, capsys)
+
+    assert "1 watched file differ" in out
+    assert f"better-auth {ADAPTER}: {SAME_TEXT.capitalize()}" in out
+
+
 def test_a_file_that_appears_empty_says_it_is_empty(
     script: Any,
     tmp_path: pathlib.Path,

@@ -113,23 +113,31 @@ def test_one_predicate_holds_every_version_the_script_reads(script: Any) -> None
         assert not script.is_version(bad)
 
 
-# --- JSON that nests too deep to parse is not JSON ---------------------------------------------------
+# --- JSON that nests very deep is refused, never a traceback ----------------------------------------
 
 DEEP = b"[" * 100_000 + b"]" * 100_000
+"""Up to Python 3.13 the parser hits its recursion limit on this and the script calls it not JSON.
+From 3.14 the parser reads it, and it is refused as not a JSON object. Either is a refusal in one
+`::error::` line, which is what `refused` holds; a traceback is neither."""
+REFUSALS = ("is not JSON", "is not a JSON object")
 
 
-def test_a_packument_that_nests_too_deep_is_not_json(
+def test_a_packument_that_nests_very_deep_is_refused(
     script: Any, baseline: pathlib.Path, workflow: Workflow, capsys: pytest.CaptureFixture[str]
 ) -> None:
     registry = later()
     registry.responses[f"https://registry.npmjs.org/{ROOT}"] = DEEP
 
-    assert "not JSON" in refused(script, baseline, registry, capsys, workflow)
+    err = refused(script, baseline, registry, capsys, workflow)
+
+    assert any(f"the better-auth packument {refusal}" in err for refusal in REFUSALS)
 
 
-def test_a_baseline_that_nests_too_deep_is_not_json(
+def test_a_baseline_that_nests_very_deep_is_refused(
     script: Any, baseline: pathlib.Path, workflow: Workflow, capsys: pytest.CaptureFixture[str]
 ) -> None:
     baseline.write_bytes(DEEP)
 
-    assert "not JSON" in refused(script, baseline, later(), capsys, workflow)
+    err = refused(script, baseline, later(), capsys, workflow)
+
+    assert any(f"the baseline {baseline.name} {refusal}" in err for refusal in REFUSALS)
