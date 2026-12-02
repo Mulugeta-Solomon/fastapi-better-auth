@@ -615,6 +615,8 @@ def test_an_implausible_run_url_is_refused(
         "skipped",
         "--upstream-files-changed",
         "",
+        "--dependabot-runs",
+        "skipped",
     ]
 
     with pytest.raises(SystemExit):
@@ -653,6 +655,8 @@ def test_an_unreadable_issue_list_acts_on_nothing(script: Report, tmp_path: path
                 "skipped",
                 "--upstream-files-changed",
                 "",
+                "--dependabot-runs",
+                "skipped",
             ],
             gh=broken,
         )

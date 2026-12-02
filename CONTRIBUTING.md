@@ -199,6 +199,20 @@ baseline has seen. Read what moved first (`diff --from <recorded> --to <new>`), 
 record the baseline (`baseline latest`), and commit it in the same pull request as the pin. The
 baseline may be newer than the pin, and then the test passes.
 
+## When the canary reports a Dependabot run
+
+Dependabot's own update runs are listed in Actions as "Dependabot Updates", and a failed one turns
+nothing red. Every canary run reads the last 21 days of them and keeps two kinds of issue on
+`main`. "Dependabot's scheduled run failed: `<ecosystem>` in `<directory>`" means the latest
+scheduled run for that ecosystem and directory failed (a run for named dependencies never counts,
+for or against): open the run the issue links, read its log, and fix the cause. It closes by itself
+at the next canary run after a later scheduled run of that ecosystem and directory passes; closing
+it by hand does not stop it, because the next run files it again while that run is still the latest.
+"Dependabot's own runs cannot be checked" means the job could not read them (GitHub's answer was
+not what it must be, no scheduled run completed in the window, or the job was cancelled, most
+likely by its time limit): read that job's error in the canary run. It closes at the next run that
+can read them.
+
 ## How a release happens
 
 The maintainer releases. The steps:

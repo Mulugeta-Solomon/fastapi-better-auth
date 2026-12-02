@@ -208,6 +208,7 @@ def test_an_implausible_expected_matrix_is_refused_before_any_call(
         "--upstream-watch", "failure", "--head-job", "success", "--wheel-job", "success",
         "--expected-versions", versions, "--run-attempt", "1",
         "--upstream-files", "skipped", "--upstream-files-changed", "",
+        "--dependabot-runs", "skipped",
     ]  # fmt: skip
 
     with pytest.raises(SystemExit) as exited:
@@ -529,6 +530,7 @@ def test_the_issue_list_asks_for_the_last_update(script: Report, tmp_path: pathl
         "--upstream-watch", "skipped", "--head-job", "success", "--wheel-job", "skipped",
         "--expected-versions", '["1.7.1"]', "--run-attempt", "1",
         "--upstream-files", "skipped", "--upstream-files-changed", "",
+        "--dependabot-runs", "skipped",
     ]  # fmt: skip
 
     script.main(argv, gh=gh)

@@ -31,6 +31,17 @@ expected matrix, lists the open `canary` issues with their last-update times, an
   the value, that job plans nothing at all, and the job exits 1, while the legs and the other job
   are planned as usual; a job that did not succeed has its time ignored;
 
+- the Dependabot job (`dependabot_runs.py`) reads the runs of GitHub's generated "Dependabot
+  Updates" workflow, where a failure otherwise tells nobody. It files one issue when it could not
+  check (it failed, or it was cancelled, which here means its time limit ran out or its runner was
+  lost), closed when it checked again; and one issue per failed key, an ecosystem and directory
+  whose latest scheduled run failed, filed once when none is open under exactly its title and
+  never commented on. A passed key closes the open issues under its title. Every close needs an
+  issue last updated before the job answered (`--dependabot-at`), a skipped job plans and closes
+  nothing, a key in neither list closes nothing, and a refused time or a malformed `failed` or
+  `passed` (read, strictly, only on a success) plans nothing for this job and fails the report
+  with one `::error::`, as for the two jobs above;
+
 - a failure files an issue, or comments on the open issue with that title, so a repeat failure
   is never silent;
 - a pass closes the open issues its own leg filed that were last updated before the pass was
@@ -132,6 +143,18 @@ WATCH_TITLE = "canary: upstream release watch cannot read the npm registry"
 FILES_TITLE = "canary: the upstream files this library reads cannot be compared with the baseline"
 FILES_CHANGED = "canary: Better Auth changed files this library reads, on better-auth@{tag}"
 """One title per released tag and no version in it: at most one open issue per released line."""
+DEPENDABOT_CANNOT = "canary: Dependabot's own runs cannot be checked"
+DEPENDABOT_FAILED = "canary: Dependabot's scheduled run failed: {ecosystem} in {directory}"
+"""One title per key and no run id in it: at most one open issue per ecosystem and directory."""
+DEPENDABOT_ECOSYSTEM = r"(?P<ecosystem>[a-z][a-z0-9_]{0,31})"
+DEPENDABOT_DIRECTORY = r"(?P<directory>/[A-Za-z0-9._/-]{0,149})"
+"""At most 150 characters with the slash: GitHub caps an issue title at 256, and the longest title
+these patterns admit must fit."""
+DEPENDABOT_FAILED_ENTRY = re.compile(
+    rf"{DEPENDABOT_ECOSYSTEM}:{DEPENDABOT_DIRECTORY}=(?P<run>[1-9][0-9]{{0,19}})"
+)
+DEPENDABOT_PASSED_ENTRY = re.compile(rf"{DEPENDABOT_ECOSYSTEM}:{DEPENDABOT_DIRECTORY}")
+DEPENDABOT_MAX_ENTRIES = 100
 RESOLVED = r"(?: \((?P<resolved>[^()]*)\))?"
 TITLE_PREFIX = "canary: "
 PRERELEASE_PREFIX = "pre-release of Better Auth: "
@@ -183,6 +206,8 @@ class Close:
 
 
 Action = Create | Comment | Close
+Key = tuple[str, str]
+"""A Dependabot key: its ecosystem and its directory."""
 
 
 def owned_by(lane: str, matrix_version: str) -> re.Pattern[str]:
@@ -268,6 +293,15 @@ def close_matching(
 
 
 @dataclass(frozen=True)
+class DependabotKeys:
+    """What the Dependabot job's success answered: the keys whose latest scheduled run failed,
+    each with that run's id, and the keys whose latest scheduled run passed."""
+
+    failed: tuple[tuple[Key, str], ...] = ()
+    passed: tuple[Key, ...] = ()
+
+
+@dataclass(frozen=True)
 class Context:
     """What every planning step reads: the run, the open issues, and what the jobs reported."""
 
@@ -285,6 +319,11 @@ class Context:
     files_at: dt.datetime | None = None
     """When each job answered; None for a job that did not succeed, and for one whose time was
     refused, which then plans nothing."""
+    dependabot: str = "skipped"
+    dependabot_keys: DependabotKeys | None = DependabotKeys()
+    """None when the job succeeded but its `failed` or `passed` was refused."""
+    dependabot_at: dt.datetime | None = None
+    """When the Dependabot job answered, held to the same rule as the two above."""
 
     def is_current(self, result: LegResult) -> bool:
         return int(result.attempt) == self.attempt
@@ -313,6 +352,7 @@ def plan(results: Sequence[LegResult], context: Context) -> list[Action]:
     return [
         *plan_watch(context),
         *plan_upstream_files(context),
+        *plan_dependabot(context),
         *(
             action
             for result in results
@@ -441,6 +481,105 @@ def files_changed(value: str) -> tuple[tuple[str, str], ...] | None:
             return None
         entries.append((tag, version))
     return tuple(entries)
+
+
+def plan_dependabot(context: Context) -> list[Action]:
+    """The Dependabot job: one issue when it could not check, one per failed key.
+
+    A failed job and a cancelled one (the report job runs only when the run was not cancelled, so
+    it passed its time limit or lost its runner) file, or comment on, the could-not-check issue
+    and leave the per-key issues alone; their outputs mean nothing and are not read. A job that
+    succeeded closes that issue, and a passed key's, only if last updated before the job answered;
+    it files a failed key's issue once, when none is open under exactly its title, and never
+    comments on it. A time or a value that was refused plans nothing for the job, filing
+    included. A skipped job plans and closes nothing."""
+    if context.dependabot in {"failure", "cancelled"}:
+        if context.dependabot == "cancelled":
+            cause = (
+                "The job that checks Dependabot's own update runs was cancelled before it "
+                "finished, most likely by its time limit, so it did not check them."
+            )
+        else:
+            cause = (
+                "The canary could not check Dependabot's own update runs: the generated "
+                '"Dependabot Updates" workflow was not found, its runs could not be read, an '
+                "answer was not what it must be, or no scheduled run completed in the window. "
+                "The job's error says which."
+            )
+        body = (
+            f"{cause} Until it can, a failed Dependabot update run is not reported. "
+            f"Run: {context.run_url}"
+        )
+        issue = Create(DEPENDABOT_CANNOT, body)
+        return [file_or_comment(issue, context.open_issues, context.run_url)]
+    keys, at = context.dependabot_keys, context.dependabot_at
+    if context.dependabot != "success" or keys is None or at is None:
+        return []
+    comment = f"Dependabot's own update runs were checked in {context.run_url}."
+    actions = close_matching(re.compile(re.escape(DEPENDABOT_CANNOT)), context.open_issues,
+                             comment, at)  # fmt: skip
+    for (ecosystem, directory), run_id in keys.failed:
+        title = DEPENDABOT_FAILED.format(ecosystem=ecosystem, directory=directory)
+        if not any(issue.title == title for issue in context.open_issues):
+            body = dependabot_failed_body(ecosystem, directory, run_id, context.run_url)
+            actions.append(Create(title, body))
+    for ecosystem, directory in keys.passed:
+        title = DEPENDABOT_FAILED.format(ecosystem=ecosystem, directory=directory)
+        comment = (
+            f"A scheduled Dependabot run of {ecosystem} in {directory} passed; the canary read "
+            f"it in {context.run_url}. Closing."
+        )
+        actions += close_matching(re.compile(re.escape(title)), context.open_issues, comment, at)
+    return actions
+
+
+def dependabot_failed_body(ecosystem: str, directory: str, run_id: str, run_url: str) -> str:
+    """The failed run is linked by the report's own run URL with that run's id in its place."""
+    failed_run = f"{run_url.partition('/actions/runs/')[0]}/actions/runs/{run_id}"
+    return (
+        f"The latest scheduled Dependabot run for {ecosystem} in {directory} failed: {failed_run}. "
+        "Nothing else reports a failed Dependabot run, so updates there may have stopped. Read "
+        "that run's log, then fix the cause. This issue closes by itself when a later scheduled "
+        f"run of {ecosystem} in {directory} passes; if it is closed by hand before that, it is "
+        "filed again by the next canary run. It is not commented on again."
+    )
+
+
+def dependabot_entries(
+    value: str, pattern: re.Pattern[str], argument: str
+) -> list[re.Match[str]] | None:
+    """The entries of one output, separated by single spaces, each fully matching the pattern,
+    at most `DEPENDABOT_MAX_ENTRIES` of them and none for the same key twice; otherwise an
+    `::error::` and None."""
+    if not value:
+        return []
+    parts = value.split(" ")
+    found = [match for part in parts if (match := pattern.fullmatch(part)) is not None]
+    keys = {(match["ecosystem"], match["directory"]) for match in found}
+    if len(found) != len(parts) or len(parts) > DEPENDABOT_MAX_ENTRIES or len(keys) != len(found):
+        print(f"::error::{argument} is malformed, so nothing is planned for its job: {value!r}",
+              file=sys.stderr)  # fmt: skip
+        return None
+    return found
+
+
+def dependabot_keys(failed: str, passed: str) -> DependabotKeys | None:
+    """The Dependabot job's `failed` and `passed` outputs, checked again: the shapes the script
+    writes, no key in both. Anything else is an `::error::` and None, so this plan files nothing
+    and the job fails. Read only when the job succeeded: otherwise they mean nothing."""
+    failed_entries = dependabot_entries(failed, DEPENDABOT_FAILED_ENTRY, "--dependabot-failed")
+    passed_entries = dependabot_entries(passed, DEPENDABOT_PASSED_ENTRY, "--dependabot-passed")
+    if failed_entries is None or passed_entries is None:
+        return None
+    failed_keys = tuple(((m["ecosystem"], m["directory"]), m["run"]) for m in failed_entries)
+    passed_keys = tuple((m["ecosystem"], m["directory"]) for m in passed_entries)
+    both = sorted({key for key, _ in failed_keys} & set(passed_keys))
+    if both:
+        named = ", ".join(f"{ecosystem}:{directory}" for ecosystem, directory in both)
+        print(f"::error::--dependabot-failed and --dependabot-passed both name {named}, so "
+              "nothing is planned for its job", file=sys.stderr)  # fmt: skip
+        return None
+    return DependabotKeys(failed_keys, passed_keys)
 
 
 def plan_leg(result: LegResult, context: Context) -> list[Action]:
@@ -772,8 +911,17 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
     changed = files_changed(args.upstream_files_changed)
     watch_at = answer_time(args.upstream_watch_at, "--upstream-watch-at", upstream_watch, now)
     files_at = answer_time(args.upstream_files_at, "--upstream-files-at", upstream_files, now)
-    unusable = (upstream_watch == "success" and watch_at is None) or (
-        upstream_files == "success" and files_at is None
+    dependabot = job_result(args.dependabot_runs, "--dependabot-runs")
+    dependabot_at = answer_time(args.dependabot_at, "--dependabot-at", dependabot, now)
+    answer = (
+        dependabot_keys(args.dependabot_failed, args.dependabot_passed)
+        if dependabot == "success"
+        else DependabotKeys()
+    )
+    unusable = (
+        (upstream_watch == "success" and watch_at is None)
+        or (upstream_files == "success" and files_at is None)
+        or (dependabot == "success" and (dependabot_at is None or answer is None))
     )
     loaded = admissible(load_results(Path(args.results_dir)), expected, attempt, now)
     for result in loaded.results:
@@ -781,13 +929,14 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
     if (
         upstream_watch not in {"success", "failure", "cancelled"}
         and upstream_files == "skipped"
+        and dependabot == "skipped"
         and not loaded.results
         and not loaded.rejected
         and all(value not in {"success", "failure"} for value in job_results.values())
     ):
         report_line(
-            "no leg ran, the watch did not decide and the upstream files were not compared;"
-            " nothing to report"
+            "no leg ran, the watch did not decide, the upstream files were not compared and "
+            "Dependabot's runs were not checked; nothing to report"
         )
         return 0 if changed is not None else 1
     context = Context(
@@ -802,6 +951,9 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
         files_changed=changed,
         watch_at=watch_at,
         files_at=files_at,
+        dependabot=dependabot,
+        dependabot_keys=answer,
+        dependabot_at=dependabot_at,
     )
     actions = plan(loaded.results, context)
     failures = execute(actions, gh)
@@ -916,6 +1068,20 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     summary.add_argument(
         "--upstream-files-at", default="", help="needs.upstream-files.outputs.at, or empty"
+    )
+    summary.add_argument("--dependabot-runs", required=True, help="needs.dependabot-runs.result")
+    summary.add_argument(
+        "--dependabot-failed",
+        default="",
+        help="needs.dependabot-runs.outputs.failed: `ecosystem:directory=run_id` entries, or empty",
+    )
+    summary.add_argument(
+        "--dependabot-passed",
+        default="",
+        help="needs.dependabot-runs.outputs.passed: `ecosystem:directory` entries, or empty",
+    )
+    summary.add_argument(
+        "--dependabot-at", default="", help="needs.dependabot-runs.outputs.at, or empty"
     )
     return parser.parse_args(argv)
 

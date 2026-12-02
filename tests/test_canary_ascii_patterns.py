@@ -206,6 +206,8 @@ def report_argv(*, run_url: str = RUN_URL, versions: Sequence[str] = ("1.7.29",)
         "skipped",
         "--upstream-files-changed",
         "",
+        "--dependabot-runs",
+        "skipped",
     ]
 
 
