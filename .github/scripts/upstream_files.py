@@ -384,8 +384,8 @@ class Registry:
             fail(f"the {package} {version} manifest names no tarball")
         if url != tarball_url(package, version):
             fail(
-                f"the tarball URL of {package} {version} is not https on {REGISTRY_HOST}, the"
-                " registry's own URL for that package and version"
+                f"the tarball URL of {package} {version} is not the registry's own https URL"
+                " for that package and version"
             )
         return url, fields.get("integrity")
 

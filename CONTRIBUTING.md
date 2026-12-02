@@ -176,8 +176,8 @@ is open on `main`, and that run's summary holds the diff. Then:
    on the weekly canary and on days Better Auth publishes, so the issue closes at the next such
    run after the merge, or when the canary is dispatched by hand on `main`.
 
-Closing the issue by hand does not stop it: the next run that compares the files files it again
-until the baseline is recorded.
+Closing the issue by hand does not stop it: the next run that compares opens it again, until the
+baseline is recorded.
 
 A change on `beta` files no issue: it is in the run's summary, for when you want to know what is
 coming, and a `beta` that cannot be compared is a warning and a line in the summary, nothing more.
@@ -187,10 +187,10 @@ its time limit), its own issue says so, and the job's error names the cause.
 A built Better Auth file newly cited in a document, in `src/` or in a test fails
 `tests/test_upstream_watch_list.py` until it has a line in `.github/scripts/upstream_watch_list.py`,
 watched or excluded, with its reason. A newly watched file changes what the baseline must hold, so
-record the baseline again in the same pull request, with no tag names: a baseline that lacks the
-new file cannot be rewritten in part, and `baseline latest` against one is refused and leaves the
-file as it was. That records every tag as it resolves now. If the baseline's
-diff then shows a tag at a newer version, recording it says that release was seen, so read it first
+record the baseline again in the same pull request, with no tag names. A baseline that lacks the
+new file cannot be rewritten in part: `baseline latest` against one is refused and leaves the file
+as it was. With no tag names every tag is recorded as it resolves now, and the command prints each
+one that moved. Recording a tag that moved says that release was seen, so read it first
 (`diff --from <recorded> --to <new>`) and do step 2 for it.
 
 ## How a release happens
