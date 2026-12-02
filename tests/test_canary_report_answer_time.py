@@ -225,7 +225,7 @@ def test_a_success_with_an_unusable_time_plans_nothing_for_its_job_and_the_rest_
     assert code == 1
     (error,) = errors(capsys)
     assert place.argument in error
-    assert repr(value) in error
+    assert error.endswith(f"job: {value!r}"), "the quoted value comes last, after a space"
     assert sorted(numbers(gh.of("close"))) == sorted(["95", str(place.other_number)]), (
         "the leg's close and the other job's close are kept; this job's own issue is not closed"
     )
