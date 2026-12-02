@@ -16,7 +16,7 @@ from types import ModuleType
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github" / "scripts"
-SIBLINGS = ("canary_tags", "canary_results")
+SIBLINGS = ("canary_tags", "canary_results", "upstream_release_watch")
 """The modules other scripts import, in dependency order: each imports only those before it."""
 
 

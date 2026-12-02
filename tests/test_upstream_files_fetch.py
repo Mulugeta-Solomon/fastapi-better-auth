@@ -1,0 +1,363 @@
+"""The upstream-files script's limits: what it reads from the registry, and how.
+
+`.github/scripts/upstream_files.py` reads npm tarballs into memory and hashes a few members. A
+tarball is upstream's bytes, so every way in is bounded: https on the registry's own host only, no
+redirect followed, a timeout and three attempts per request, a cap on the compressed bytes and on
+what they inflate to, the registry's `dist.integrity` checked before anything is opened, members
+read only by exact name and only as regular files, a cap on a member's size, and nothing ever
+written to disk. Each limit has a test here; the `check` tests use the same functions through a
+fake registry.
+"""
+
+from __future__ import annotations
+
+import gzip
+import io
+import tarfile
+import urllib.error
+import urllib.request
+from collections.abc import Sequence
+from typing import Any
+
+import pytest
+
+from tests.upstream_files_support import integrity, load, tgz
+
+URL = "https://registry.npmjs.org/better-auth/-/better-auth-1.7.29.tgz"
+PATH = "dist/cookies/index.mjs"
+
+
+@pytest.fixture(scope="module")
+def script() -> Any:
+    return load()
+
+
+def refused(capsys: pytest.CaptureFixture[str], exited: pytest.ExceptionInfo[SystemExit]) -> str:
+    assert exited.value.code == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("::error::")
+    return captured.err
+
+
+# --- https on the registry's own host --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://registry.npmjs.org/better-auth",
+        "https://registry.npmjs.org.example.com/better-auth",
+        "https://example.com/better-auth/-/better-auth-1.7.29.tgz",
+        "https://user@registry.npmjs.org/better-auth",
+        "https://registry.npmjs.org:8443/better-auth",
+        "file:///etc/passwd",
+        "registry.npmjs.org/better-auth",
+    ],
+    ids=["http", "suffix-host", "other-host", "userinfo", "other-port", "file", "no-scheme"],
+)
+def test_only_https_on_the_registry_host_is_read(
+    script: Any, capsys: pytest.CaptureFixture[str], url: str
+) -> None:
+    with pytest.raises(SystemExit) as exited:
+        script.registry_url(url)
+
+    assert "registry" in refused(capsys, exited)
+
+
+def test_the_registry_itself_is_accepted(script: Any) -> None:
+    assert script.registry_url(URL) == URL
+    assert script.REGISTRY_HOST == "registry.npmjs.org"
+
+
+# --- requests: client name, timeout, attempts, size, redirects ---------------------------------
+
+
+class Opener:
+    """Stands in for urllib's opener: each `open` takes the next outcome."""
+
+    def __init__(self, outcomes: Sequence[bytes | BaseException]) -> None:
+        self.outcomes = list(outcomes)
+        self.seen: list[tuple[urllib.request.Request, float]] = []
+
+    def open(self, request: urllib.request.Request, timeout: float) -> io.BytesIO:
+        self.seen.append((request, timeout))
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return io.BytesIO(outcome)
+
+
+def test_a_request_names_a_generic_client_and_carries_a_timeout(script: Any) -> None:
+    opener = Opener([b"payload"])
+
+    assert script.fetch_bytes(URL, 100, opener=opener, sleep=lambda _: None) == b"payload"
+
+    ((request, timeout),) = opener.seen
+    agent = request.get_header("User-agent")
+    assert agent == script.USER_AGENT
+    for named in ("fastapi", "bridge", "better", "sora", "@", "mulugeta"):
+        assert named not in agent.lower(), named
+    assert timeout == script.TIMEOUT
+    assert 0 < script.TIMEOUT <= 60
+
+
+def test_a_request_is_attempted_three_times_then_fails_loudly(
+    script: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    opener = Opener([urllib.error.URLError("down")] * 3)
+    slept: list[float] = []
+
+    with pytest.raises(SystemExit) as exited:
+        script.fetch_bytes(URL, 100, opener=opener, sleep=slept.append)
+
+    assert script.ATTEMPTS == 3
+    assert len(opener.seen) == 3
+    assert len(slept) == 2
+    assert "3 attempts" in refused(capsys, exited)
+
+
+def test_a_timeout_is_retried_like_any_other_failure(script: Any) -> None:
+    opener = Opener([TimeoutError("slow"), b"payload"])
+
+    assert script.fetch_bytes(URL, 100, opener=opener, sleep=lambda _: None) == b"payload"
+    assert len(opener.seen) == 2
+
+
+def test_a_body_over_the_cap_is_refused_and_not_retried(
+    script: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    opener = Opener([b"x" * 101, b"x" * 101, b"x" * 101])
+
+    with pytest.raises(SystemExit) as exited:
+        script.fetch_bytes(URL, 100, opener=opener, sleep=lambda _: None)
+
+    assert "cap of 100 bytes" in refused(capsys, exited)
+    assert len(opener.seen) == 1
+
+
+def test_a_request_off_the_registry_is_never_made(
+    script: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    opener = Opener([b"payload"])
+
+    with pytest.raises(SystemExit) as exited:
+        script.fetch_bytes(
+            "https://example.com/x.tgz", 100, opener=opener, sleep=lambda _: None
+        )
+
+    refused(capsys, exited)
+    assert opener.seen == []
+
+
+def test_the_default_opener_follows_no_redirect(script: Any) -> None:
+    """urllib follows a 30x to any host by default; the script's opener refuses every one, so a
+    redirect is a failed attempt rather than a read from another host."""
+    handlers = [h for h in script.OPENER.handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
+    assert len(handlers) == 1
+    request = urllib.request.Request(URL)
+
+    assert handlers[0].redirect_request(request, None, 302, "Found", {}, "https://example.com/") is None
+
+
+# --- the tarball: integrity, compressed and inflated size --------------------------------------
+
+
+def serve(data: bytes) -> Any:
+    return lambda url, cap: data
+
+
+def test_a_tarball_that_matches_its_integrity_is_inflated(script: Any) -> None:
+    data = tgz({f"package/{PATH}": b"cookie"})
+
+    raw = script.tarball(serve(data), URL, integrity(data))
+
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
+        assert archive.getnames() == [f"package/{PATH}"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        None,
+        "sha1-" + "A" * 27 + "=",
+        "sha512-not base64!",
+        "sha512-" + "A" * 24,
+        "sha256-" + "A" * 43 + "=",
+    ],
+    ids=["empty", "missing", "sha1", "not-base64", "short-digest", "sha256"],
+)
+def test_an_integrity_value_that_is_not_one_sha512_is_refused(
+    script: Any, capsys: pytest.CaptureFixture[str], value: object
+) -> None:
+    data = tgz({f"package/{PATH}": b"cookie"})
+
+    with pytest.raises(SystemExit) as exited:
+        script.tarball(serve(data), URL, value)
+
+    assert "integrity" in refused(capsys, exited)
+
+
+def test_a_tarball_whose_bytes_differ_from_its_integrity_is_refused(
+    script: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = tgz({f"package/{PATH}": b"cookie"})
+    other = tgz({f"package/{PATH}": b"another cookie"})
+
+    with pytest.raises(SystemExit) as exited:
+        script.tarball(serve(other), URL, integrity(data))
+
+    assert "does not match its integrity" in refused(capsys, exited)
+
+
+def test_a_tarball_over_the_compressed_cap_is_refused(
+    script: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Checked again after the fetch, so a fetch that ignored its cap is still caught."""
+    data = tgz({f"package/{PATH}": b"cookie" * 100})
+    monkeypatch.setattr(script, "MAX_TARBALL_BYTES", len(data) - 1)
+
+    with pytest.raises(SystemExit) as exited:
+        script.tarball(serve(data), URL, integrity(data))
+
+    assert "cap" in refused(capsys, exited)
+
+
+def test_the_fetch_is_asked_for_no_more_than_the_compressed_cap(script: Any) -> None:
+    data = tgz({f"package/{PATH}": b"cookie"})
+    asked: list[int] = []
+
+    def fetch(url: str, cap: int) -> bytes:
+        asked.append(cap)
+        return data
+
+    script.tarball(fetch, URL, integrity(data))
+
+    assert asked == [script.MAX_TARBALL_BYTES]
+
+
+def test_a_tarball_that_inflates_past_the_cap_is_refused(
+    script: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tgz({f"package/{PATH}": b"\0" * 200_000})
+    monkeypatch.setattr(script, "MAX_UNPACKED_BYTES", 100_000)
+
+    with pytest.raises(SystemExit) as exited:
+        script.tarball(serve(data), URL, integrity(data))
+
+    assert "inflates past" in refused(capsys, exited)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        gzip.compress(b"not a tar at all")[:-6],
+        b"plain bytes, not gzip",
+        gzip.compress(b"a") + gzip.compress(b"b"),
+    ],
+    ids=["truncated", "not-gzip", "two-members"],
+)
+def test_a_tarball_that_is_not_one_whole_gzip_stream_is_refused(
+    script: Any, capsys: pytest.CaptureFixture[str], data: bytes
+) -> None:
+    with pytest.raises(SystemExit) as exited:
+        script.tarball(serve(data), URL, integrity(data))
+
+    assert "gzip" in refused(capsys, exited)
+
+
+# --- members: exact names, regular files, a size cap ---------------------------------------------
+
+
+def raw_tar(members: dict[str, Any]) -> bytes:
+    return gzip.decompress(tgz(members))
+
+
+def test_a_watched_member_is_read_by_its_exact_name(script: Any) -> None:
+    raw = raw_tar({f"package/{PATH}": b"cookie", "package/dist/other.js": b"other"})
+
+    assert script.members(raw, [PATH, "dist/absent.js"]) == {
+        PATH: b"cookie",
+        "dist/absent.js": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "name",
+    [f"./package/{PATH}", f"package//{PATH}", f"Package/{PATH}", f"other/{PATH}", PATH],
+    ids=["dot-slash", "double-slash", "case", "other-root", "no-root"],
+)
+def test_a_member_under_any_other_name_is_not_read(script: Any, name: str) -> None:
+    raw = raw_tar({name: b"cookie"})
+
+    assert script.members(raw, [PATH]) == {PATH: None}
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hardlink", "dir", "fifo"])
+def test_a_watched_name_that_is_not_a_regular_file_is_refused(
+    script: Any, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    raw = raw_tar({"package/dist/real.js": b"real", f"package/{PATH}": (kind, "dist/real.js")})
+
+    with pytest.raises(SystemExit) as exited:
+        script.members(raw, [PATH])
+
+    err = refused(capsys, exited)
+    assert "not a regular file" in err
+    assert PATH in err
+
+
+def test_a_watched_name_that_appears_twice_is_refused(
+    script: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:") as archive:
+        for content in (b"first", b"second"):
+            info = tarfile.TarInfo(f"package/{PATH}")
+            info.size = len(content)
+            archive.addfile(info, io.BytesIO(content))
+
+    with pytest.raises(SystemExit) as exited:
+        script.members(buffer.getvalue(), [PATH])
+
+    assert "more than once" in refused(capsys, exited)
+
+
+def test_a_member_over_the_size_cap_is_refused_before_it_is_read(
+    script: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = raw_tar({f"package/{PATH}": b"x" * 1001})
+    monkeypatch.setattr(script, "MAX_MEMBER_BYTES", 1000)
+
+    with pytest.raises(SystemExit) as exited:
+        script.members(raw, [PATH])
+
+    err = refused(capsys, exited)
+    assert "cap of 1000 bytes" in err
+    assert PATH in err
+
+
+def test_a_tar_that_cannot_be_read_is_refused(
+    script: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exited:
+        script.members(b"\x01" * 1024, [PATH])
+
+    assert "tar" in refused(capsys, exited)
+
+
+def test_members_never_extract_to_disk(
+    script: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """Reading goes through `extractfile` into memory; every call that writes a file fails."""
+
+    def refuse(*_: object, **__: object) -> None:
+        raise AssertionError("a tar member was extracted to disk")
+
+    for name in ("extract", "extractall", "makefile", "makelink", "makedir"):
+        monkeypatch.setattr(tarfile.TarFile, name, refuse)
+    monkeypatch.chdir(tmp_path)
+
+    assert script.members(raw_tar({f"package/{PATH}": b"cookie"}), [PATH]) == {PATH: b"cookie"}
+    assert list(tmp_path.iterdir()) == []
