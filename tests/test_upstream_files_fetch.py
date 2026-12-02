@@ -157,6 +157,44 @@ def test_a_timeout_is_retried_like_any_other_failure(script: Any) -> None:
     assert len(opener.seen) == 2
 
 
+def test_an_incomplete_read_is_retried(script: Any) -> None:
+    opener = Opener([http.client.IncompleteRead(b"par", 10), b"payload"])
+
+    assert script.fetch_bytes(URL, 100, opener=opener, sleep=no_sleep) == b"payload"
+    assert len(opener.seen) == 2
+
+
+def test_an_http_503_is_retried(script: Any) -> None:
+    unavailable = urllib.error.HTTPError(
+        URL, 503, "Service Unavailable", http.client.HTTPMessage(), None
+    )
+    opener = Opener([unavailable, b"payload"])
+
+    assert script.fetch_bytes(URL, 100, opener=opener, sleep=no_sleep) == b"payload"
+    assert len(opener.seen) == 2
+
+
+def test_three_404s_fail_and_name_the_status(
+    script: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = urllib.error.HTTPError(URL, 404, "Not Found", http.client.HTTPMessage(), None)
+    opener = Opener([missing] * 3)
+
+    with pytest.raises(SystemExit) as exited:
+        script.fetch_bytes(URL, 100, opener=opener, sleep=no_sleep)
+
+    err = refused(capsys, exited)
+    assert "HTTP 404" in err
+    assert "3 attempts" in err
+    assert len(opener.seen) == 3
+
+
+def test_a_body_of_exactly_the_cap_is_read(script: Any) -> None:
+    opener = Opener([b"x" * 100])
+
+    assert script.fetch_bytes(URL, 100, opener=opener, sleep=no_sleep) == b"x" * 100
+
+
 def test_a_body_over_the_cap_is_refused_and_not_retried(
     script: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -263,6 +301,25 @@ def test_a_tarball_over_the_compressed_cap_is_refused(
         script.tarball(serve(data), URL, integrity(data))
 
     assert "cap" in refused(capsys, exited)
+
+
+def test_a_tarball_of_exactly_the_compressed_cap_is_read(
+    script: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tgz({f"package/{PATH}": b"cookie" * 100})
+    monkeypatch.setattr(script, "MAX_TARBALL_BYTES", len(data))
+
+    raw = script.tarball(serve(data), URL, integrity(data))
+
+    assert script.members(raw, [PATH]) == {PATH: b"cookie" * 100}
+
+
+def test_an_inflate_of_exactly_the_unpacked_cap_is_read(
+    script: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(script, "MAX_UNPACKED_BYTES", 100_000)
+
+    assert script.inflate(gzip.compress(b"\0" * 100_000), URL) == b"\0" * 100_000
 
 
 def test_the_fetch_is_asked_for_no_more_than_the_compressed_cap(script: Any) -> None:
@@ -436,6 +493,15 @@ def test_a_watched_name_that_appears_twice_is_refused(
         script.members(buffer.getvalue(), [PATH])
 
     assert "more than once" in refused(capsys, exited)
+
+
+def test_a_member_of_exactly_the_size_cap_is_read(
+    script: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = raw_tar({f"package/{PATH}": b"x" * 1000})
+    monkeypatch.setattr(script, "MAX_MEMBER_BYTES", 1000)
+
+    assert script.members(raw, [PATH]) == {PATH: b"x" * 1000}
 
 
 def test_a_member_over_the_size_cap_is_refused_before_it_is_read(
