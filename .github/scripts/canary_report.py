@@ -244,7 +244,7 @@ def close_matching(
     pattern: re.Pattern[str],
     open_issues: Sequence[OpenIssue],
     comment: str,
-    evidence: dt.datetime | None = None,
+    evidence: dt.datetime,
 ) -> list[Action]:
     """Close every open issue whose title the pattern matches and that was last updated strictly
     before the evidence: nothing is closed on a result older than the issue (the watch's, the file
@@ -252,7 +252,7 @@ def close_matching(
     return [
         Close(candidate.number, comment)
         for candidate in sorted(open_issues, key=lambda issue: issue.number)
-        if pattern.fullmatch(candidate.title) and (evidence is None or candidate.updated < evidence)
+        if pattern.fullmatch(candidate.title) and candidate.updated < evidence
     ]
 
 
@@ -486,6 +486,17 @@ def missing_legs(lane: str, results: Sequence[LegResult], context: Context) -> l
     return [version for version in context.expected if version not in covered]
 
 
+def newest_covering(
+    lane: str, results: Sequence[LegResult], context: Context
+) -> dt.datetime | None:
+    """When the lane's newest covering result was recorded: the evidence a green lane closes on.
+
+    After "Re-run failed jobs" a re-run leg's fresh pass is newer than the issue the first attempt
+    filed, so it closes; a report re-run alone carries only old results, so it closes nothing
+    newer than them. None when the lane has no covering result."""
+    return max((r.recorded for r in results if r.lane == lane and context.covers(r)), default=None)
+
+
 def carried_legs(lane: str, results: Sequence[LegResult], context: Context) -> list[str]:
     """Expected versions this lane covers only with a pass from an earlier attempt.
 
@@ -528,7 +539,10 @@ def plan_coverage(lane: str, results: Sequence[LegResult], context: Context) -> 
     named = ", ".join(f"better-auth@{version}" for version in missing)
     if job == "success" and not missing:
         comment = f"Every {LANE_NAMES[lane]} leg recorded its result in {context.run_url}."
-        return close_matching(re.compile(re.escape(title)), context.open_issues, comment)
+        newest = newest_covering(lane, results, context)
+        if newest is None:
+            return []
+        return close_matching(re.compile(re.escape(title)), context.open_issues, comment, newest)
     if job == "success":
         body = (
             f"The {LANE_NAMES[lane]} lane reported success, yet these legs left no usable "
