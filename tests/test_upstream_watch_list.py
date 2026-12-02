@@ -9,9 +9,11 @@ network.
 
 from __future__ import annotations
 
+import json
 import pathlib
 import re
 from collections.abc import Iterator, Mapping
+from typing import Any
 
 import pytest
 
@@ -124,6 +126,58 @@ def test_better_call_is_never_downloaded() -> None:
     assert "better-call" not in watched()
     assert module.ROOT_PACKAGE == "better-auth"
     assert module.ROOT_PACKAGE in watched()
+
+
+# --- the committed baseline -------------------------------------------------------------------
+
+BASELINE = ROOT / ".github" / "upstream-baseline.json"
+PLAUSIBLE = re.compile(r"(?:1|2)\.\d{1,2}\.\d{1,3}(?:-(?:alpha|beta|rc)\.\d{1,3})?")
+
+
+def committed() -> dict[str, Any]:
+    data: dict[str, Any] = json.loads(BASELINE.read_text(encoding="utf-8"))
+    return data
+
+
+def test_the_committed_baseline_holds_exactly_the_swept_tags_and_the_watched_paths() -> None:
+    tags = load_script_module("canary_tags").DIST_TAGS
+    data = committed()
+
+    assert set(data) == {"note", "tags"}
+    assert set(data["tags"]) == set(tags)
+    for tag, entry in data["tags"].items():
+        assert set(entry) == {"version", "better-call", "files"}, tag
+        assert {package: set(paths) for package, paths in entry["files"].items()} == {
+            package: set(paths) for package, paths in watched().items()
+        }, tag
+
+
+def test_every_recorded_hash_is_a_sha256_or_null_and_every_version_plausible() -> None:
+    for tag, entry in committed()["tags"].items():
+        assert PLAUSIBLE.fullmatch(entry["version"]), tag
+        assert PLAUSIBLE.fullmatch(entry["better-call"]), tag
+        for package, paths in entry["files"].items():
+            for path, value in paths.items():
+                assert value is None or re.fullmatch(r"[0-9a-f]{64}", value), (tag, package, path)
+
+
+def test_every_watched_path_was_seen_on_at_least_one_tag() -> None:
+    """A path filed under the wrong package would be null everywhere, and so never watched."""
+    entries = committed()["tags"].values()
+
+    for package, paths in watched().items():
+        for path in paths:
+            assert any(entry["files"][package][path] for entry in entries), (package, path)
+
+
+def test_the_committed_baseline_is_in_the_form_only_the_script_writes() -> None:
+    """Read and rendered back by the script byte for byte: no hand edit, no CRLF, one newline."""
+    script = load_script_module("upstream_files")
+    data = BASELINE.read_bytes()
+
+    assert script.render_baseline(script.load_baseline(BASELINE)) == data
+    assert b"\r" not in data
+    assert "last seen" in committed()["note"]
 
 
 @pytest.mark.parametrize("mapping", ["WATCHED", "EXCLUDED"])
