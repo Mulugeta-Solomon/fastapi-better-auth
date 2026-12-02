@@ -72,7 +72,8 @@ def baseline(script: Any, tmp_path: pathlib.Path, workflow: Workflow) -> pathlib
 
 def later(*releases: Release, **tags: str) -> FakeRegistry:
     """The registry later on: every recorded release and these, with some tags moved."""
-    moved = {**TAGS_RECORDED, **{tag.replace("_", "-"): v for tag, v in tags.items()}}
+    names = {"latest": "latest", "beta": "beta", "release_1_6": "release-1.6"}
+    moved = {**TAGS_RECORDED, **{names[tag]: version for tag, version in tags.items()}}
     return build([*recorded_releases(), *releases], moved)
 
 
@@ -353,7 +354,7 @@ def test_content_with_long_backtick_runs_cannot_close_its_fence(
     assert len(blocks) == 1
     start, end, length = blocks[0]
     lines = summary.splitlines()
-    assert length > 11
+    assert length == 11, "one longer than the longest run planted, ten"
     assert end < len(lines), "the block never closed"
     assert lines[end] == "`" * length
     inside = "\n".join(lines[start + 1 : end])
@@ -461,7 +462,9 @@ def test_a_report_over_the_total_cap_is_cut_and_says_so(
     assert "not shown" in summary
     assert "python .github/scripts/upstream_files.py diff --tag latest" in summary
     assert f"{sum(len(p) for p in watched().values())} watched files changed" in out
-    for start, end, _ in fences(summary):
+    blocks = fences(summary)
+    assert blocks
+    for _, end, _ in blocks:
         assert end < len(summary.splitlines()), "a block was left open"
 
 

@@ -2,32 +2,56 @@
 
 The library reads Better Auth's internals, and its documents cite the built files that behaviour
 was read from. The canary's live tests catch a change that breaks a tested behaviour; this script
-catches a change to one of those files, tested or not. It hashes each watched file
-(`upstream_watch_list.WATCHED`) at the version each swept dist-tag points at, and compares the
-hashes with `.github/upstream-baseline.json`.
+catches a change to one of those files, tested or not. For each dist-tag the canary sweeps
+(`canary_tags.DIST_TAGS`) it hashes every watched file (`upstream_watch_list.WATCHED`) at the
+version the tag points at, and compares the hashes with `.github/upstream-baseline.json`.
+
+- `check` is what the canary runs. A change is reported, never a failure: the run's summary holds
+  each changed file's diff, and the `changed` (released tags) and `changed-prerelease` step
+  outputs name each tag that changed, as `tag=version`. It exits 1 only when it cannot answer:
+  a watch that fails quietly reads as "nothing changed" forever.
+- `baseline` rewrites the baseline at the versions the tags point at now: how a maintainer says
+  "seen". It is the only writer of that file.
+- `diff` prints whole diffs to a terminal, and refuses to run in GitHub Actions.
+
+Tarballs are upstream's bytes. They are read into memory over https from the registry's own
+host, within caps, checked against the registry's `dist.integrity` before they are opened, and
+never written to disk; members are read only by exact name and only as regular files. No byte of
+them reaches stdout or a step output, where a line that begins `::` is a command to the runner:
+stdout carries tags, versions held to a pattern, paths from the watch list, counts and states.
 
 Standard library only: the canary runs it with the runner's python3.
 """
 
 from __future__ import annotations
 
+import argparse
 import base64
 import binascii
+import difflib
 import hashlib
 import hmac
 import http.client
 import io
+import json
+import os
 import re
+import sys
 import tarfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
-from collections.abc import Callable, Iterable
-from typing import Any, Protocol
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol, cast
 
-from upstream_release_watch import fail
+from canary_results import VERSION as EXACT_VERSION
+from canary_tags import DIST_TAGS, is_prerelease
+from upstream_release_watch import VERSION, emit_output, fail
+from upstream_watch_list import PINNED_PEER, ROOT_PACKAGE, WATCHED
 
 REGISTRY_HOST = "registry.npmjs.org"
 REGISTRY = f"https://{REGISTRY_HOST}"
@@ -37,18 +61,42 @@ TIMEOUT = 30.0
 """Seconds per attempt, as the upstream watch has."""
 ATTEMPTS = 3
 MAX_PACKUMENT_BYTES = 64 * 1024 * 1024
-MAX_TARBALL_BYTES = 16 * 1024 * 1024
+"""better-auth's whole packument was 10 MB on 2026-12-02."""
+MAX_TARBALL_BYTES = 8 * 1024 * 1024
 """Compressed bytes read per tarball."""
-MAX_UNPACKED_BYTES = 128 * 1024 * 1024
-"""What one tarball may inflate to, in memory."""
-MAX_MEMBER_BYTES = 4 * 1024 * 1024
+MAX_UNPACKED_BYTES = 32 * 1024 * 1024
+"""What one tarball may inflate to, in memory; better-auth 1.7.29 inflates to 2.5 MB."""
+MAX_MEMBER_BYTES = 2 * 1024 * 1024
+"""better-auth 1.7.29's largest member is 147 kB."""
+MAX_DIFF_LINES = 400
+MAX_DIFF_BYTES = 48 * 1024
+"""Per changed file in the summary. A line cap alone does not bound one enormous line."""
+MAX_SUMMARY_BYTES = 512 * 1024
+"""Everything this step writes to its summary. GitHub refuses a step's summary over 1 MiB."""
+NOTICE_RESERVE = 4 * 1024
+"""Kept free under the total cap for the notes that say which diffs were not shown."""
 ROOT_DIRECTORY = "package/"
 """npm packs every file under `package/`; a watched path is read only under that exact name."""
 INTEGRITY = re.compile(r"sha512-(?P<digest>[A-Za-z0-9+/]{86}==)")
+TARBALL_PATH = re.compile(r"/(?:@[a-z0-9-]+/)?[a-z0-9-]+/-/[a-z0-9-]+-[0-9A-Za-z.+-]+\.tgz")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+BASELINE = Path(__file__).resolve().parents[1] / "upstream-baseline.json"
+COMMAND = "python .github/scripts/upstream_files.py"
+NOTE = (
+    f"Written only by `{COMMAND} baseline`; never edit it by hand. For each dist-tag the canary"
+    " sweeps: the version the tag pointed at when this was recorded, the exact better-call"
+    " version that release declares, and the sha256 of each watched file, null where that"
+    " version has none. It means last seen, not last read: the documents cite lines read at the"
+    " versions they name, and recording a version here claims nobody read it. CONTRIBUTING.md"
+    " says when to record it."
+)
 
 Fetch = Callable[[str, int], bytes]
 """(url, cap) -> the body, at most `cap` bytes, or a loud failure."""
 Sleep = Callable[[float], None]
+Hashes = dict[str, dict[str, "str | None"]]
+"""package -> watched path -> sha256, or None where that version has no such file."""
+Contents = dict[str, dict[str, "bytes | None"]]
 
 
 class Opener(Protocol):
@@ -67,20 +115,23 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 OPENER: Opener = urllib.request.build_opener(_NoRedirect)
 
 
+# --- reading the registry ---------------------------------------------------------------------
+
+
 def registry_url(url: str) -> str:
     """The URL itself, when it is https on the registry's own host; otherwise a loud failure."""
     try:
         parts = urllib.parse.urlsplit(url)
         port = parts.port
     except ValueError:
-        fail(f"not a registry URL: {url[:200]!r}")
+        fail(f"refusing a URL that is not https on {REGISTRY_HOST}, the registry")
     if (
         parts.scheme != "https"
         or parts.hostname != REGISTRY_HOST
         or parts.netloc != REGISTRY_HOST
         or port is not None
     ):
-        fail(f"refusing a URL that is not https on {REGISTRY_HOST}, the registry: {url[:200]!r}")
+        fail(f"refusing a URL that is not https on {REGISTRY_HOST}, the registry")
     return url
 
 
@@ -107,11 +158,11 @@ def fetch_bytes(
             last_error = type(exc).__name__
         else:
             if len(body) > cap:
-                fail(f"{url[:200]!r} is larger than the cap of {cap} bytes")
+                fail(f"{url} is larger than the cap of {cap} bytes")
             return body
         if attempt < attempts:
             sleep(2.0 * attempt)
-    fail(f"{url[:200]!r} could not be read in {attempts} attempts: {last_error}")
+    fail(f"{url} could not be read in {attempts} attempts: {last_error}")
 
 
 def expected_digest(value: object) -> bytes:
@@ -136,13 +187,13 @@ def inflate(data: bytes, url: str) -> bytes:
     try:
         raw = inflater.decompress(data, MAX_UNPACKED_BYTES + 1)
     except zlib.error:
-        fail(f"{url[:200]!r} is not a gzip stream")
+        fail(f"{url} is not a gzip stream")
     if len(raw) > MAX_UNPACKED_BYTES or inflater.unconsumed_tail:
-        fail(f"{url[:200]!r} inflates past the cap of {MAX_UNPACKED_BYTES} bytes")
+        fail(f"{url} inflates past the cap of {MAX_UNPACKED_BYTES} bytes")
     if not inflater.eof:
-        fail(f"{url[:200]!r} is a truncated gzip stream")
+        fail(f"{url} is a truncated gzip stream")
     if inflater.unused_data:
-        fail(f"{url[:200]!r} carries data after its gzip stream")
+        fail(f"{url} carries data after its gzip stream")
     return raw
 
 
@@ -151,9 +202,9 @@ def tarball(fetch: Fetch, url: str, integrity: object) -> bytes:
     digest = expected_digest(integrity)
     data = fetch(registry_url(url), MAX_TARBALL_BYTES)
     if len(data) > MAX_TARBALL_BYTES:
-        fail(f"{url[:200]!r} is larger than the cap of {MAX_TARBALL_BYTES} bytes")
+        fail(f"{url} is larger than the cap of {MAX_TARBALL_BYTES} bytes")
     if not hmac.compare_digest(hashlib.sha512(data).digest(), digest):
-        fail(f"{url[:200]!r} does not match its integrity value")
+        fail(f"{url} does not match its integrity value")
     return inflate(data, url)
 
 
@@ -185,3 +236,451 @@ def members(raw: bytes, paths: Iterable[str]) -> dict[str, bytes | None]:
     except (tarfile.TarError, EOFError, OSError):
         fail("the tarball is not a readable tar archive")
     return found
+
+
+def plausible(version: object, what: str) -> str:
+    """A version that may go into a URL, an output or a summary: the watch's pattern, and exact.
+
+    The value is never echoed: it came from the registry."""
+    if not (
+        isinstance(version, str) and VERSION.fullmatch(version) and EXACT_VERSION.fullmatch(version)
+    ):
+        fail(f"{what} is not a plausible version")
+    return version
+
+
+def packument_url(package: str) -> str:
+    return f"{REGISTRY}/{package.replace('/', '%2f')}"
+
+
+@dataclass(frozen=True)
+class Release:
+    """One better-auth release as read: the declared better-call, and each watched file."""
+
+    version: str
+    peer: str
+    versions: dict[str, str]
+    """package -> the version of it that was read."""
+    contents: Contents
+
+    def hashes(self) -> Hashes:
+        return {
+            package: {
+                path: None if content is None else hashlib.sha256(content).hexdigest()
+                for path, content in paths.items()
+            }
+            for package, paths in self.contents.items()
+        }
+
+
+class Registry:
+    """The registry as this run sees it: each packument and release read once."""
+
+    def __init__(self, fetch: Fetch) -> None:
+        self.fetch = fetch
+        self.documents: dict[str, dict[str, object]] = {}
+        self.releases: dict[str, Release] = {}
+
+    def document(self, package: str) -> dict[str, object]:
+        if package not in self.documents:
+            data = self.fetch(registry_url(packument_url(package)), MAX_PACKUMENT_BYTES)
+            if len(data) > MAX_PACKUMENT_BYTES:
+                fail(f"the {package} packument is larger than the cap of {MAX_PACKUMENT_BYTES}")
+            try:
+                parsed: object = json.loads(data)
+            except ValueError:
+                fail(f"the {package} packument is not JSON")
+            if not isinstance(parsed, dict):
+                fail(f"the {package} packument is not a JSON object")
+            self.documents[package] = cast("dict[str, object]", parsed)
+        return self.documents[package]
+
+    def tagged(self, tag: str) -> str:
+        tags = self.document(ROOT_PACKAGE).get("dist-tags")
+        if not isinstance(tags, dict):
+            fail(f"the {ROOT_PACKAGE} packument carries no dist-tags object")
+        version = cast("dict[str, object]", tags).get(tag)
+        if not isinstance(version, str) or not version:
+            fail(f"the {ROOT_PACKAGE} packument's dist-tags carries no {tag} version")
+        return plausible(version, f"{ROOT_PACKAGE}'s dist-tags.{tag}")
+
+    def manifest(self, package: str, version: str) -> dict[str, object]:
+        versions = self.document(package).get("versions")
+        if not isinstance(versions, dict):
+            fail(f"the {package} packument carries no versions object")
+        manifest = cast("dict[str, object]", versions).get(version)
+        if not isinstance(manifest, dict):
+            fail(f"the {package} packument has no manifest for {version}")
+        return cast("dict[str, object]", manifest)
+
+    def release(self, version: str) -> Release:
+        if version not in self.releases:
+            self.releases[version] = self.read(version)
+        return self.releases[version]
+
+    def read(self, version: str) -> Release:
+        dependencies = self.manifest(ROOT_PACKAGE, version).get("dependencies")
+        if not isinstance(dependencies, dict):
+            fail(f"{ROOT_PACKAGE} {version} has no dependencies object")
+        declared = cast("dict[str, object]", dependencies)
+        peer = exact(declared, PINNED_PEER, version)
+        versions: dict[str, str] = {}
+        contents: Contents = {}
+        for package, paths in WATCHED.items():
+            at = version if package == ROOT_PACKAGE else exact(declared, package, version)
+            versions[package] = at
+            raw = tarball(self.fetch, *self.dist(package, at))
+            contents[package] = members(raw, sorted(paths))
+        return Release(version, peer, versions, contents)
+
+    def dist(self, package: str, version: str) -> tuple[str, object]:
+        dist = self.manifest(package, version).get("dist")
+        if not isinstance(dist, dict):
+            fail(f"the {package} {version} manifest has no dist object")
+        fields = cast("dict[str, object]", dist)
+        url = fields.get("tarball")
+        if not isinstance(url, str):
+            fail(f"the {package} {version} manifest names no tarball")
+        parts = urllib.parse.urlsplit(url)
+        if (
+            parts.scheme != "https"
+            or parts.netloc != REGISTRY_HOST
+            or parts.query
+            or parts.fragment
+            or not TARBALL_PATH.fullmatch(parts.path)
+        ):
+            fail(f"the tarball URL of {package} {version} is not https on {REGISTRY_HOST}")
+        return url, fields.get("integrity")
+
+
+def exact(declared: Mapping[str, object], package: str, version: str) -> str:
+    value = declared.get(package)
+    if not (isinstance(value, str) and EXACT_VERSION.fullmatch(value)):
+        fail(f"{ROOT_PACKAGE} {version} does not declare an exact version of {package}")
+    return value
+
+
+# --- the baseline -----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One swept tag as last seen."""
+
+    version: str
+    peer: str
+    files: Hashes
+
+
+def load_baseline(path: Path) -> dict[str, Entry]:
+    try:
+        text = path.read_bytes()
+    except FileNotFoundError:
+        fail(f"the baseline {path.name} is missing: record it with `{COMMAND} baseline`")
+    except OSError as exc:
+        fail(f"the baseline {path.name} cannot be read: {type(exc).__name__}")
+    try:
+        data: object = json.loads(text)
+    except ValueError:
+        fail(f"the baseline {path.name} is not JSON")
+    if not isinstance(data, dict):
+        fail(f"the baseline {path.name} is not a JSON object")
+    document = cast("dict[str, object]", data)
+    if set(document) != {"note", "tags"} or not isinstance(document["note"], str):
+        fail(f"the baseline holds the keys {sorted(document)!r}, not a note and tags")
+    tags = document["tags"]
+    if not isinstance(tags, dict) or set(cast("dict[str, object]", tags)) != set(DIST_TAGS):
+        named = sorted(cast("dict[str, object]", tags)) if isinstance(tags, dict) else []
+        fail(f"the baseline names the tags {named!r}, not the swept tags {sorted(DIST_TAGS)!r}")
+    entries = cast("dict[str, object]", tags)
+    return {tag: entry(tag, entries[tag]) for tag in DIST_TAGS}
+
+
+def entry(tag: str, raw: object) -> Entry:
+    if not isinstance(raw, dict):
+        fail(f"the baseline's {tag} entry is not an object")
+    fields = cast("dict[str, object]", raw)
+    if set(fields) != {"version", "better-call", "files"}:
+        fail(f"the baseline's {tag} entry holds other keys than version, better-call and files")
+    version = plausible(fields["version"], f"the baseline's {tag} version")
+    peer = fields["better-call"]
+    if not (isinstance(peer, str) and EXACT_VERSION.fullmatch(peer)):
+        fail(f"the baseline's {tag} better-call is not an exact version")
+    return Entry(version, peer, baseline_files(tag, fields["files"]))
+
+
+def baseline_files(tag: str, raw: object) -> Hashes:
+    if not isinstance(raw, dict) or set(cast("dict[str, object]", raw)) != set(WATCHED):
+        fail(f"the baseline's {tag} entry names other packages than the watch list")
+    files: Hashes = {}
+    for package, listed in cast("dict[str, object]", raw).items():
+        if not isinstance(listed, dict):
+            fail(f"the baseline's {tag} entry names other paths of {package} than the watch list")
+        hashes = cast("dict[str, object]", listed)
+        if set(hashes) != set(WATCHED[package]):
+            fail(f"the baseline's {tag} entry names other paths of {package} than the watch list")
+        for path, value in hashes.items():
+            if value is not None and not (isinstance(value, str) and SHA256.fullmatch(value)):
+                fail(f"the baseline's {tag} hash of {package} {path} is not a sha256 or null")
+        files[package] = cast("dict[str, str | None]", hashes)
+    return files
+
+
+def render_baseline(entries: Mapping[str, Entry]) -> bytes:
+    """Sorted keys, two-space indent, LF, one trailing newline: the same input, the same bytes."""
+    document = {
+        "note": NOTE,
+        "tags": {
+            tag: {"better-call": item.peer, "files": item.files, "version": item.version}
+            for tag, item in entries.items()
+        },
+    }
+    return (json.dumps(document, indent=2, sort_keys=True, ensure_ascii=True) + "\n").encode()
+
+
+def record_baseline(registry: Registry, path: Path, tags: Sequence[str]) -> int:
+    named = list(tags) or list(DIST_TAGS)
+    for tag in named:
+        if tag not in DIST_TAGS:
+            fail(f"{tag!r} is not a tag the canary sweeps: {', '.join(DIST_TAGS)}")
+    entries = {} if set(named) == set(DIST_TAGS) else load_baseline(path)
+    for tag in named:
+        release = registry.release(registry.tagged(tag))
+        entries[tag] = Entry(release.version, release.peer, release.hashes())
+        print(f"better-auth@{tag} = {release.version}, better-call {release.peer}")
+    data = render_baseline({tag: entries[tag] for tag in sorted(entries)})
+    if path.is_file() and path.read_bytes() == data:
+        print(f"{path.name} unchanged")
+        return 0
+    path.write_bytes(data)
+    print(f"{path.name} written")
+    return 0
+
+
+# --- comparing ----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Change:
+    kind: str
+    """changed, appeared or disappeared."""
+    package: str
+    path: str
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """One tag compared with its baseline entry."""
+
+    tag: str
+    recorded: Entry
+    before: Release
+    after: Release
+    changes: tuple[Change, ...]
+
+    @property
+    def moved(self) -> bool:
+        return self.after.version != self.recorded.version
+
+    @property
+    def peer_changed(self) -> bool:
+        return self.after.peer != self.recorded.peer
+
+    @property
+    def changed(self) -> bool:
+        return bool(self.changes) or self.peer_changed
+
+
+def differences(before: Hashes, after: Hashes) -> list[Change]:
+    found: list[Change] = []
+    for package, paths in WATCHED.items():
+        for path in sorted(paths):
+            old, new = before[package][path], after[package][path]
+            if old == new:
+                continue
+            kind = "appeared" if old is None else "disappeared" if new is None else "changed"
+            found.append(Change(kind, package, path))
+    return found
+
+
+def unmatched(recorded: Entry, release: Release) -> str:
+    """What of a release differs from its baseline entry, named from the watch list only."""
+    named = [f"{c.package} {c.path}" for c in differences(recorded.files, release.hashes())]
+    if release.peer != recorded.peer:
+        named.append(f"the declared better-call, recorded as {recorded.peer}")
+    return ", ".join(named)
+
+
+def compare(registry: Registry, tag: str, recorded: Entry) -> Outcome:
+    after = registry.release(registry.tagged(tag))
+    if after.version == recorded.version:
+        if mismatch := unmatched(recorded, after):
+            fail(
+                f"better-auth@{tag} is still {after.version}, yet differs from the baseline in"
+                f" {mismatch}: the registry serves other bytes for a recorded version, or the"
+                " baseline was edited by hand"
+            )
+        return Outcome(tag, recorded, after, after, ())
+    before = registry.release(recorded.version)
+    if mismatch := unmatched(recorded, before):
+        fail(
+            f"better-auth@{tag} moved from {recorded.version}, but {recorded.version} no longer"
+            f" matches the baseline in {mismatch}, so there is nothing recorded to diff from"
+        )
+    changes = differences(before.hashes(), after.hashes())
+    return Outcome(tag, recorded, before, after, tuple(changes))
+
+
+# --- reporting ----------------------------------------------------------------------------------
+
+
+def tag_lines(outcome: Outcome) -> list[str]:
+    """What stdout and the summary say of one tag: our strings only."""
+    label = f"better-auth@{outcome.tag}"
+    note = " (pre-release: information only)" if is_prerelease(outcome.tag) else ""
+    old, new = outcome.recorded.version, outcome.after.version
+    if not outcome.moved:
+        return [f"{label}: {new}, as recorded; unchanged{note}"]
+    moved = f"{label}: recorded {old}, now {new};"
+    if not outcome.changed:
+        peer = outcome.after.peer
+        return [f"{moved} no watched file changed, better-call {peer} as recorded{note}"]
+    count = len(outcome.changes)
+    files = "file" if count == 1 else "files"
+    lines = [f"{moved} {count} watched {files} changed{note}"]
+    lines += [f"- {c.kind}: {c.package} {c.path}" for c in outcome.changes]
+    if outcome.peer_changed:
+        lines.append(f"- better-call: {outcome.recorded.peer} -> {outcome.after.peer}")
+    return lines
+
+
+def decoded(content: bytes | None) -> list[str]:
+    """Upstream text as diff input, one entry per line, with no carriage return left in it."""
+    if content is None:
+        return []
+    text = content.decode("utf-8", errors="replace")
+    return [line.rstrip("\r\n") + "\n" for line in text.splitlines()]
+
+
+def unified(change: Change, before: Release, after: Release) -> list[str]:
+    def label(release: Release) -> str:
+        if release.contents[change.package][change.path] is None:
+            return "/dev/null"
+        return f"{change.package}@{release.versions[change.package]}/{change.path}"
+
+    lines = difflib.unified_diff(
+        decoded(before.contents[change.package][change.path]),
+        decoded(after.contents[change.package][change.path]),
+        fromfile=label(before),
+        tofile=label(after),
+    )
+    return [line if line.endswith("\n") else f"{line}\n" for line in lines]
+
+
+def fenced(text: str) -> str:
+    """A fence longer than any backtick run in the text, so the text cannot close it."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}diff\n{text}{fence}\n"
+
+
+def diff_block(outcome: Outcome, change: Change) -> str:
+    lines = unified(change, outcome.before, outcome.after)
+    text = "".join(lines[:MAX_DIFF_LINES])
+    cut = len(lines) > MAX_DIFF_LINES
+    data = text.encode()
+    if len(data) > MAX_DIFF_BYTES:
+        text = data[:MAX_DIFF_BYTES].decode("utf-8", errors="ignore").rstrip("\n") + "\n"
+        cut = True
+    heading = (
+        f"### better-auth@{outcome.tag}: {change.kind} {change.package} {change.path},"
+        f" {outcome.before.version} to {outcome.after.version}"
+    )
+    block = f"{heading}\n\n{fenced(text)}\n"
+    if cut:
+        command = (
+            f"{COMMAND} diff --tag {outcome.tag} --package {change.package} --path {change.path}"
+        )
+        block += (
+            f"This diff was cut to at most {MAX_DIFF_LINES} lines and {MAX_DIFF_BYTES} bytes;"
+            f" it has {len(lines)} lines. All of it: `{command}`\n\n"
+        )
+    return block
+
+
+def summary_text(outcomes: Sequence[Outcome], head: Sequence[str]) -> str:
+    """The head, then each diff while the total stays under the cap, then what was not shown."""
+    parts = ["## Upstream files this library reads\n\n", *(f"{line}\n" for line in head), "\n"]
+    used = sum(len(part.encode()) for part in parts)
+    budget = MAX_SUMMARY_BYTES - NOTICE_RESERVE
+    skipped: dict[str, int] = {}
+    for outcome in outcomes:
+        for change in outcome.changes:
+            block = diff_block(outcome, change)
+            size = len(block.encode())
+            if used + size > budget:
+                skipped[outcome.tag] = skipped.get(outcome.tag, 0) + 1
+                continue
+            parts.append(block)
+            used += size
+    for tag, count in skipped.items():
+        parts.append(
+            f"{count} diff{'' if count == 1 else 's'} of better-auth@{tag} not shown: this summary"
+            f" reached its cap of {MAX_SUMMARY_BYTES} bytes. All of them:"
+            f" `{COMMAND} diff --tag {tag}`\n\n"
+        )
+    return "".join(parts)
+
+
+def write_summary(text: str) -> None:
+    destination = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not destination:
+        return
+    with open(destination, "a", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+
+def run_check(registry: Registry, path: Path) -> int:
+    recorded = load_baseline(path)
+    outcomes = [compare(registry, tag, recorded[tag]) for tag in DIST_TAGS]
+    head = [line for outcome in outcomes for line in tag_lines(outcome)]
+    changed = [o for o in outcomes if o.changed]
+    released = [f"{o.tag}={o.after.version}" for o in changed if not is_prerelease(o.tag)]
+    upcoming = [f"{o.tag}={o.after.version}" for o in changed if is_prerelease(o.tag)]
+    head.append(
+        f"-> changed on a released tag: {' '.join(released)}"
+        if released
+        else "-> no change on a released tag"
+    )
+    for line in head:
+        print(line)
+    write_summary(summary_text(outcomes, head))
+    emit_output("changed", " ".join(released))
+    emit_output("changed-prerelease", " ".join(upcoming))
+    return 0
+
+
+# --- the command line ---------------------------------------------------------------------------
+
+
+def parse(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Compare Better Auth's files with the baseline.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    check = commands.add_parser("check", help="compare every swept tag with the baseline")
+    record = commands.add_parser("baseline", help="record the tags' current versions as seen")
+    record.add_argument("tags", nargs="*", help="the tags to record (default: every swept tag)")
+    for command in (check, record):
+        command.add_argument("--baseline", type=Path, default=BASELINE, help="the baseline file")
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None, fetch: Fetch | None = None) -> int:
+    args = parse(argv)
+    registry = Registry(fetch_bytes if fetch is None else fetch)
+    if args.command == "baseline":
+        return record_baseline(registry, args.baseline, args.tags)
+    return run_check(registry, args.baseline)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
