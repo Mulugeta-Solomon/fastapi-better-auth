@@ -86,6 +86,38 @@ def test_the_scan_finds_the_citations() -> None:
     assert len({path for path, _, _ in citations()}) >= MIN_CITED_PATHS
 
 
+DIST = "dist/"
+"""Joined onto the names below, so this file holds no full upstream path for the scan to find."""
+
+
+def cited_in(text: str) -> list[str]:
+    return [match["path"] for match in CITATION.finditer(text)]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"see {DIST}a/b.mjs.",
+        f"see {DIST}a/b.mjs.\n",
+        f"in {DIST}a/b.mjs, and",
+        f"(see {DIST}a/b.mjs).",
+        f"{DIST}a/b.mjs.. And",
+    ],
+    ids=["full-stop", "full-stop-newline", "comma", "bracket-full-stop", "two-full-stops"],
+)
+def test_a_citation_that_ends_a_sentence_is_found(text: str) -> None:
+    assert cited_in(text) == [f"{DIST}a/b.mjs"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [f"{DIST}a/b.mjs.map", f"{DIST}a/b.mjs-old", f"{DIST}a/b.mjs_old", f"see {DIST}a/b.mjs.map."],
+    ids=["source-map", "hyphen-suffix", "underscore-suffix", "source-map-full-stop"],
+)
+def test_a_longer_name_is_not_a_citation_of_its_prefix(text: str) -> None:
+    assert cited_in(text) == []
+
+
 def test_every_cited_upstream_path_is_watched_or_excluded() -> None:
     every = listed()
     anywhere = {path for paths in every.values() for path in paths}
