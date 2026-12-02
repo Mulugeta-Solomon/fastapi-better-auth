@@ -467,7 +467,9 @@ def refile_carried(result: LegResult, context: Context) -> list[Action]:
 
     The leg failed no job, so nothing re-ran it, and the first attempt's `gh issue create` may have
     failed. Only an open issue with exactly this title counts, and it is never commented on: the
-    first attempt already spoke for this failure."""
+    first attempt already spoke for this failure. A re-run of an old run can file the issue again
+    after a newer run's pass closed it; the next sweep closes it, and the other error would be
+    silence."""
     issue = leg_issue(result, context.run_url)
     if any(candidate.title == issue.title for candidate in context.open_issues):
         return []
@@ -523,7 +525,9 @@ def newest_covering(
 
     After "Re-run failed jobs" a re-run leg's fresh pass is newer than the issue the first attempt
     filed, so it closes; a report re-run alone carries only old results, so it closes nothing
-    newer than them. None when the lane has no covering result."""
+    newer than them. None when the lane has no covering result. One fresh result stands for the
+    whole lane, so a re-run of one failed leg of an old run can close an issue a newer run filed
+    about another leg; the next run with that gap files it again."""
     return max((r.recorded for r in results if r.lane == lane and context.covers(r)), default=None)
 
 

@@ -319,7 +319,8 @@ def test_a_job_that_did_not_succeed_comments_and_closes_nothing_with_no_usable_t
 def test_a_skipped_job_plans_nothing_with_no_usable_time(
     script: Report, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], value: str
 ) -> None:
-    """The other job's success keeps the report from stopping early, so this is the plan."""
+    """Both jobs are skipped here; the leg's pass keeps the report from stopping early, so this
+    is the plan."""
     pass_leg(script, tmp_path)
     gh = Gh({**STALE_OCTOBER, 7: WATCH_TITLE, 41: FAILED, 42: LATEST})
 
