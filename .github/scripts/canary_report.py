@@ -429,8 +429,10 @@ def files_changed(value: str) -> tuple[tuple[str, str], ...] | None:
 
 def plan_leg(result: LegResult, context: Context) -> list[Action]:
     if not context.is_current(result):
+        if context.carried_prerelease(result) and result.outcome != "passed":
+            return refile_carried(result, context)
         # An earlier pass may close only when the lane is green: then every leg's latest
-        # attempt passed. An earlier failure files and comments nothing by itself.
+        # attempt passed. An earlier failure of a released leg is stale and plans nothing.
         if result.outcome != "passed" or context.job_results[result.lane] != "success":
             return []
     elif result.outcome != "passed":
@@ -442,6 +444,18 @@ def plan_leg(result: LegResult, context: Context) -> list[Action]:
         for issue in sorted(context.open_issues, key=lambda issue: issue.number)
         if (match := pattern.fullmatch(issue.title)) and issue.updated < result.recorded
     ]
+
+
+def refile_carried(result: LegResult, context: Context) -> list[Action]:
+    """A pre-release leg's earlier failure, carried by a re-run: its issue, once, when none is open.
+
+    The leg failed no job, so nothing re-ran it, and the first attempt's `gh issue create` may have
+    failed. Only an open issue with exactly this title counts, and it is never commented on: the
+    first attempt already spoke for this failure."""
+    issue = leg_issue(result, context.run_url)
+    if any(candidate.title == issue.title for candidate in context.open_issues):
+        return []
+    return [issue]
 
 
 def close_comment(result: LegResult, title: re.Match[str], run_url: str) -> str:

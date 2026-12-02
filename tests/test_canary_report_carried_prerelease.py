@@ -88,7 +88,7 @@ def test_a_carried_pre_release_failure_that_could_not_run_files_its_issue_too(
     report(script, tmp_path, gh, attempt="2", jobs={"head": "success"}, now=T0 + HOUR)
 
     assert created_titles(gh) == [
-        f"{PRE}HEAD conformance lane cannot run against better-auth@beta (unresolved)"
+        f"{PRE}HEAD conformance lane cannot run against better-auth@beta ({BETA})"
     ]
 
 
