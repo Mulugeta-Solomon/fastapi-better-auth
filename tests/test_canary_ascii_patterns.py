@@ -360,6 +360,28 @@ def test_each_part_of_a_run_url_is_refused_one_character_past_its_bound(
     assert gh.calls == []
 
 
+# --- no script uses the digit class that matches every script ----------------------------------
+
+DIGIT_CLASS = chr(92) + "d"
+"""Backslash then `d`, built so that this file would not match itself if it were scanned."""
+
+
+def test_no_script_uses_the_digit_class_that_matches_every_scripts_digits() -> None:
+    scripts = load_script_module("canary_results").__file__
+    assert scripts is not None
+    folder = pathlib.Path(scripts).parent
+    files = [
+        path
+        for path in sorted(folder.rglob("*"))
+        if path.is_file() and "__pycache__" not in path.parts
+    ]
+    assert len(files) > 5, "the scan read too few files to mean anything"
+
+    holding = [path.name for path in files if DIGIT_CLASS in path.read_text(encoding="utf-8")]
+
+    assert holding == []
+
+
 # --- what the harness servers report ----------------------------------------------------------
 
 
