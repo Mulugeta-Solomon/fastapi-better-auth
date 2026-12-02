@@ -343,6 +343,34 @@ def test_a_malformed_changed_value_files_nothing_for_this_plan_and_fails_the_job
     assert gh.of("comment") == []
 
 
+@pytest.mark.parametrize("result", ["failure", "cancelled"])
+def test_a_job_that_did_not_compare_files_its_issue_whatever_its_changed_says(
+    script: Report, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], result: str
+) -> None:
+    """A failed or cancelled job's `changed` means nothing, so a malformed one must not hide the
+    could-not-compare issue; it still fails the report, as it does for every result."""
+    gh = Gh({})
+
+    code = report(script, tmp_path, gh, files=result, changed="latest=1.7.x")
+
+    assert code == 1
+    assert "::error::" in capsys.readouterr().err
+    assert created_titles(gh) == [FAILED]
+    assert gh.of("close") == []
+
+
+@pytest.mark.parametrize("result", ["failure", "cancelled"])
+def test_a_job_that_did_not_compare_ignores_a_well_formed_changed_too(
+    script: Report, tmp_path: pathlib.Path, result: str
+) -> None:
+    gh = Gh({})
+
+    code = report(script, tmp_path, gh, files=result, changed="latest=1.7.30")
+
+    assert code == 0
+    assert created_titles(gh) == [FAILED]
+
+
 def test_a_malformed_changed_value_fails_the_job_even_with_nothing_else_to_report(
     script: Report, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
