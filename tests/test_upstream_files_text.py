@@ -327,7 +327,7 @@ def test_a_file_that_appears_empty_says_it_is_empty(
     assert code == 0
     assert f"- appeared: better-auth {ADAPTER}" in out
     summary = workflow.summary_text()
-    assert "The file is empty" in summary
+    assert "The file appeared and is empty, so there is no line to show." in summary
     assert SAME_TEXT not in summary.lower()
     assert "```" not in summary
 

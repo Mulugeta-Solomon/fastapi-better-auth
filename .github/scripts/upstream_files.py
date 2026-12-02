@@ -678,6 +678,16 @@ def fenced(text: str) -> str:
     return f"{fence}diff\n{text}{fence}\n"
 
 
+def no_text_difference(change: Change) -> str:
+    """In place of an empty fence: the hashes differ, yet the decoded lines are the same."""
+    if change.kind == "changed":
+        return (
+            "The bytes differ, but the text is the same once decoded (line endings, or bytes"
+            " that are not UTF-8), so there is no line to show."
+        )
+    return f"The file {change.kind} and is empty, so there is no line to show."
+
+
 def diff_block(outcome: Outcome, change: Change) -> str:
     heading = (
         f"### better-auth@{outcome.tag}: {change.kind} {change.package} {change.path},"
@@ -692,6 +702,8 @@ def diff_block(outcome: Outcome, change: Change) -> str:
             f" The whole diff: `{command}`\n\n"
         )
     lines = unified(change, outcome.before, outcome.after, text)
+    if not lines:
+        return f"{heading}\n\n{no_text_difference(change)}\n\n"
     body = "".join(lines[:MAX_DIFF_LINES])
     cut = len(lines) > MAX_DIFF_LINES
     data = body.encode()
