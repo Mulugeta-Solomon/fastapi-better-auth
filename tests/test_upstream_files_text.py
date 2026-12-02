@@ -10,6 +10,8 @@ empty diff.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import pathlib
 from typing import Any
 
@@ -165,3 +167,106 @@ def test_a_diff_at_a_terminal_is_not_capped_by_input_lines(
 
     assert "+export const line59 = 59;" in out
     assert "too large" not in out
+
+
+# --- a character that is not printable never reaches the summary or a terminal raw -----------------
+
+BACKSLASH = chr(92)
+BIDI = chr(0x202E)
+"""U+202E, the right-to-left override: it reorders what a reviewer sees."""
+HOSTILE = (
+    "// start\n"
+    "export const erase = 1;\x1b[1A\x1b[2K\n"
+    "export const bell = '\x07';\n"
+    "export const nul = '\x00';\n"
+    "export const flip = '" + BIDI + "';\n"
+)
+"""An escape sequence that erases the line above it, BEL, NUL, and a bidirectional override."""
+RAW = ("\x1b", "\x07", "\x00", BIDI)
+ESCAPED = (r"\x1b[1A", r"\x1b[2K", r"\x07", r"\x00", BACKSLASH + "u202e")
+
+
+def test_unprintable_characters_never_reach_the_summary_raw(
+    script: Any,
+    tmp_path: pathlib.Path,
+    workflow: Workflow,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    baseline, registry = moved(script, tmp_path, workflow, lines(2), HOSTILE)
+
+    code, out = check(script, baseline, registry, capsys)
+
+    assert code == 0
+    assert workflow.outputs() == {"changed": "latest=1.7.29", "changed-prerelease": ""}
+    summary = workflow.summary_text()
+    for char in RAW:
+        assert char not in summary
+        assert char not in out
+    for escaped in ESCAPED:
+        assert escaped in summary
+
+
+def test_unprintable_characters_never_reach_a_terminal_raw(
+    script: Any,
+    tmp_path: pathlib.Path,
+    workflow: Workflow,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    baseline, registry = moved(script, tmp_path, workflow, lines(2), HOSTILE)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY")
+
+    out = terminal_diff(script, baseline, registry, capsys)
+
+    for char in RAW:
+        assert char not in out
+    for escaped in ESCAPED:
+        assert escaped in out
+
+
+def test_two_versions_that_differ_only_in_an_unprintable_character_show_a_diff(
+    script: Any,
+    tmp_path: pathlib.Path,
+    workflow: Workflow,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    baseline, registry = moved(script, tmp_path, workflow, "x\x1by\n", "x\x07y\n")
+
+    code, _ = check(script, baseline, registry, capsys)
+
+    assert code == 0
+    assert workflow.outputs()["changed"] == "latest=1.7.29"
+    summary = workflow.summary_text().splitlines()
+    assert "-x" + r"\x1b" + "y" in summary
+    assert "+x" + r"\x07" + "y" in summary
+
+
+def test_the_hashes_are_of_the_raw_bytes(
+    script: Any, tmp_path: pathlib.Path, workflow: Workflow
+) -> None:
+    """Escaping is for what is shown; the baseline still holds the sha256 of the bytes."""
+    baseline, _ = moved(script, tmp_path, workflow, HOSTILE, HOSTILE)
+
+    recorded = json.loads(baseline.read_text(encoding="utf-8"))
+    digest = recorded["tags"]["latest"]["files"]["better-auth"][ADAPTER]
+    assert digest == hashlib.sha256(HOSTILE.encode()).hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("a\tb", "a\tb"),
+        ("caf" + chr(0xE9), "caf" + chr(0xE9)),
+        ("\x1b", r"\x1b"),
+        ("\x00", r"\x00"),
+        ("\x7f", r"\x7f"),
+        (BIDI, BACKSLASH + "u202e"),
+        (chr(0xA0), r"\xa0"),
+        ("\U000e0001", r"\U000e0001"),
+    ],
+    ids=["tab", "accent", "esc", "nul", "del", "override", "no-break-space", "tag-character"],
+)
+def test_each_character_that_is_not_a_tab_and_not_printable_is_escaped(
+    script: Any, text: str, shown: str
+) -> None:
+    assert script.decoded(text.encode()) == [shown + "\n"]
