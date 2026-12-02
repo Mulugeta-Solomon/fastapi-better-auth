@@ -641,7 +641,7 @@ BAD_TITLES = {
     "capital-ecosystem": "Uv in / - Update #1",
     "digit-first-ecosystem": f"1{MARKER} in / - Update #1",
     "long-ecosystem": f"{'a' * 33} in / - Update #1",
-    "long-directory": f"{MARKER} in /{'a' * 201} - Update #1",
+    "long-directory": f"{MARKER} in /{'a' * 150} - Update #1",
     "long-update-number": f"{MARKER} in / - Update #{'1' * 21}",
     "trailing-text": f"{MARKER} in / - Update #1 done",
     "leading-text": f"x {MARKER} in / - Update #1",
@@ -678,7 +678,7 @@ def test_one_run_with_a_title_that_does_not_fit_cannot_be_answered(
     "title",
     [
         f"{'a' * 32} in / - Update #1",
-        f"{MARKER} in /{'a' * 200} - Update #{'1' * 20}",
+        f"{MARKER} in /{'a' * 149} - Update #{'1' * 20}",
         f"{MARKER} in / for {'x' * 2000} - Update #1",
         f"{MARKER} in / for {''.join(chr(c) for c in range(32, 127))} - Update #1",
         f"{MARKER} in /a/b.c_d-e - Update #1",

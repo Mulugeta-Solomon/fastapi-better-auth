@@ -22,6 +22,7 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import pathlib
+import re
 
 import pytest
 
@@ -468,7 +469,8 @@ REFUSED_TIMES = [
 ]
 HUNDRED_AND_ONE_FAILED = " ".join(f"uv:/d{n}={n}" for n in range(1, 102))
 HUNDRED_AND_ONE_PASSED = " ".join(f"uv:/d{n}" for n in range(1, 102))
-LONG_DIRECTORY = "a" * 201
+LONG_DIRECTORY = "a" * 150
+"""With its slash, 151 characters: one past what a title can carry."""
 
 
 def refusal_gh() -> Gh:
@@ -686,6 +688,47 @@ def test_two_refusals_at_once_print_one_line_each_and_plan_nothing_for_this_job(
     assert numbers(gh.of("close")) == ["95"], "only the leg's close; the job's own closes are not"
     assert gh.of("create") == []
     assert gh.of("comment") == []
+
+
+def test_a_directory_of_a_hundred_and_fifty_characters_is_read(
+    script: Report, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory = "/" + "a" * 149
+    gh = Gh({})
+
+    code = answered(script, tmp_path, gh, failed=f"uv:{directory}=1", passed="docker:" + directory)
+
+    assert code == 0
+    assert errors(capsys) == []
+    assert created_titles(gh) == [key_title("uv", directory)]
+
+
+CLASS_OR_SLASH = re.compile(r"(?P<slash>/)|\[[^\]]*\](?:\{[0-9]+,(?P<most>[0-9]+)\})?")
+
+
+def longest(pattern: str) -> int:
+    """The most characters a pattern of slashes and character classes, each class with an optional
+    `{m,n}`, admits: a slash or an unquantified class is one, a quantified class is its `n`."""
+    return sum(
+        1 if found["slash"] or found["most"] is None else int(found["most"])
+        for found in CLASS_OR_SLASH.finditer(pattern)
+    )
+
+
+def test_the_longest_title_the_patterns_admit_fits_what_github_allows() -> None:
+    """GitHub caps an issue title at 256 characters, and a title it refuses would fail the report
+    job at `gh issue create` on every run. Built from the patterns' own bounds, so a bound that
+    grows fails here."""
+    reporter = load_script_module("canary_report")
+    ecosystem, directory = (
+        longest(reporter.DEPENDABOT_ECOSYSTEM),
+        longest(reporter.DEPENDABOT_DIRECTORY),
+    )
+    frame = reporter.DEPENDABOT_FAILED.format(ecosystem="", directory="")
+
+    assert ecosystem > 1
+    assert directory > 1
+    assert len(frame) + ecosystem + directory <= 256
 
 
 def test_a_hundred_entries_are_read(script: Report, tmp_path: pathlib.Path) -> None:
@@ -914,7 +957,7 @@ def test_the_most_the_script_writes_is_what_the_reporter_accepts(
     runs = [
         row(
             10**19 + n,
-            f"{'e' * 32} in /{str(n).zfill(3).ljust(200, 'd')} - Update #{n}",
+            f"{'e' * 32} in /{str(n).zfill(3).ljust(149, 'd')} - Update #{n}",
             "failure",
             "2026-11-30T06:30:48Z",
         )
