@@ -172,8 +172,12 @@ is open on `main`, and that run's summary holds the diff. Then:
    With no tag names it records every tag as it resolves now, and prints each one that moved since
    the last record: recording a release marks it as seen, so read what moved first. This command
    is the only writer of the baseline; never edit the file by hand.
-4. Commit the baseline and the COMPATIBILITY.md change in one pull request. The first canary run
-   on `main` after it finds the line matching the baseline and closes the issue.
+4. Commit the baseline and the COMPATIBILITY.md change in one pull request. The comparison runs
+   on the weekly canary and on days Better Auth publishes, so the issue closes at the next such
+   run after the merge, or when the canary is dispatched by hand on `main`.
+
+Closing the issue by hand does not stop it: the next run that compares the files files it again
+until the baseline is recorded.
 
 A change on `beta` files no issue: it is in the run's summary, for when you want to know what is
 coming, and a `beta` that cannot be compared is a warning and a line in the summary, nothing more.

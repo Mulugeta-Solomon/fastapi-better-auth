@@ -363,8 +363,10 @@ def files_changed_body(tag: str, version: str, run_url: str) -> str:
         f"better-auth@{tag} resolves to {version}, and a file this library reads, or the "
         "better-call version it declares, differs from the recorded baseline. The diff is in the "
         f'summary of {run_url}. What to do is in CONTRIBUTING.md, "When Better Auth changes a '
-        'file this library reads". This issue is not commented on again; it closes when a run '
-        f"finds better-auth@{tag} matching the baseline."
+        f'file this library reads". If better-auth@{tag} has moved again since this issue was '
+        "filed, the current difference is in the newest canary run's summary, or on your machine "
+        f"with `python .github/scripts/upstream_files.py diff --tag {tag}`. This issue is not "
+        f"commented on again; it closes when a run finds better-auth@{tag} matching the baseline."
     )
 
 
