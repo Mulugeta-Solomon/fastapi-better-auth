@@ -87,8 +87,8 @@ NOTE = (
     " sweeps: the version the tag pointed at when this was recorded, the exact better-call"
     " version that release declares, and the sha256 of each watched file, null where that"
     " version has none. It means last seen, not last read: the documents cite lines read at the"
-    " versions they name, and recording a version here claims nobody read it. CONTRIBUTING.md"
-    " says when to record it."
+    " versions they name, and recording a version here claims nothing about anyone having read"
+    " it. CONTRIBUTING.md says when to record it."
 )
 
 Fetch = Callable[[str, int], bytes]
