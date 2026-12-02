@@ -2,10 +2,10 @@
 
 `harness/auth-server/package.json` pins the one Better Auth version every pull request is tested
 against. `.github/upstream-baseline.json` records, per swept tag, the version that tag pointed at
-and a hash of each watched file when a person last read what moved. A pin newer than the baseline's
-`latest` would gate the library against built files nobody has read, so it fails here until the
-baseline is recorded again. The baseline may be newer than the pin: it usually is after a release.
-This test reads two tracked files and no network.
+and a hash of each watched file, as last seen. A pin newer than the baseline's `latest` would gate
+the library against a release the baseline has not seen, so it fails here until the baseline is
+recorded again; CONTRIBUTING.md puts reading what moved before that step. The baseline may be newer
+than the pin: it usually is after a release. This test reads two tracked files and no network.
 """
 
 from __future__ import annotations

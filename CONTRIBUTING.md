@@ -194,9 +194,9 @@ one that moved. Recording a tag that moved says that release was seen, so read i
 (`diff --from <recorded> --to <new>`) and do step 2 for it.
 
 Moving the Better Auth pin in `harness/auth-server/package.json` past the version the baseline holds
-for `latest` fails `tests/test_upstream_baseline_pin.py`, so the library is never gated against
-files nobody has read. Read what moved first (`diff --from <recorded> --to <new>`), do step 2 for
-it, record the baseline (`baseline latest`), and commit it in the same pull request as the pin. The
+for `latest` fails `tests/test_upstream_baseline_pin.py`: the pin may not run ahead of what the
+baseline has seen. Read what moved first (`diff --from <recorded> --to <new>`), do step 2 for it,
+record the baseline (`baseline latest`), and commit it in the same pull request as the pin. The
 baseline may be newer than the pin, and then the test passes.
 
 ## How a release happens
