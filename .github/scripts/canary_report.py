@@ -935,8 +935,8 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
         and all(value not in {"success", "failure"} for value in job_results.values())
     ):
         report_line(
-            "no leg ran, the watch did not decide and the upstream files were not compared;"
-            " nothing to report"
+            "no leg ran, the watch did not decide, the upstream files were not compared and "
+            "Dependabot's runs were not checked; nothing to report"
         )
         return 0 if changed is not None else 1
     context = Context(
