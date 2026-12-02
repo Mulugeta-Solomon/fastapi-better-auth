@@ -485,9 +485,9 @@ def test_a_packument_that_is_not_what_it_must_be_fails_loudly(
 @pytest.mark.parametrize(
     ("tags", "cause"),
     [
-        ({"latest": "1.7.28", "release-1.6": "1.6.35"}, "no beta version"),
-        ({**TAGS_RECORDED, "beta": "1.8.0\nchanged=latest=1"}, "not a plausible version"),
-        ({**TAGS_RECORDED, "beta": "1.8.0 <b>"}, "not a plausible version"),
+        ({"latest": "1.7.28", "beta": "1.8.0-beta.11"}, "no release-1.6 version"),
+        ({**TAGS_RECORDED, "latest": "1.7.28\nchanged=latest=1"}, "not a plausible version"),
+        ({**TAGS_RECORDED, "release-1.6": "1.6.35 <b>"}, "not a plausible version"),
         ({**TAGS_RECORDED, "latest": "1.x"}, "not a plausible version"),
         ({**TAGS_RECORDED, "latest": "1.7.30"}, "no manifest"),
     ],
