@@ -112,7 +112,10 @@ STEP_VERDICTS = {
     "": "could-not-run",
 }
 JOB_RESULTS = frozenset({"success", "failure", "cancelled", "skipped"})
-RUN_URL = re.compile(r"https://[A-Za-z0-9.-]+/[\w.-]+/[\w.-]+/actions/runs/\d+(?:/attempts/\d+)?")
+RUN_URL = re.compile(
+    r"https://[A-Za-z0-9.-]{1,253}/[A-Za-z0-9._-]{1,39}/[A-Za-z0-9._-]{1,100}"
+    r"/actions/runs/[0-9]{1,20}(?:/attempts/[0-9]{1,6})?"
+)
 WATCH_TITLE = "canary: upstream release watch cannot read the npm registry"
 FILES_TITLE = "canary: the upstream files this library reads cannot be compared with the baseline"
 FILES_CHANGED = "canary: Better Auth changed files this library reads, on better-auth@{tag}"
@@ -399,7 +402,6 @@ def files_changed(value: str) -> tuple[tuple[str, str], ...] | None:
         if (
             DIST_TAGS.get(tag) != "release"
             or not VERSION.fullmatch(version)
-            or not version.isascii()  # `\d` in VERSION matches non-ASCII digits
             or len(version) > 64  # the upstream watch's own bound on a version
             or tag in dict(entries)
         ):

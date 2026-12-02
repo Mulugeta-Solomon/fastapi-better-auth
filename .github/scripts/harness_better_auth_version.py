@@ -45,7 +45,7 @@ SERVICES = (
 # `better-auth/package.json` is not in the package's `exports` map, so requiring it by name
 # throws; this absolute path is the file the server's own `import "better-auth"` resolves to.
 READ_VERSION = 'require("/app/node_modules/better-auth/package.json").version'
-VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]{1,32})?")
+VERSION = re.compile(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(?:-[0-9A-Za-z.]{1,32})?")
 TIMEOUT_SECONDS = 60.0
 SHOWN = 64
 
