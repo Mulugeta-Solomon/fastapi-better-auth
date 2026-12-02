@@ -793,8 +793,12 @@ def test_a_bad_run_on_the_second_page_cannot_be_answered(
 def test_a_run_repeated_with_a_title_that_does_not_fit_cannot_be_answered(
     script: Script, workflow: Workflow, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    good = row(1, SCHEDULED)
-    gh = FakeGh([page([good], 2), page([good, row(2, f"{MARKER} Updates")], 2)])
+    gh = FakeGh(
+        [
+            page([row(1, SCHEDULED)], 2),
+            page([row(1, f"{MARKER} Updates"), row(2, SCHEDULED)], 2),
+        ]
+    )
 
     outcome = run_script(script, gh, workflow, capsys)
 
