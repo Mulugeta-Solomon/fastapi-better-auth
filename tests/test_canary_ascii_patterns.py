@@ -317,6 +317,49 @@ def test_a_real_run_url_is_admitted(reporter: Report, url: str) -> None:
     assert any(call[:2] == ["issue", "create"] for call in gh.calls)
 
 
+def run_url(
+    *, host: int = 10, owner: int = 4, repository: int = 6, run: int = 3, attempt: int = 0
+) -> str:
+    """A run URL whose parts have these lengths (an `attempt` of 0 leaves the attempt out)."""
+    url = f"https://{'h' * host}/{'o' * owner}/{'r' * repository}/actions/runs/{'1' * run}"
+    return f"{url}/attempts/{'2' * attempt}" if attempt else url
+
+
+EDGES = [
+    ("host", 253, 254),
+    ("owner", 39, 40),
+    ("repository", 100, 101),
+    ("run", 20, 21),
+    ("attempt", 6, 7),
+]
+
+
+@pytest.mark.parametrize(("part", "longest", "_"), EDGES, ids=[edge[0] for edge in EDGES])
+def test_each_part_of_a_run_url_is_admitted_at_its_longest(
+    reporter: Report, part: str, longest: int, _: int
+) -> None:
+    gh = Gh({})
+
+    code = reporter.main(report_argv(run_url=run_url(**{part: longest})), gh=gh)
+
+    assert code == 0
+    assert any(call[:2] == ["issue", "create"] for call in gh.calls)
+
+
+@pytest.mark.parametrize(("part", "_", "too_long"), EDGES, ids=[edge[0] for edge in EDGES])
+def test_each_part_of_a_run_url_is_refused_one_character_past_its_bound(
+    reporter: Report, capsys: pytest.CaptureFixture[str], part: str, _: int, too_long: int
+) -> None:
+    gh = Gh({})
+
+    with pytest.raises(SystemExit) as exited:
+        reporter.main(report_argv(run_url=run_url(**{part: too_long})), gh=gh)
+
+    assert exited.value.code == 1
+    assert "implausible run URL" in capsys.readouterr().err
+    assert gh.calls == []
+
+
 # --- what the harness servers report ----------------------------------------------------------
 
 
