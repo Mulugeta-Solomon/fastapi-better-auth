@@ -155,3 +155,106 @@ def test_a_current_pre_release_failure_files_or_comments_as_before(
     else:
         assert created_titles(gh) == [BETA_FAILURE]
         assert gh.of("comment") == []
+
+
+# --- a carried pre-release PASS files nothing ---------------------------------------------------
+# `failure_issue` falls through to the "lane cannot run" title for any outcome that is not
+# `conformance-failed`, so a pass sent to `refile_carried` would be filed as a failure.
+
+
+def test_a_carried_pre_release_pass_with_no_open_issue_plans_nothing(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    fail_beta_in_attempt_1(script, tmp_path, outcome="success")
+    gh = Gh({})
+
+    code = report(script, tmp_path, gh, attempt="2", jobs={"head": "success"}, now=T0 + HOUR)
+
+    assert code == 0
+    assert gh.of("create") == []
+    assert gh.of("comment") == []
+    assert gh.of("close") == []
+
+
+def test_a_carried_pre_release_pass_closes_the_older_open_issue_when_the_lane_is_green(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    """As any earlier pass does: the issue was last updated (October) before the pass (T0)."""
+    fail_beta_in_attempt_1(script, tmp_path, outcome="success")
+    gh = Gh({50: BETA_FAILURE})
+
+    code = report(script, tmp_path, gh, attempt="2", jobs={"head": "success"}, now=T0 + HOUR)
+
+    assert code == 0
+    assert numbers(gh.of("close")) == ["50"]
+    assert gh.of("create") == []
+    assert gh.of("comment") == []
+
+
+def test_a_carried_pre_release_pass_plans_nothing_for_the_open_issue_when_the_lane_failed(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    """The lane's own "every leg recorded a pass" issue is the lane's, not beta's: only what is
+    planned for beta's issue is asserted."""
+    fail_beta_in_attempt_1(script, tmp_path, outcome="success")
+    gh = Gh({50: BETA_FAILURE})
+
+    report(script, tmp_path, gh, attempt="2", jobs={"head": "failure"}, now=T0 + HOUR)
+
+    assert [title for title in created_titles(gh) if "better-auth@beta" in title] == []
+    assert gh.of("comment") == []
+    assert gh.of("close") == []
+
+
+# --- either lane, whatever the lane's job says ---------------------------------------------------
+
+WHEEL = "0.8.0"
+WHEEL_FAILURE = f"{PRE}published wheel {WHEEL} fails conformance against better-auth@beta ({BETA})"
+
+
+def fail_beta_wheel_in_attempt_1(script: Report, results: pathlib.Path) -> None:
+    """The published-wheel beta leg failed its conformance tests in attempt 1, a wheel installed."""
+    record(script, results, lane="wheel", version="beta", outcome="failure", harness=BETA,
+           wheel=WHEEL, attempt="1", now=T0)  # fmt: skip
+
+
+def test_a_carried_published_wheel_pre_release_failure_files_its_issue_when_none_is_open(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    fail_beta_wheel_in_attempt_1(script, tmp_path)
+    gh = Gh({})
+
+    code = report(script, tmp_path, gh, attempt="2", jobs={"wheel": "success"}, now=T0 + HOUR)
+
+    assert code == 0
+    assert created_titles(gh) == [WHEEL_FAILURE]
+    assert first_line(gh, WHEEL_FAILURE).startswith("This is a pre-release of Better Auth")
+    assert gh.of("comment") == []
+    assert gh.of("close") == []
+
+
+def test_a_carried_published_wheel_pre_release_failure_with_its_issue_open_plans_nothing(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    fail_beta_wheel_in_attempt_1(script, tmp_path)
+    gh = Gh({50: WHEEL_FAILURE})
+
+    code = report(script, tmp_path, gh, attempt="2", jobs={"wheel": "success"}, now=T0 + HOUR)
+
+    assert code == 0
+    assert gh.calls == []
+
+
+@pytest.mark.parametrize("lane_job", ["cancelled", "skipped"])
+def test_a_carried_pre_release_failure_files_its_issue_whatever_the_lane_job_says(
+    script: Report, tmp_path: pathlib.Path, lane_job: str
+) -> None:
+    """The report's early exit does not swallow either: the legs' results keep it going."""
+    fail_beta_in_attempt_1(script, tmp_path)
+    gh = Gh({})
+
+    report(script, tmp_path, gh, attempt="2", jobs={"head": lane_job}, now=T0 + HOUR)
+
+    assert created_titles(gh) == [BETA_FAILURE]
+    assert gh.of("comment") == []
+    assert gh.of("close") == []
