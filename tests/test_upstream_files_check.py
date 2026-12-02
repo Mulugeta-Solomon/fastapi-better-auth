@@ -592,11 +592,13 @@ def test_a_declared_version_that_is_not_exact_fails_loudly(
     [
         ({"tarball": "https://example.com/better-auth-1.7.29.tgz"}, "registry"),
         ({"tarball": "http://registry.npmjs.org/better-auth/-/better-auth-1.7.29.tgz"}, "https"),
+        ({"tarball": "https://[registry.npmjs.org/better-auth/-/better-auth-1.7.29.tgz"}, "https"),
+        ({"tarball": "https://registry.npmjs.org/better-auth/-/x.tgz?y=1"}, "https"),
         ({"integrity": None}, "integrity"),
         ({"integrity": "sha1-" + "A" * 27 + "="}, "integrity"),
         ({"integrity": "sha512-" + "A" * 86 + "=="}, "does not match its integrity"),
     ],
-    ids=["other-host", "http", "no-integrity", "sha1", "wrong-integrity"],
+    ids=["other-host", "http", "unparsable", "query", "no-integrity", "sha1", "wrong-integrity"],
 )
 def test_a_tarball_that_cannot_be_trusted_fails_loudly(
     script: Any,
