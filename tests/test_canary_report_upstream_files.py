@@ -291,6 +291,8 @@ def test_a_comparison_alone_is_something_to_report(script: Report, tmp_path: pat
         "latest=1.7.30  release-1.6=1.6.36",
         "latest=1.7.30,release-1.6=1.6.36",
         "latest=<b>1.7.30</b>",
+        "latest=" + chr(0x661) + "." + chr(0x662) + "." + chr(0x663),
+        "latest=" + "1" * 50 + "." + "2" * 50 + ".3",
     ],
     ids=[
         "pre-release-tag",
@@ -304,6 +306,8 @@ def test_a_comparison_alone_is_something_to_report(script: Report, tmp_path: pat
         "double-space",
         "comma",
         "markup",
+        "arabic-indic-digits",
+        "a-hundred-characters",
     ],
 )
 def test_a_malformed_changed_value_files_nothing_for_this_plan_and_fails_the_job(
