@@ -560,6 +560,11 @@ so each refusal is the work of one check."""
         ({"tarball": f"{TARBALL}#y"}, "the tarball URL"),
         ({"tarball": "https://registry.npmjs.org/-/npm/v1/keys"}, "the tarball URL"),
         ({"tarball": "https://registry.npmjs.org/better-auth"}, "the tarball URL"),
+        ({"tarball": tarball_url(ROOT, "1.7.28")}, "the tarball URL"),
+        ({"tarball": tarball_url(CORE, "1.7.29")}, "the tarball URL"),
+        ({"tarball": f"{TARBALL}\n"}, "the tarball URL"),
+        ({"tarball": TARBALL.replace("-1.7.29", "-1.7.\t29")}, "the tarball URL"),
+        ({"tarball": TARBALL.replace("-1.7.29", "-1.7. 29")}, "the tarball URL"),
         ({"integrity": None}, "integrity"),
         ({"integrity": "sha1-" + "A" * 27 + "="}, "integrity"),
         ({"integrity": "sha512-" + "A" * 86 + "=="}, "does not match its integrity"),
@@ -572,6 +577,11 @@ so each refusal is the work of one check."""
         "fragment",
         "another-registry-path",
         "the-packument",
+        "another-version",
+        "another-package",
+        "trailing-newline",
+        "tab-inside",
+        "space-inside",
         "no-integrity",
         "sha1",
         "wrong-integrity",
@@ -585,13 +595,22 @@ def test_a_tarball_that_cannot_be_trusted_fails_loudly(
     dist: dict[str, object],
     cause: str,
 ) -> None:
+    """The registry's own URL for the package and version asked for, or nothing: a URL the fake
+    would serve is still refused, and what is refused never reaches stderr (one line, no URL)."""
     registry = later(Release("1.7.29"), latest="1.7.29")
     root = document(registry, ROOT)
     root["versions"]["1.7.29"]["dist"] = {**root["versions"]["1.7.29"]["dist"], **dist}
     serve_document(registry, ROOT, root)
+    named = dist.get("tarball")
+    if isinstance(named, str):
+        registry.responses.setdefault(named, registry.responses[TARBALL])
 
-    assert cause in refused(script, baseline, registry, capsys, workflow)
-    assert "https://example.com" not in registry.urls()
+    err = refused(script, baseline, registry, capsys, workflow)
+
+    assert cause in err
+    if isinstance(named, str):
+        assert "registry.npmjs.org/" not in err, "a refused URL is never printed"
+    assert not any(url.startswith("https://example.com") for url in registry.urls())
 
 
 def test_a_tarball_over_the_cap_fails_loudly(

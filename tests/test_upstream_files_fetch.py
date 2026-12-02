@@ -70,6 +70,33 @@ def test_only_https_on_the_registry_host_is_read(
     assert "registry" in refused(capsys, exited)
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"{URL}\n",
+        f"{URL}\r\n",
+        URL.replace("better-auth-1", "better-auth\t-1"),
+        URL.replace("better-auth-1", "better-auth -1"),
+        f"{URL}\x7f",
+        f"{URL}\x00",
+        URL.replace("better-auth-1", "better-auth\xe8-1"),
+    ],
+    ids=["newline", "crlf", "tab", "space", "del", "nul", "non-ascii"],
+)
+def test_a_url_with_a_character_below_a_space_or_above_a_tilde_is_refused(
+    script: Any, capsys: pytest.CaptureFixture[str], url: str
+) -> None:
+    """`urlsplit` drops tabs and newlines before it checks, so the string that was checked and the
+    string that would be fetched and printed could differ: every other check passes here."""
+    with pytest.raises(SystemExit) as exited:
+        script.registry_url(url)
+
+    err = refused(capsys, exited)
+    assert "registry" in err
+    assert len(err.splitlines()) == 1
+    assert "/-/" not in err
+
+
 def test_the_registry_itself_is_accepted(script: Any) -> None:
     assert script.registry_url(URL) == URL
     assert script.REGISTRY_HOST == "registry.npmjs.org"
