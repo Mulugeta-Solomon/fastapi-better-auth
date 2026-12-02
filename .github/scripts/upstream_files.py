@@ -321,9 +321,9 @@ def members(raw: bytes, paths: Iterable[str]) -> dict[str, bytes | None]:
 
 
 def is_version(value: object) -> TypeGuard[str]:
-    """A version that may go into a URL, an output or a summary: the watch's pattern (ASCII, at
-    most 64 characters) and the canary's exact one. `EXACT_VERSION` alone matches non-ASCII digits
-    and has no bound."""
+    """A version that may go into a URL, an output or a summary: both patterns must match. The
+    watch's (`VERSION`) gives the character set and the bound of 64 characters; the canary's
+    (`EXACT_VERSION`) gives the exact shape, three numbers and an optional pre-release part."""
     return (
         isinstance(value, str)
         and VERSION.fullmatch(value) is not None
