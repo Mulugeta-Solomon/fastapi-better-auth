@@ -293,7 +293,7 @@ jobs:
     # The only job that can write issues. It reads the legs' verdicts and the upstream watch's
     # result and files, comments on, or closes issues - nothing else. Nothing is closed on
     # evidence older than the issue's last update: a leg's pass closes only issues nothing has
-    # updated since it was recorded, the two jobs' successes only issues older than their `at`,
+    # updated since it was recorded, the three jobs' successes only issues older than their `at`,
     # and a green lane's unrecorded-result issue only one older than the lane's newest result. A
     # carried pre-release failure (a re-run does not re-run that leg) files its issue when none
     # is open. A refused verdict, or a green lane missing an

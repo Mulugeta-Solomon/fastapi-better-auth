@@ -228,7 +228,7 @@ def read_runs(
         if not runs or len(held) >= total:
             break
     if len(held) < total:
-        fail(f"read {len(held)} of the {total} runs the last page counted")
+        fail("fewer runs were read than the last page counted")
     return list(held.values())
 
 
@@ -304,8 +304,8 @@ def main(
     if len(failed) > MAX_KEYS or len(passed) > MAX_KEYS:
         fail(f"more than {MAX_KEYS} keys failed or passed, more than the reporter reads")
     report_keys(decided, [run for run in runs if not run.scheduled])
-    emit_output("failed", " ".join(f"{k[0]}:{k[1]}={decided[k].run_id}" for k in failed))
-    emit_output("passed", " ".join(f"{k[0]}:{k[1]}" for k in passed))
+    emit_output("failed", " ".join(sorted(f"{k[0]}:{k[1]}={decided[k].run_id}" for k in failed)))
+    emit_output("passed", " ".join(sorted(f"{k[0]}:{k[1]}" for k in passed)))
     emit_answer_time(now_clock)
     return 0
 

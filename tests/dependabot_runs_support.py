@@ -1,5 +1,5 @@
 """Shared helpers for the Dependabot-runs tests: the script loader, a `gh` stand-in that serves
-the workflow list and the runs pages, and the rows the lead read from this repository."""
+the workflow list and the runs pages, and the rows read from this repository on 2026-12-02."""
 
 from __future__ import annotations
 
