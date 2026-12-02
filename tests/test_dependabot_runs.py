@@ -15,12 +15,14 @@ import datetime as dt
 import json
 import pathlib
 import subprocess
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
 from tests.dependabot_runs_support import (
     FAILED_OF_ROWS,
+    NOW,
     NOW_TEXT,
     PASSED_OF_ROWS,
     WORKFLOW_ID,
@@ -396,6 +398,22 @@ def test_a_total_that_grows_while_the_pages_are_read_is_read_to_the_new_total(
 
     assert keys(outcome) == ("npm_and_yarn:/b=3", "docker:/a uv:/")
     assert len(gh.runs_paths()) == 3
+
+
+def test_five_full_pages_of_five_hundred_runs_are_answered(
+    script: Script, workflow: Workflow, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pages = [
+        page([row(n * 100 + i, f"uv in /d{i % 10} - Update #{n}") for i in range(100)], 500)
+        for n in range(1, 6)
+    ]
+    gh = FakeGh(pages)
+
+    outcome = run_script(script, gh, workflow, capsys)
+
+    assert outcome.code == 0
+    assert len(gh.runs_paths()) == 5
+    assert len(outcome.outputs()["passed"].split(" ")) == 10, "ten keys, five hundred runs"
 
 
 def test_no_more_than_five_pages_are_read_and_a_total_beyond_them_cannot_be_answered(
@@ -1038,6 +1056,25 @@ def test_the_window_opens_twenty_one_days_before_now_in_utc(
     assert seen[1].endswith("&created=%3E%3D2026-11-10")
 
 
+def test_the_window_date_crosses_a_year_boundary(
+    script: Script, workflow: Workflow, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen: list[str] = []
+
+    def gh(argv: Any) -> tuple[int, str]:
+        seen.append(argv[1])
+        return 0, workflows(WORKFLOW_PATH) if argv[1].endswith("per_page=100") else page(
+            [row(1, SCHEDULED)]
+        )
+
+    now = dt.datetime(2027, 1, 10, 0, 30, 0, tzinfo=dt.timezone.utc)
+
+    outcome = run_script(script, gh, workflow, capsys, now=now)
+
+    assert outcome.code == 0
+    assert seen[1].endswith("&created=%3E%3D2026-12-20")
+
+
 # --- a title is text and never an instruction ---------------------------------------------------
 
 
@@ -1111,6 +1148,34 @@ def test_the_default_runner_calls_gh_with_an_argument_list_and_a_timeout(
     assert seen["kwargs"].get("shell", False) is False
     assert float(seen["kwargs"]["timeout"]) > 0
     assert seen["kwargs"]["check"] is False
+    assert seen["kwargs"]["capture_output"] is True
+    assert seen["kwargs"]["encoding"] == "utf-8"
+    assert seen["kwargs"]["errors"] == "replace"
+
+
+def test_main_without_a_gh_argument_reads_through_the_default_runner(
+    script: Script,
+    workflow: Workflow,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    served = FakeGh([page(real_rows())])
+    seen: list[list[str]] = []
+
+    def fake_run(argv: Any, **kwargs: object) -> object:
+        seen.append(list(argv))
+        code, output = served(argv[1:])
+        return SimpleNamespace(returncode=code, stdout=output, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    code = script.main(["--repo", "acme/bridge"], clock=lambda: NOW)
+
+    assert code == 0
+    assert [call[:2] for call in seen] == [["gh", "api"], ["gh", "api"]]
+    assert seen[0][2] == WORKFLOWS_PATH
+    lines = workflow.output.read_text(encoding="utf-8").splitlines()
+    values = {line.partition("=")[0]: line.partition("=")[2] for line in lines}
+    assert values == {"failed": FAILED_OF_ROWS, "passed": PASSED_OF_ROWS, "at": NOW_TEXT}
 
 
 def test_the_default_runner_prints_no_more_than_a_bounded_tail_of_stderr_and_no_command(

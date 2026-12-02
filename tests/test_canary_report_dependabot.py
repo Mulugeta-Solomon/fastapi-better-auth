@@ -655,6 +655,39 @@ def test_a_key_in_both_lists_plans_nothing_for_this_job(
     assert gh.of("create") == []
 
 
+@pytest.mark.parametrize(
+    ("at", "failed", "passed", "arguments"),
+    [
+        ("soon", "oops", "docker:/harness/auth-server", ["--dependabot-at", "--dependabot-failed"]),
+        (stamp(ANSWER), "oops", "nope", ["--dependabot-failed", "--dependabot-passed"]),
+        ("soon", "oops", "nope", ["--dependabot-at", "--dependabot-failed", "--dependabot-passed"]),
+    ],
+    ids=["time-and-failed", "failed-and-passed", "all-three"],
+)
+def test_two_refusals_at_once_print_one_line_each_and_plan_nothing_for_this_job(
+    script: Report,
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    at: str,
+    failed: str,
+    passed: str,
+    arguments: list[str],
+) -> None:
+    pass_leg(script, tmp_path)
+    gh = refusal_gh()
+
+    code = answered(script, tmp_path, gh, failed=failed, passed=passed, at=at)
+
+    assert code == 1
+    lines = errors(capsys)
+    assert len(lines) == len(arguments)
+    for argument in arguments:
+        assert len([line for line in lines if argument in line]) == 1, argument
+    assert numbers(gh.of("close")) == ["95"], "only the leg's close; the job's own closes are not"
+    assert gh.of("create") == []
+    assert gh.of("comment") == []
+
+
 def test_a_hundred_entries_are_read(script: Report, tmp_path: pathlib.Path) -> None:
     failed = " ".join(f"uv:/d{n}={n}" for n in range(1, 101))
     passed = " ".join(f"docker:/d{n}" for n in range(1, 101))
@@ -716,6 +749,21 @@ def test_a_skipped_job_plans_nothing_when_the_other_plans_run_and_reads_none_of_
     assert code == 0
     assert numbers(gh.of("close")) == ["95"]
     assert errors(capsys) == []
+
+
+def test_no_other_jobs_success_closes_a_dependabot_issue(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    """The watch and the files job answered, with good times, and the Dependabot job did not run:
+    its failed-key issue and its could-not-check issue are old, and neither is touched."""
+    gh = Gh({41: CANNOT, 42: UV})
+
+    code = report(
+        script, tmp_path, gh, watch="success", files="success", dependabot="skipped", now=T0
+    )
+
+    assert code == 0
+    assert gh.calls == []
 
 
 def test_a_report_where_everything_is_skipped_still_says_nothing_to_report(

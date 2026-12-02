@@ -558,6 +558,14 @@ def job_permissions(job: str) -> dict[str, str]:
     return {name: value for name, _, value in pairs}
 
 
+STEP_KEY = re.compile(r"^(?:      - |        )(?P<key>[a-z][a-z-]*):", re.MULTILINE)
+"""A step's own keys: the first after the dash, the rest eight spaces deep."""
+
+
+def step_keys(step: str) -> list[str]:
+    return STEP_KEY.findall(step)
+
+
 def test_the_dependabot_job_runs_on_every_trigger_within_a_bound() -> None:
     """No `if` and no `needs`: the daily watch, the weekly sweep and a dispatch all read
     Dependabot's own runs, because a failure there tells nobody and cannot wait for a tag."""
@@ -619,6 +627,8 @@ def test_the_dependabot_job_runs_only_its_script_with_a_read_only_checkout() -> 
     assert "uses: actions/checkout@" in found[0]
     assert "persist-credentials: false" in found[0]
     assert re.findall(r"^          ([\w-]+):", found[0], re.MULTILINE) == ["persist-credentials"]
+    assert step_keys(found[0]) == ["uses", "with"], "no `if`, no `continue-on-error`"
+    assert step_keys(found[1]) == ["name", "id", "env", "run"], "no `if`, no `continue-on-error`"
     assert blocks == ['python3 .github/scripts/dependabot_runs.py --repo "$REPOSITORY"']
     env = {found_env["name"]: found_env["value"] for found_env in STEP_ENV.finditer(found[1])}
     assert env == {"GH_TOKEN": "${{ github.token }}", "REPOSITORY": "${{ github.repository }}"}
