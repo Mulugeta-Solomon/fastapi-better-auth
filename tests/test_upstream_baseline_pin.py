@@ -1,0 +1,128 @@
+"""The harness pin may not run ahead of what the upstream baseline has seen.
+
+`harness/auth-server/package.json` pins the one Better Auth version every pull request is tested
+against. `.github/upstream-baseline.json` records, per swept tag, the version that tag pointed at
+and a hash of each watched file when a person last read what moved. A pin newer than the baseline's
+`latest` would gate the library against built files nobody has read, so it fails here until the
+baseline is recorded again. The baseline may be newer than the pin: it usually is after a release.
+This test reads two tracked files and no network.
+"""
+
+from __future__ import annotations
+
+import json
+import pathlib
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+HARNESS_PACKAGE = ROOT / "harness" / "auth-server" / "package.json"
+BASELINE = ROOT / ".github" / "upstream-baseline.json"
+
+BASELINE_COMMAND = "python .github/scripts/upstream_files.py baseline latest"
+
+
+def problem(pin: object, seen: object) -> str | None:
+    """The instruction to give when the pin is past what the baseline has seen, or the reason a
+    value cannot be compared; `None` when the baseline is as new as the pin or newer."""
+    return None
+
+
+NOT_OLDER = [
+    pytest.param("1.7.29", "1.7.29", id="equal"),
+    pytest.param("1.7.29", "1.7.30", id="baseline-newer-by-patch"),
+    pytest.param("1.7.29", "1.8.0", id="baseline-newer-by-minor"),
+    pytest.param("1.7.29", "2.0.0", id="baseline-newer-by-major"),
+    pytest.param("1.7.9", "1.7.10", id="patch-is-numeric-not-text"),
+    pytest.param("1.9.9", "1.10.0", id="minor-is-numeric-not-text"),
+    pytest.param("0.0.0", "0.0.0", id="zero-parts"),
+    pytest.param("999999.999999.999999", "999999.999999.999999", id="six-digit-parts"),
+]
+
+
+@pytest.mark.parametrize(("pin", "seen"), NOT_OLDER)
+def test_a_baseline_as_new_as_the_pin_or_newer_passes(pin: str, seen: str) -> None:
+    assert problem(pin, seen) is None
+
+
+OLDER = [
+    pytest.param("1.7.30", "1.7.29", id="older-by-patch"),
+    pytest.param("1.8.0", "1.7.29", id="older-by-minor"),
+    pytest.param("2.0.0", "1.7.29", id="older-by-major"),
+    pytest.param("1.7.10", "1.7.9", id="patch-is-numeric-not-text"),
+    pytest.param("1.10.0", "1.9.9", id="minor-is-numeric-not-text"),
+]
+
+
+@pytest.mark.parametrize(("pin", "seen"), OLDER)
+def test_a_baseline_older_than_the_pin_fails_with_the_instruction(pin: str, seen: str) -> None:
+    message = problem(pin, seen)
+    assert message is not None
+    assert pin in message
+    assert seen in message
+    assert BASELINE_COMMAND in message
+    assert f"diff --from {seen} --to {pin}" in message
+    assert "When Better Auth changes a file this library reads" in message
+
+
+NOT_PLAIN: list[object] = [
+    pytest.param("^1.7.29", id="caret-range"),
+    pytest.param("~1.7.29", id="tilde-range"),
+    pytest.param(">=1.7.29", id="comparator-range"),
+    pytest.param("1.7.x", id="wildcard"),
+    pytest.param("1.8.0-beta.12", id="pre-release"),
+    pytest.param("1.7.29+build.5", id="build-metadata"),
+    pytest.param("latest", id="dist-tag"),
+    pytest.param("beta", id="beta-dist-tag"),
+    pytest.param("", id="empty-string"),
+    pytest.param("1.7", id="two-parts"),
+    pytest.param("1.7.29.1", id="four-parts"),
+    pytest.param("v1.7.29", id="v-prefix"),
+    pytest.param(" 1.7.29", id="leading-space"),
+    pytest.param("1.7.29 ", id="trailing-space"),
+    pytest.param("1.7.29\n", id="trailing-newline"),
+    pytest.param("01.7.29", id="leading-zero-major"),
+    pytest.param("1.07.29", id="leading-zero-minor"),
+    pytest.param("1.7.029", id="leading-zero-patch"),
+    pytest.param("1234567.0.0", id="seven-digit-major"),
+    pytest.param("1.1234567.0", id="seven-digit-minor"),
+    pytest.param("1.0.1234567", id="seven-digit-patch"),
+    pytest.param("１.７.２９", id="fullwidth-digits"),
+    pytest.param("١.٧.٢٩", id="arabic-indic-digits"),
+    pytest.param(None, id="none"),
+    pytest.param(1.7, id="float"),
+    pytest.param(17, id="int"),
+    pytest.param(["1.7.29"], id="list"),
+]
+GOOD = "1.7.29"
+
+
+@pytest.mark.parametrize("value", NOT_PLAIN)
+def test_a_pin_that_is_not_a_plain_version_is_refused_and_quoted(value: object) -> None:
+    message = problem(value, GOOD)
+    assert message is not None
+    assert "harness pin" in message
+    assert "baseline's `latest`" not in message
+    assert repr(value) in message
+
+
+@pytest.mark.parametrize("value", NOT_PLAIN)
+def test_a_baseline_that_is_not_a_plain_version_is_refused_and_quoted(value: object) -> None:
+    message = problem(GOOD, value)
+    assert message is not None
+    assert "baseline's `latest`" in message
+    assert "harness pin" not in message
+    assert repr(value) in message
+
+
+def test_two_values_that_are_not_plain_versions_name_the_pin_first() -> None:
+    message = problem("^1.7.29", "latest")
+    assert message is not None
+    assert "harness pin" in message
+    assert "'^1.7.29'" in message
+
+
+def test_the_harness_pin_is_not_past_what_the_baseline_has_seen() -> None:
+    pin = json.loads(HARNESS_PACKAGE.read_text(encoding="utf-8"))["dependencies"]["better-auth"]
+    seen = json.loads(BASELINE.read_text(encoding="utf-8"))["tags"]["latest"]["version"]
+    assert problem(pin, seen) is None, problem(pin, seen)
