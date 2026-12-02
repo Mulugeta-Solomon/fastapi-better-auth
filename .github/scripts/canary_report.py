@@ -11,6 +11,11 @@ leg's file, the upstream watch's job result, the upstream-files job's result and
 output, and the expected matrix, lists the open `canary` issues with their last-update times, and
 then:
 
+- the upstream watch (`upstream_release_watch.py`) files one issue when it could not decide (it
+  failed, or it was cancelled, which here means its time limit ran out or its runner was lost)
+  and closes it when the watch read npm again; a skipped watch plans and closes nothing, as the
+  weekly cron and a manual dispatch skip it on every run;
+
 - the upstream-files job (`upstream_files.py check`) files one issue when it could not compare
   (it failed, or it was cancelled, which here means its time limit ran out or its runner was
   lost), and one per released line whose files changed, filed once and never commented on,
@@ -295,13 +300,24 @@ def plan(results: Sequence[LegResult], context: Context) -> list[Action]:
 
 
 def plan_watch(context: Context) -> list[Action]:
-    if context.upstream_watch == "failure":
+    """The daily watch: an issue when it could not decide, closed when it read npm again.
+
+    A failed watch and a cancelled one (the report job runs only when the run was not cancelled,
+    so it passed its time limit or lost its runner) file, or comment on, the one issue. A skipped
+    watch plans and closes nothing: the weekly cron and a manual dispatch skip it on every run."""
+    if context.upstream_watch in {"failure", "cancelled"}:
+        if context.upstream_watch == "cancelled":
+            cause = (
+                "The daily watch was cancelled before it finished, most likely by its time limit, "
+                "so it did not decide whether better-auth published a release."
+            )
+        else:
+            cause = "The daily watch could not decide whether better-auth published a release."
         watch = Create(
             WATCH_TITLE,
-            "The daily watch could not decide whether better-auth published a release. Today's "
-            "sweep ran anyway - the gates fail open - so this is not a missed canary, but the "
-            "watch is no longer narrowing anything and every daily tick will run the full "
-            f"matrix until it is fixed. Run: {context.run_url}",
+            f"{cause} Today's sweep ran anyway - the gates fail open - so this is not a missed "
+            "canary, but the watch is no longer narrowing anything and every daily tick will run "
+            f"the full matrix until it is fixed. Run: {context.run_url}",
         )
         return [file_or_comment(watch, context.open_issues, context.run_url)]
     if context.upstream_watch == "success":
@@ -672,7 +688,7 @@ def report(args: argparse.Namespace, gh: GhRunner, clock: Clock) -> int:
     for result in loaded.results:
         report_line(f"{LANE_NAMES[result.lane]} leg against {result.target}: {result.outcome}")
     if (
-        upstream_watch not in {"success", "failure"}
+        upstream_watch not in {"success", "failure", "cancelled"}
         and upstream_files == "skipped"
         and not loaded.results
         and not loaded.rejected
