@@ -41,6 +41,10 @@ PACKUMENT: dict[str, Any] = {
 }
 
 
+ANSWER = "should-run=true\nreleased=beta=1.8.0-beta.12\n"
+"""What the watch emits for PACKUMENT at NOW: beta was published inside the window."""
+
+
 class Watch(Protocol):
     def main(
         self,
@@ -137,7 +141,7 @@ def test_the_watch_reads_through_the_registry_opener_that_follows_no_redirect(
 
     ((request, _),) = registry.seen
     assert request.full_url == URL
-    assert "should-run=false" in output.read_text(encoding="utf-8")
+    assert output.read_text(encoding="utf-8") == ANSWER
 
 
 def test_a_redirect_is_a_failed_read_retried_like_any_http_error(
@@ -192,7 +196,7 @@ def test_a_body_of_exactly_the_cap_is_read(
 
     assert run(watch, Opener([text])) == 0
 
-    assert "should-run=false" in output.read_text(encoding="utf-8")
+    assert output.read_text(encoding="utf-8") == ANSWER
 
 
 def test_the_request_names_the_generic_client_and_the_project_nowhere(
