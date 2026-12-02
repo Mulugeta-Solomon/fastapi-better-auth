@@ -11,6 +11,7 @@ import base64
 import hashlib
 import io
 import json
+import pathlib
 import tarfile
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol, cast
@@ -95,8 +96,8 @@ class FakeRegistry:
         return [url for url, _ in self.calls]
 
 
-def file_text(package: str, path: str, version: str) -> bytes:
-    """Default content: one line naming the file, the same at every version."""
+def file_text(package: str, path: str) -> bytes:
+    """Default content: two lines naming the file, the same at every version."""
     return f"// {package} {path}\nexport const unchanged = true;\n".encode()
 
 
@@ -117,10 +118,7 @@ class Release:
         overrides = files or {}
         self.files: dict[str, dict[str, Member | None]] = {}
         for package, paths in watched().items():
-            versions = self.core if package == CORE else version
-            contents: dict[str, Member | None] = {
-                path: file_text(package, path, versions) for path in paths
-            }
+            contents: dict[str, Member | None] = {path: file_text(package, path) for path in paths}
             contents.update(overrides.get(package, {}))
             self.files[package] = contents
 
@@ -167,6 +165,43 @@ def build(
     for package, document in documents.items():
         registry.responses[packument_url(package)] = json.dumps(document).encode()
     return registry
+
+
+ADAPTER = "dist/db/internal-adapter.mjs"
+CONSTANTS = "dist/utils/constants.mjs"
+SCHEMA_CHECK = "dist/db/schema-check.mjs"
+SCHEMA_DIFF = "dist/db/schema-diff.mjs"
+TAGS_RECORDED = {"latest": "1.7.28", "release-1.6": "1.6.35", "beta": "1.8.0-beta.11"}
+
+
+def recorded_releases() -> list[Release]:
+    """What the tags pointed at when the baseline was recorded. Like the real 1.6.35, the 1.6
+    release has no schema check, so two of its watched paths are recorded as absent."""
+    return [
+        Release("1.7.28"),
+        Release("1.6.35", files={CORE: {SCHEMA_CHECK: None, SCHEMA_DIFF: None}}),
+        Release("1.8.0-beta.11"),
+    ]
+
+
+class Workflow:
+    """The two files GitHub Actions hands a step, as plain files under a temporary directory."""
+
+    def __init__(self, output: pathlib.Path, summary: pathlib.Path) -> None:
+        self.output = output
+        self.summary = summary
+
+    def outputs(self) -> dict[str, str]:
+        lines = self.output.read_text(encoding="utf-8").splitlines()
+        return dict(line.split("=", 1) for line in lines)
+
+    def summary_text(self) -> str:
+        return self.summary.read_text(encoding="utf-8")
+
+
+def record(script: Script, baseline: pathlib.Path, registry: FakeRegistry) -> None:
+    """The baseline is only ever written by the script, in the tests as in the repository."""
+    assert script.main(["baseline", "--baseline", str(baseline)], fetch=registry) == 0
 
 
 def document(registry: FakeRegistry, package: str) -> dict[str, Any]:
