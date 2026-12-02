@@ -165,6 +165,97 @@ def test_two_values_that_are_not_plain_versions_name_the_pin_first() -> None:
     assert "'^1.7.29'" in message
 
 
+def guard(package: pathlib.Path, baseline: pathlib.Path) -> str | None:
+    return None
+
+
+def write_files(
+    directory: pathlib.Path,
+    *,
+    better_auth: object,
+    auth: object,
+    latest: object,
+    other_tags: object,
+) -> tuple[pathlib.Path, pathlib.Path]:
+    """A manifest and a baseline holding these values, and nothing else the guard reads."""
+    package = directory / "package.json"
+    baseline = directory / "upstream-baseline.json"
+    dependencies = {"better-auth": better_auth, "auth": auth, "hono": "^4.13.23"}
+    package.write_text(json.dumps({"dependencies": dependencies}), encoding="utf-8")
+    tags = {"latest": {"version": latest}, "beta": {"version": other_tags}}
+    baseline.write_text(json.dumps({"tags": tags}), encoding="utf-8")
+    return package, baseline
+
+
+def test_a_pin_past_the_baselines_latest_in_the_files_gives_the_instruction(
+    tmp_path: pathlib.Path,
+) -> None:
+    files = write_files(
+        tmp_path, better_auth="1.7.30", auth="1.7.30", latest="1.7.29", other_tags="1.7.29"
+    )
+    message = guard(*files)
+    assert message is not None
+    assert "1.7.30" in message
+    assert "1.7.29" in message
+    assert BASELINE_COMMAND in message
+
+
+@pytest.mark.parametrize("latest", ["1.7.29", "1.7.30", "1.8.0"])
+def test_a_baseline_as_new_as_the_pin_or_newer_in_the_files_gives_none(
+    tmp_path: pathlib.Path, latest: str
+) -> None:
+    files = write_files(
+        tmp_path, better_auth="1.7.29", auth="1.7.29", latest=latest, other_tags="1.7.29"
+    )
+    assert guard(*files) is None
+
+
+def test_the_pin_is_read_from_better_auth_not_from_auth(tmp_path: pathlib.Path) -> None:
+    ahead = tmp_path / "auth-ahead"
+    ahead.mkdir()
+    files = write_files(
+        ahead, better_auth="1.7.29", auth="9.0.0", latest="1.7.29", other_tags="1.7.29"
+    )
+    assert guard(*files) is None
+    behind = tmp_path / "better-auth-ahead"
+    behind.mkdir()
+    files = write_files(
+        behind, better_auth="1.7.30", auth="1.7.29", latest="1.7.29", other_tags="1.7.29"
+    )
+    message = guard(*files)
+    assert message is not None
+    assert "1.7.30" in message
+
+
+def test_the_baseline_version_is_read_from_latest_not_from_another_tag(
+    tmp_path: pathlib.Path,
+) -> None:
+    behind = tmp_path / "latest-behind"
+    behind.mkdir()
+    files = write_files(
+        behind, better_auth="1.7.30", auth="1.7.30", latest="1.7.29", other_tags="9.0.0"
+    )
+    message = guard(*files)
+    assert message is not None
+    assert "1.7.29" in message
+    equal = tmp_path / "latest-equal"
+    equal.mkdir()
+    files = write_files(
+        equal, better_auth="1.7.30", auth="1.7.30", latest="1.7.30", other_tags="0.0.1"
+    )
+    assert guard(*files) is None
+
+
+def test_a_range_in_the_manifest_is_refused_and_names_the_pin(tmp_path: pathlib.Path) -> None:
+    files = write_files(
+        tmp_path, better_auth="^1.7.29", auth="1.7.29", latest="1.7.29", other_tags="1.7.29"
+    )
+    message = guard(*files)
+    assert message is not None
+    assert "harness pin" in message
+    assert "'^1.7.29'" in message
+
+
 def test_the_harness_pin_is_not_past_what_the_baseline_has_seen() -> None:
     pin = json.loads(HARNESS_PACKAGE.read_text(encoding="utf-8"))["dependencies"]["better-auth"]
     seen = json.loads(BASELINE.read_text(encoding="utf-8"))["tags"]["latest"]["version"]
