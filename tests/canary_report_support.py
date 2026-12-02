@@ -124,6 +124,11 @@ def report(
     changed: str = "",
     watch_at: str = ANSWERED,
     files_at: str = ANSWERED,
+    dependabot: str | None = None,
+    dependabot_failed: str = "",
+    dependabot_passed: str = "",
+    dependabot_at: str = ANSWERED,
+    run_url: str = RUN_URL,
 ) -> int:
     expected = recorded_versions(results) if versions is None else list(versions)
     lanes = {**default_jobs(results), **(jobs or {})}
@@ -132,7 +137,7 @@ def report(
         "--results-dir",
         str(results),
         "--run-url",
-        RUN_URL,
+        run_url,
         "--upstream-watch",
         watch,
         "--head-job",
@@ -151,6 +156,20 @@ def report(
         watch_at,
         "--upstream-files-at",
         files_at,
+        *(
+            []
+            if dependabot is None
+            else [
+                "--dependabot-runs",
+                dependabot,
+                "--dependabot-failed",
+                dependabot_failed,
+                "--dependabot-passed",
+                dependabot_passed,
+                "--dependabot-at",
+                dependabot_at,
+            ]
+        ),
         *([] if expect_wheel is None else ["--expect-wheel-version", expect_wheel]),
     ]
     return script.main(argv, gh=gh, clock=None if now is None else (lambda: now))
