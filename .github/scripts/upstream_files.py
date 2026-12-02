@@ -562,12 +562,25 @@ def tag_lines(outcome: Outcome) -> list[str]:
     return lines
 
 
+def printable(line: str) -> str:
+    """The line with each character that is neither a tab nor printable written as its escape
+    (`\\x1b`, `\\u202e`): an escape sequence would erase the line above it on a terminal, and a
+    bidirectional override reorders what a reviewer reads in the summary."""
+    if line.replace("\t", "").isprintable():
+        return line
+    return "".join(
+        char if char == "\t" or char.isprintable() else char.encode("unicode_escape").decode()
+        for char in line
+    )
+
+
 def decoded(content: bytes | None) -> list[str]:
-    """Upstream text as diff input, one entry per line, with no carriage return left in it."""
+    """Upstream text as diff input, one entry per line, with no carriage return left in it and
+    nothing in it a terminal or a reader could act on. The hashes are of the raw bytes."""
     if content is None:
         return []
     text = content.decode("utf-8", errors="replace")
-    return [line.rstrip("\r\n") + "\n" for line in text.splitlines()]
+    return [printable(line.rstrip("\r\n")) + "\n" for line in text.splitlines()]
 
 
 Sides = tuple[list[str], list[str]]
