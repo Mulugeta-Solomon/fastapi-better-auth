@@ -341,7 +341,10 @@ class Registry:
         url = fields.get("tarball")
         if not isinstance(url, str):
             fail(f"the {package} {version} manifest names no tarball")
-        parts = urllib.parse.urlsplit(url)
+        try:
+            parts = urllib.parse.urlsplit(url)
+        except ValueError:
+            fail(f"the tarball URL of {package} {version} is not https on {REGISTRY_HOST}")
         if (
             parts.scheme != "https"
             or parts.netloc != REGISTRY_HOST
