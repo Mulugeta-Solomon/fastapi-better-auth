@@ -218,17 +218,28 @@ def tarball(fetch: Fetch, url: str, integrity: object) -> bytes:
     return inflate(data, url)
 
 
+def outside_root(name: str) -> bool:
+    """A member npm would not install as `package/...`: another first component, or an empty, `.`
+    or `..` one. npm drops the first component of every member, whatever it is called."""
+    if name != ROOT_DIRECTORY.rstrip("/") and not name.startswith(ROOT_DIRECTORY):
+        return True
+    return any(part in {"", ".", ".."} for part in name.split("/"))
+
+
 def members(raw: bytes, paths: Iterable[str]) -> dict[str, bytes | None]:
     """Each path's bytes, read in memory by its exact name under `package/`; None when absent.
 
     A watched name that is a link, a directory or anything but a regular file, that appears more
-    than once, or that is over the member cap is a loud failure, never a guess."""
+    than once, or that is over the member cap is a loud failure, never a guess. So is a tarball
+    holding any member outside `package/`: the file hashed may not be the file npm installs."""
     wanted = {f"{ROOT_DIRECTORY}{path}": path for path in paths}
     found: dict[str, bytes | None] = dict.fromkeys(wanted.values())
     seen: set[str] = set()
+    strays = 0
     try:
         with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
             for member in archive:
+                strays += outside_root(member.name)
                 path = wanted.get(member.name)
                 if path is None:
                     continue
@@ -245,6 +256,12 @@ def members(raw: bytes, paths: Iterable[str]) -> dict[str, bytes | None]:
                 found[path] = handle.read(MAX_MEMBER_BYTES + 1)
     except (tarfile.TarError, EOFError, OSError):
         fail("the tarball is not a readable tar archive")
+    if strays:
+        fail(
+            f"the tarball holds {strays} member{'' if strays == 1 else 's'} outside package/ or"
+            " under an empty, . or .. path component, so the file hashed may not be the file npm"
+            " installs"
+        )
     return found
 
 
