@@ -817,7 +817,11 @@ def test_a_report_where_everything_is_skipped_still_says_nothing_to_report(
     code = report(script, tmp_path / "never-downloaded", gh, dependabot="skipped")
 
     assert code == 0
-    assert "nothing to report" in capsys.readouterr().out
+    said = (
+        "no leg ran, the watch did not decide, the upstream files were not compared and "
+        "Dependabot's runs were not checked; nothing to report"
+    )
+    assert capsys.readouterr().out.splitlines() == [said]
     assert gh.calls == []
 
 
