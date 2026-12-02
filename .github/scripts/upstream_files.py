@@ -69,6 +69,10 @@ MAX_UNPACKED_BYTES = 32 * 1024 * 1024
 """What one tarball may inflate to, in memory; better-auth 1.7.29 inflates to 2.5 MB."""
 MAX_MEMBER_BYTES = 2 * 1024 * 1024
 """better-auth 1.7.29's largest member is 147 kB."""
+MAX_DIFF_INPUT_LINES = 20_000
+"""Per side. In the summary no file with more lines than this on either side is diffed: difflib is
+far slower than linear on lines that each repeat a little under one percent of the time (5 seconds
+for two 40,000-line sides), and a member may be 2 MiB. `diff` at a terminal is not capped."""
 MAX_DIFF_LINES = 400
 MAX_DIFF_BYTES = 48 * 1024
 """Per changed file in the summary. A line cap alone does not bound one enormous line."""
@@ -566,18 +570,27 @@ def decoded(content: bytes | None) -> list[str]:
     return [line.rstrip("\r\n") + "\n" for line in text.splitlines()]
 
 
-def unified(change: Change, before: Release, after: Release) -> list[str]:
+Sides = tuple[list[str], list[str]]
+"""A changed file's decoded lines: before, then after."""
+
+
+def sides(change: Change, before: Release, after: Release) -> Sides:
+    return (
+        decoded(before.contents[change.package][change.path]),
+        decoded(after.contents[change.package][change.path]),
+    )
+
+
+def unified(
+    change: Change, before: Release, after: Release, text: Sides | None = None
+) -> list[str]:
     def label(release: Release) -> str:
         if release.contents[change.package][change.path] is None:
             return "/dev/null"
         return f"{change.package}@{release.versions[change.package]}/{change.path}"
 
-    lines = difflib.unified_diff(
-        decoded(before.contents[change.package][change.path]),
-        decoded(after.contents[change.package][change.path]),
-        fromfile=label(before),
-        tofile=label(after),
-    )
+    old, new = sides(change, before, after) if text is None else text
+    lines = difflib.unified_diff(old, new, fromfile=label(before), tofile=label(after))
     return [line if line.endswith("\n") else f"{line}\n" for line in lines]
 
 
@@ -589,22 +602,27 @@ def fenced(text: str) -> str:
 
 
 def diff_block(outcome: Outcome, change: Change) -> str:
-    lines = unified(change, outcome.before, outcome.after)
-    text = "".join(lines[:MAX_DIFF_LINES])
-    cut = len(lines) > MAX_DIFF_LINES
-    data = text.encode()
-    if len(data) > MAX_DIFF_BYTES:
-        text = data[:MAX_DIFF_BYTES].decode("utf-8", errors="ignore").rstrip("\n") + "\n"
-        cut = True
     heading = (
         f"### better-auth@{outcome.tag}: {change.kind} {change.package} {change.path},"
         f" {outcome.before.version} to {outcome.after.version}"
     )
-    block = f"{heading}\n\n{fenced(text)}\n"
-    if cut:
-        command = (
-            f"{COMMAND} diff --tag {outcome.tag} --package {change.package} --path {change.path}"
+    command = f"{COMMAND} diff --tag {outcome.tag} --package {change.package} --path {change.path}"
+    text = sides(change, outcome.before, outcome.after)
+    if max(len(side) for side in text) > MAX_DIFF_INPUT_LINES:
+        return (
+            f"{heading}\n\nThis file is too large to diff here: {len(text[0])} lines before and"
+            f" {len(text[1])} lines after, over the cap of {MAX_DIFF_INPUT_LINES} lines a side."
+            f" The whole diff: `{command}`\n\n"
         )
+    lines = unified(change, outcome.before, outcome.after, text)
+    body = "".join(lines[:MAX_DIFF_LINES])
+    cut = len(lines) > MAX_DIFF_LINES
+    data = body.encode()
+    if len(data) > MAX_DIFF_BYTES:
+        body = data[:MAX_DIFF_BYTES].decode("utf-8", errors="ignore").rstrip("\n") + "\n"
+        cut = True
+    block = f"{heading}\n\n{fenced(body)}\n"
+    if cut:
         block += (
             f"This diff was cut to at most {MAX_DIFF_LINES} lines and {MAX_DIFF_BYTES} bytes;"
             f" it has {len(lines)} lines. All of it: `{command}`\n\n"
