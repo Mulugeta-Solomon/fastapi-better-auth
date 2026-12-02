@@ -119,6 +119,25 @@ def test_a_changed_tag_with_no_open_issue_files_one(script: Report, tmp_path: pa
     assert "dist/" not in body
 
 
+@pytest.mark.parametrize(
+    ("changed", "title", "tag"),
+    [("latest=1.7.30", LATEST, "latest"), ("release-1.6=1.6.36", LINE_1_6, "release-1.6")],
+)
+def test_the_issue_says_where_the_difference_is_once_the_tag_has_moved_again(
+    script: Report, tmp_path: pathlib.Path, changed: str, title: str, tag: str
+) -> None:
+    """The issue is filed once and never commented on, so it names the way to the current
+    difference: the newest run's summary, or `diff` on the maintainer's machine."""
+    gh = Gh({})
+
+    report(script, tmp_path, gh, files="success", changed=changed)
+
+    body = body_of(gh, title)
+    assert "moved again" in body
+    assert "newest canary run's summary" in body
+    assert f"`python .github/scripts/upstream_files.py diff --tag {tag}`" in body
+
+
 def test_the_title_names_the_line_and_never_a_version(
     script: Report, tmp_path: pathlib.Path
 ) -> None:
