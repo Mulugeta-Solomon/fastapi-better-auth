@@ -24,8 +24,10 @@ CITATION = re.compile(
     r"(?P<path>dist/[A-Za-z0-9_./-]+?\.(?:mjs|d\.mts))(?![A-Za-z0-9_.-])"
 )
 """A path under `dist/` ending `.mjs` or `.d.mts`; the package when one is written onto it."""
-MIN_CITED_PATHS = 30
-"""31 distinct paths were cited on 2026-12-02: a scan that finds far fewer is broken."""
+BARE_NAME = re.compile(r"`(?P<name>[A-Za-z0-9_-]+\.(?:mjs|d\.mts))`")
+"""A file named on its own after a full path in the same sentence, as `user.mjs` is."""
+MIN_CITED_PATHS = 25
+"""28 distinct full paths were cited on 2026-12-02: a scan that finds far fewer is broken."""
 
 
 def scanned_files() -> Iterator[pathlib.Path]:
@@ -84,14 +86,20 @@ def test_every_cited_upstream_path_is_watched_or_excluded() -> None:
 
 
 def test_every_listed_path_is_cited() -> None:
-    """A line left behind after its citation was removed watches a file nothing reads."""
+    """A line left behind after its citation was removed watches a file nothing reads. A file
+    cited by its bare name counts, as `user.mjs` is after `dist/db/schema/session.mjs`."""
     cited = {path for path, _, _ in citations()}
+    bare = {
+        match["name"]
+        for path in scanned_files()
+        for match in BARE_NAME.finditer(path.read_text(encoding="utf-8"))
+    }
 
     stale = [
         f"{package} {path}"
         for package, paths in listed().items()
         for path in paths
-        if path not in cited
+        if path not in cited and path.rsplit("/", 1)[-1] not in bare
     ]
 
     assert stale == []
