@@ -236,6 +236,13 @@ HOLDING_SHAPES: dict[str, Callable[[object], object]] = {
 NOT_ENTERED_SHAPES = frozenset({"in-a-list", "in-a-dict-value", "in-a-dict-key"})
 """The `ARGS_SHAPES` whose exception sits inside a container, so it is read but not entered."""
 
+HOLDING_ENTERED: dict[str, list[str]] = {
+    "in-args": [RAISED_VALUE_ERROR],
+    "in-a-list": [],
+    "in-an-attribute": [RAISED_CARRYING],
+}
+"""The entry an exception in a `HOLDING_SHAPES` shape adds beside its frame local, if entered."""
+
 
 class TestTheOneWalk:
     """`holding` is the only walk: it follows what an exception links to, and what a frame holds."""
@@ -328,12 +335,17 @@ class TestTheOneWalk:
 
     @pytest.mark.parametrize("shape", HOLDING_SHAPES)
     def test_an_ignored_object_inside_an_exception_is_not_a_hit(self, shape: str) -> None:
+        """The precondition is the exact list: this test's own `carrier` local is on the
+        traceback and would make any non-empty check pass, so the entries for the exception
+        holding the carrier are named, and `ignore` has to clear all of them."""
         carrier = [TOKEN]
 
         with pytest.raises(RuntimeError) as caught:
             _refuse(HOLDING_SHAPES[shape](carrier))
 
-        assert holding(caught.value, TOKEN) != []
+        own_local = f"{FILE}:test_an_ignored_object_inside_an_exception_is_not_a_hit.carrier"
+        expected = sorted([own_local, f"{FILE}:_refuse.inner", *HOLDING_ENTERED[shape]])
+        assert holding(caught.value, TOKEN) == expected
         assert holding(caught.value, TOKEN, ignore=[carrier]) == []
 
     def test_an_ignored_exception_is_still_followed(self) -> None:
