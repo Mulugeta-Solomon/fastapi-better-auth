@@ -45,8 +45,11 @@ MESSAGES: Mapping[str, str] = {
 
 LIVE_MESSAGE_KEYS = ("helper", "local", "async", "setup", "teardown")
 
-LIVE_SUMMARY = re.compile(r"^3 failed, 1 passed, 2 errors in [0-9.]+s$", re.MULTILINE)
-BOTH_SUMMARY = re.compile(r"^4 failed, 1 passed, 2 errors in [0-9.]+s$", re.MULTILINE)
+DURATION = r"[0-9.]+s(?: \([0-9]+:[0-9]{2}:[0-9]{2}\))?"
+"""A session's length as pytest prints it: past 60 seconds it appends `(H:MM:SS)`, and a probe
+may run for up to `TIMEOUT_SECONDS`."""
+LIVE_SUMMARY = re.compile(rf"^3 failed, 1 passed, 2 errors in {DURATION}$", re.MULTILINE)
+BOTH_SUMMARY = re.compile(rf"^4 failed, 1 passed, 2 errors in {DURATION}$", re.MULTILINE)
 """The live probe's six outcomes and the one failing test of the probe outside the live lane."""
 FAILED_EXIT = 1
 ENDING_LINES = 8
