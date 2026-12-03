@@ -20,7 +20,7 @@ from tests.conftest import SPEED_INDEPENDENT
 
 TESTS = pathlib.Path(__file__).resolve().parent
 OWN_DEADLINE = re.compile(r"\bdeadline\s*=")
-"""A `deadline=` in a test file overrides the profile for that test, whatever the profile says."""
+"""A deadline named in a test's own `@settings` overrides the profile for that test."""
 
 
 def test_the_speed_independent_profile_is_the_active_one() -> None:
@@ -49,9 +49,10 @@ def test_a_given_test_runs_with_no_deadline_and_no_too_slow_check(_: None) -> No
 
 
 def test_no_hypothesis_test_sets_a_deadline_of_its_own() -> None:
+    """Test modules only: the profile itself, in `tests/conftest.py`, is where a deadline is set."""
     using_hypothesis = [
         path
-        for path in sorted(TESTS.rglob("*.py"))
+        for path in sorted(TESTS.rglob("test_*.py"))
         if "hypothesis" in path.read_text(encoding="utf-8")
     ]
     found = [
