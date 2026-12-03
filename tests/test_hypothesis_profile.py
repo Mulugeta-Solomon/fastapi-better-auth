@@ -58,12 +58,19 @@ RESTORED = "speed-independent-restored-after-a-test"
 
 
 def check_the_active_settings() -> None:
-    assert settings.default is settings.get_profile(SPEED_INDEPENDENT)
+    # What is in force, never which object: `--hypothesis-verbosity` loads a profile derived
+    # from ours, with the same values, so an identity check fails a valid diagnostic run.
+    active = settings.default
+    assert active is not None
+
+    assert active.deadline is None
+    assert HealthCheck.too_slow in active.suppress_health_check
 
 
-def test_the_speed_independent_profile_is_the_active_one() -> None:
-    """Checked by identity, so it fails under `CI` too, where the built-in `ci` profile would
-    otherwise make every value below look right."""
+def test_the_active_settings_have_no_deadline_and_no_too_slow_check() -> None:
+    """Under `CI` the built-in `ci` profile holds the same two values, so there this cannot tell
+    ours from it; `test_the_profile_has_no_deadline_and_no_too_slow_check` still needs ours
+    registered, and a local run needs it loaded."""
     check_the_active_settings()
 
 
