@@ -1,0 +1,65 @@
+"""Every Hypothesis test runs with no per-example deadline and no `too_slow` health check (F19).
+
+Both are decided by the wall clock: under CPU load a correct example of
+`test_remote_verifier_pipeline.py` overran Hypothesis's default 200 ms deadline, and its input
+generation tripped `too_slow`, so a slow machine decided the result. Under `CI` Hypothesis's own
+`ci` profile already turns both off, which is why only a local run went red. `tests/conftest.py`
+loads one profile for the whole suite instead of a setting per test; these read the settings a
+test really runs with. Public API only, all of it present at the declared `hypothesis>=6.100`.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import re
+
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+
+from tests.conftest import SPEED_INDEPENDENT
+
+TESTS = pathlib.Path(__file__).resolve().parent
+OWN_DEADLINE = re.compile(r"\bdeadline\s*=")
+"""A `deadline=` in a test file overrides the profile for that test, whatever the profile says."""
+
+
+def test_the_speed_independent_profile_is_the_active_one() -> None:
+    """Checked by identity, so it fails under `CI` too, where the built-in `ci` profile would
+    otherwise make every value below look right."""
+    assert settings.default is settings.get_profile(SPEED_INDEPENDENT)
+
+
+def test_the_profile_has_no_deadline_and_no_too_slow_check() -> None:
+    profile = settings.get_profile(SPEED_INDEPENDENT)
+
+    assert profile.deadline is None
+    assert HealthCheck.too_slow in profile.suppress_health_check
+
+
+@settings(derandomize=True, max_examples=1)
+@given(st.none())
+def test_a_given_test_runs_with_no_deadline_and_no_too_slow_check(_: None) -> None:
+    """Shaped like the suite's own Hypothesis tests: a `@settings` that names neither value
+    inherits both from the profile. Inside the body, `settings.default` is the test's own."""
+    effective = settings.default
+    assert effective is not None
+
+    assert effective.deadline is None
+    assert HealthCheck.too_slow in effective.suppress_health_check
+
+
+def test_no_hypothesis_test_sets_a_deadline_of_its_own() -> None:
+    using_hypothesis = [
+        path
+        for path in sorted(TESTS.rglob("*.py"))
+        if "hypothesis" in path.read_text(encoding="utf-8")
+    ]
+    found = [
+        f"{path.relative_to(TESTS)}:{number}"
+        for path in using_hypothesis
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
+        if OWN_DEADLINE.search(line)
+    ]
+
+    assert len(using_hypothesis) >= 4, "the search found fewer files than use Hypothesis today"
+    assert found == [], f"these lines set a deadline the profile cannot override: {found}"
