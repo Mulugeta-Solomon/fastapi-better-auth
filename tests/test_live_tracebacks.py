@@ -159,6 +159,10 @@ def test_the_summary_line_matches_however_long_the_probe_ran(which: str, duratio
         "4 failed, 1 passed, 1 error in 118.85s (0:01:58)",
         "3 failed, 1 passed, 2 errors in 118.85s (0:01:58) and more",
         "3 failed, 1 passed, 2 errors in 118.85s (soon)",
+        "3 failed, 1 passed, 2 errors in 118.85s (0:1:58)",
+        "4 failed, 1 passed, 2 errors in 118.85s (0:1:58)",
+        "3 failed, 1 passed, 2 errors in (0:01:58)",
+        "4 failed, 1 passed, 2 errors in s (0:01:58)",
         "13 failed, 1 passed, 2 errors in 0.85s",
     ],
 )
