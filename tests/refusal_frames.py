@@ -3,8 +3,14 @@
 D-094 promises that an error reporter which captures frame locals - Sentry, `cgitb`, a debug
 middleware - finds nothing on any refusal traceback this library produces. `holding` is how that
 is checked from the outside: drive the dispatcher through the resolver FastAPI itself awaits, then
-walk every frame of the resulting exception, and of everything it chains to, looking for the
+walk every frame of the resulting exception, and of everything it reaches, looking for the
 credential.
+
+`holding` is the one walk, and the strict one. It reaches an exception's cause and context, a
+group's members at any nesting, and any exception a frame local holds, entered through its own
+traceback. Every local, such an exception included, is also checked as a value, and the `args` of
+an exception it meets are read beside its attributes. Each exception is walked once, so a cycle
+ends. An exception inside a list or a dict is read as a value but its traceback is not entered.
 
 Two objects are deliberately out of scope, and each row passes them to `holding(ignore=...)`:
 
@@ -121,43 +127,14 @@ def _holds(value: object, needle: str, excluded: frozenset[int], depth: int = 0)
         return any(_holds(item, needle, excluded, depth + 1) for item in entries)
     if inspect.isclass(value) or inspect.ismodule(value):
         return False
+    if isinstance(value, BaseException):
+        # `vars` of `ValueError(token)` is empty; `args` is where a reporter's `repr` reads it.
+        carried = [*value.args, *vars(value).values()]
+        return any(_holds(item, needle, excluded, depth + 1) for item in carried)
     if hasattr(value, "__dict__"):
         return any(_holds(item, needle, excluded, depth + 1) for item in vars(value).values())
     slots = getattr(type(value), "__slots__", ())
     return any(_holds(getattr(value, name, None), needle, excluded, depth + 1) for name in slots)
-
-
-def _frames(exc: BaseException) -> Iterator[tuple[str, str, str, object]]:
-    """Every `(file, function, local name, value)` on this exception and everything it chains to."""
-    seen: set[int] = set()
-    pending: list[BaseException] = [exc]
-    while pending:
-        current = pending.pop()
-        if id(current) in seen:
-            continue
-        seen.add(id(current))
-        traceback = current.__traceback__
-        while traceback:
-            frame = traceback.tb_frame
-            name = frame.f_code.co_filename.replace("\\", "/").rsplit("/", 1)[-1]
-            for key, value in list(frame.f_locals.items()):
-                if key != "self":
-                    yield name, frame.f_code.co_name, key, value
-            traceback = traceback.tb_next
-        pending.extend(
-            found for found in (current.__cause__, current.__context__) if found is not None
-        )
-
-
-def holding(exc: BaseException, needle: str, *, ignore: Sequence[object] = ()) -> list[str]:
-    """Every frame local that still carries `needle`, as `file:function.local`."""
-    excluded = frozenset(id(item) for item in ignore)
-    found = {
-        f"{file}:{function}.{key}"
-        for file, function, key, value in _frames(exc)
-        if _holds(value, needle, excluded)
-    }
-    return sorted(found)
 
 
 def _linked(exc: BaseException) -> list[BaseException]:
@@ -169,18 +146,24 @@ def _linked(exc: BaseException) -> list[BaseException]:
     return linked
 
 
-def holding_reachable(
-    exc: BaseException, needle: str, *, ignore: Sequence[object] = ()
-) -> list[str]:
-    """`holding`, and also through every exception a frame local holds, to any depth.
+def _locals(exc: BaseException) -> Iterator[tuple[str, str, str, object]]:
+    """Every `(file, function, local name, value)` on `exc`'s own traceback, `self` included."""
+    traceback = exc.__traceback__
+    while traceback:
+        frame = traceback.tb_frame
+        name = frame.f_code.co_filename.replace("\\", "/").rsplit("/", 1)[-1]
+        for key, value in list(frame.f_locals.items()):
+            yield name, frame.f_code.co_name, key, value
+        traceback = traceback.tb_next
 
-    `holding` walks the frames of the refusal and of what it chains to. A local can still hold
-    another exception, whose own traceback carries the frames it was raised through. This walk
-    follows such a local into that exception: its traceback, its cause and context, and a group's
-    members. Each exception is walked once, so a cycle ends.
+
+def _frames(exc: BaseException) -> Iterator[tuple[str, str, str, object]]:
+    """Every `(file, function, local name, value)` reachable from `exc`, each exception once.
+
+    An exception is entered through its cause, its context, a group's members and any frame local
+    that is itself an exception, and that local is entered whatever its name. `self` is the one
+    name whose value is not yielded: the object a method runs on is not a value the method took.
     """
-    excluded = frozenset(id(item) for item in ignore)
-    found: set[str] = set()
     seen: set[int] = set()
     pending: list[BaseException] = [exc]
     while pending:
@@ -189,16 +172,31 @@ def holding_reachable(
             continue
         seen.add(id(current))
         pending.extend(_linked(current))
-        traceback = current.__traceback__
-        while traceback:
-            frame = traceback.tb_frame
-            name = frame.f_code.co_filename.replace("\\", "/").rsplit("/", 1)[-1]
-            for key, value in list(frame.f_locals.items()):
-                if isinstance(value, BaseException):
-                    pending.append(value)
-                elif key != "self" and _holds(value, needle, excluded):
-                    found.add(f"{name}:{frame.f_code.co_name}.{key}")
-            traceback = traceback.tb_next
+        for file, function, key, value in _locals(current):
+            if isinstance(value, BaseException):
+                pending.append(value)
+            if key != "self":
+                yield file, function, key, value
+
+
+def holding(exc: BaseException, needle: str, *, ignore: Sequence[object] = ()) -> list[str]:
+    """Every frame local that still carries `needle`, as `file:function.local`.
+
+    The one walk. It covers the frames of `exc` and of everything it reaches: its cause and
+    context, a group's members at any nesting, and an exception that a frame local holds, followed
+    into that exception's own traceback, chain and members. A local is checked as a value as well
+    as followed, and the `args` of any exception met as a value are read with its attributes.
+
+    Not covered: an exception inside a list or a dict in a local is read as a value but its
+    traceback is not entered. `ignore` skips an object as a value at every depth; it does not stop
+    the walk entering an exception, which is not what `ignore` is for.
+    """
+    excluded = frozenset(id(item) for item in ignore)
+    found = {
+        f"{file}:{function}.{key}"
+        for file, function, key, value in _frames(exc)
+        if _holds(value, needle, excluded)
+    }
     return sorted(found)
 
 

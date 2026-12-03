@@ -34,7 +34,6 @@ from tests.refusal_frames import (
     Store,
     claims,
     holding,
-    holding_reachable,
     jwt_verifier,
     request,
     stored_session,
@@ -183,7 +182,7 @@ async def test_a_replaced_grouped_leaf_is_not_reachable_from_the_refusal(
 
     error = await refused_with(Regrouping(refusal), connection, **settings)
 
-    assert holding_reachable(error, GROUPED_CREDENTIAL, ignore=[connection]) == []
+    assert holding(error, GROUPED_CREDENTIAL, ignore=[connection]) == []
 
 
 @pytest.mark.anyio
@@ -195,7 +194,7 @@ async def test_a_leaf_left_alone_is_raised_as_itself_with_the_verifier_s_own_fra
 
     error = await refused_with(Regrouping(plain), connection)
 
-    holders = holding_reachable(error, GROUPED_CREDENTIAL, ignore=[connection])
+    holders = holding(error, GROUPED_CREDENTIAL, ignore=[connection])
     assert type(error) is AuthServiceUnavailable
     assert holders == ["test_unavailable_frames.py:verify.credential"]
 
