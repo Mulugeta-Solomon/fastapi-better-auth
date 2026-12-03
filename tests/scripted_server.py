@@ -155,11 +155,13 @@ def hangup() -> Responder:
     return respond
 
 
-def trickling(*, interval: float) -> Responder:
+def trickling(*, interval: float, flowing: anyio.Event | None = None) -> Responder:
     """Answers, then dribbles one byte at a time, forever.
 
     Every byte resets a read timeout, so a per-operation budget alone never fires: this is
-    the shape only a deadline over the whole exchange can end.
+    the shape only a deadline over the whole exchange can end. `flowing`, when given, is set
+    once the first byte of the body has been sent - how a test knows, by an event and not by a
+    timer, that the response has started to trickle.
     """
 
     async def respond(request: Received, stream: SocketStream) -> None:
@@ -169,6 +171,8 @@ def trickling(*, interval: float) -> Responder:
         while True:
             await anyio.sleep(interval)
             await stream.send(b"x")
+            if flowing is not None:
+                flowing.set()
 
     return respond
 
