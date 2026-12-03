@@ -13,14 +13,34 @@ from __future__ import annotations
 import pathlib
 import re
 
+import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from tests.conftest import SPEED_INDEPENDENT
 
 TESTS = pathlib.Path(__file__).resolve().parent
-OWN_DEADLINE = re.compile(r"\bdeadline\s*=")
+OVERRIDES = re.compile(r"\bdeadline\s*=")
 """A deadline named in a test's own `@settings` overrides the profile for that test."""
+
+OVERRIDING_LINES = (
+    "@settings(deadline=None)",
+    "@settings(max_examples=10, deadline = 500)",
+    "@settings(suppress_health_check=[HealthCheck.filter_too_much])",
+    'settings.load_profile("ci")',
+    'hypothesis.settings.register_profile("fast", max_examples=5)',
+)
+HARMLESS_LINES = (
+    "verifier(store, lookup_deadline=DEADLINE)",
+    "the deadline under test",
+    "assert profile.deadline is None",
+    "assert HealthCheck.too_slow in effective.suppress_health_check",
+)
+
+
+def searched() -> list[pathlib.Path]:
+    this_file = pathlib.Path(__file__).resolve()
+    return sorted(path for path in TESTS.rglob("test_*.py") if path != this_file)
 
 
 def test_the_speed_independent_profile_is_the_active_one() -> None:
@@ -51,16 +71,33 @@ def test_a_given_test_runs_with_no_deadline_and_no_too_slow_check(_: None) -> No
 def test_no_hypothesis_test_sets_a_deadline_of_its_own() -> None:
     """Test modules only: the profile itself, in `tests/conftest.py`, is where a deadline is set."""
     using_hypothesis = [
-        path
-        for path in sorted(TESTS.rglob("test_*.py"))
-        if "hypothesis" in path.read_text(encoding="utf-8")
+        path for path in searched() if "hypothesis" in path.read_text(encoding="utf-8")
     ]
     found = [
         f"{path.relative_to(TESTS)}:{number}"
         for path in using_hypothesis
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
-        if OWN_DEADLINE.search(line)
+        if OVERRIDES.search(line)
     ]
 
     assert len(using_hypothesis) >= 4, "the search found fewer files than use Hypothesis today"
     assert found == [], f"these lines set a deadline the profile cannot override: {found}"
+
+
+@pytest.mark.parametrize("line", OVERRIDING_LINES)
+def test_the_search_finds_every_way_a_module_overrides_the_profile(line: str) -> None:
+    assert OVERRIDES.search(line), f"the search would miss {line!r}"
+
+
+@pytest.mark.parametrize("line", HARMLESS_LINES)
+def test_the_search_leaves_a_line_that_overrides_nothing(line: str) -> None:
+    assert not OVERRIDES.search(line), f"the search would refuse {line!r}"
+
+
+def test_the_search_reads_every_module_but_the_profile_and_this_file() -> None:
+    names = {path.relative_to(TESTS).as_posix() for path in searched()}
+
+    assert "scripted_server.py" in names, "a helper module that is not a test is not searched"
+    assert "e2e/conftest.py" in names
+    assert "conftest.py" not in names
+    assert "test_hypothesis_profile.py" not in names
