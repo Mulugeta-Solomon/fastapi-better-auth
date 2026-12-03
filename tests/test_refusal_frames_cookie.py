@@ -41,6 +41,7 @@ from tests.refusal_frames import (
     request,
     stored_session,
 )
+from tests.skips import platform_lacks_if
 
 FILE = "test_refusal_frames_cookie.py"
 
@@ -453,7 +454,7 @@ class TestAnEnteredExceptionIsCheckedAsAValue:
     def test_an_instance_attribute_is_checked(self) -> None:
         assert holding(_refusal(cause=_carrying(TOKEN)), TOKEN) == ["(raised):Carrying"]
 
-    @pytest.mark.skipif(sys.version_info < (3, 11), reason="add_note arrived in Python 3.11")
+    @platform_lacks_if(sys.version_info < (3, 11), reason="add_note is Python 3.11 and later")
     def test_a_note_is_checked(self) -> None:
         noted = ValueError("refused")
         cast("Any", noted).add_note(TOKEN)
