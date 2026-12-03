@@ -8,9 +8,12 @@ credential.
 
 `holding` is the one walk, and the strict one. It reaches an exception's cause and context, a
 group's members at any nesting, and any exception a frame local holds, entered through its own
-traceback. Every local, such an exception included, is also checked as a value, and the `args` of
-an exception it meets are read beside its attributes. Each exception is walked once, so a cycle
-ends. An exception inside a list or a dict is read as a value but its traceback is not entered.
+traceback. Every local, and every exception it enters, is also checked as a value: the `args` and
+attributes of an exception are read, because a reporter writes the message of each exception in
+the chain. A hit on a local is `file:function.local`; a hit on an exception entered is
+`(raised):` and the type's name, with nothing from its text. Each exception is walked once, so a
+cycle ends. An exception inside a list or a dict is read as a value but its traceback is not
+entered.
 
 Two objects are deliberately out of scope, and each row passes them to `holding(ignore=...)`:
 
@@ -73,6 +76,9 @@ COOKIE_NAME = "better-auth.session_token"
 APP = "https://app.example.com"
 EVIL = "https://evil.example.com"
 USER_ID = "u1"
+
+RAISED = "(raised)"
+"""The prefix of a hit on an exception the walk entered, in place of `file:function.local`."""
 
 MAX_DEPTH = 6
 """How far into a frame local the walk reaches.
@@ -157,12 +163,15 @@ def _locals(exc: BaseException) -> Iterator[tuple[str, str, str, object]]:
         traceback = traceback.tb_next
 
 
-def _frames(exc: BaseException) -> Iterator[tuple[str, str, str, object]]:
-    """Every `(file, function, local name, value)` reachable from `exc`, each exception once.
+def _frames(exc: BaseException) -> Iterator[tuple[str, object]]:
+    """Every `(entry, value)` reachable from `exc`, each exception once.
 
     An exception is entered through its cause, its context, a group's members and any frame local
-    that is itself an exception, and that local is entered whatever its name. `self` is the one
-    name whose value is not yielded: the object a method runs on is not a value the method took.
+    that is itself an exception, and that local is entered whatever its name. Each exception
+    entered is yielded as a value, named `(raised):` and its type's name: a reporter writes the
+    message of every exception in the chain, and the name carries nothing from that message. Each
+    frame local is yielded as `file:function.local`, except `self`: the object a method runs on is
+    not a value the method took.
     """
     seen: set[int] = set()
     pending: list[BaseException] = [exc]
@@ -172,31 +181,32 @@ def _frames(exc: BaseException) -> Iterator[tuple[str, str, str, object]]:
             continue
         seen.add(id(current))
         pending.extend(_linked(current))
+        yield f"{RAISED}:{type(current).__name__}", current
         for file, function, key, value in _locals(current):
             if isinstance(value, BaseException):
                 pending.append(value)
             if key != "self":
-                yield file, function, key, value
+                yield f"{file}:{function}.{key}", value
 
 
 def holding(exc: BaseException, needle: str, *, ignore: Sequence[object] = ()) -> list[str]:
-    """Every frame local that still carries `needle`, as `file:function.local`.
+    """Every frame local, and every exception entered, that still carries `needle`.
 
     The one walk. It covers the frames of `exc` and of everything it reaches: its cause and
     context, a group's members at any nesting, and an exception that a frame local holds, followed
     into that exception's own traceback, chain and members. A local is checked as a value as well
-    as followed, and the `args` of any exception met as a value are read with its attributes.
+    as followed, and so is every exception entered, `exc` itself included: the `args` and
+    attributes of an exception are read as a value.
+
+    A hit on a frame local is `file:function.local`. A hit on an exception entered is
+    `(raised):` and the type's name, such as `(raised):ValueError`: stable, and never a value.
 
     Not covered: an exception inside a list or a dict in a local is read as a value but its
-    traceback is not entered. `ignore` skips an object as a value at every depth; it does not stop
-    the walk entering an exception, which is not what `ignore` is for.
+    traceback is not entered. `ignore` skips an object as a value at every depth, an exception
+    included; it does not stop the walk entering that exception's frames.
     """
     excluded = frozenset(id(item) for item in ignore)
-    found = {
-        f"{file}:{function}.{key}"
-        for file, function, key, value in _frames(exc)
-        if _holds(value, needle, excluded)
-    }
+    found = {entry for entry, value in _frames(exc) if _holds(value, needle, excluded)}
     return sorted(found)
 
 

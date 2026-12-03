@@ -138,6 +138,12 @@ Raised = TypeVar("Raised", bound=BaseException)
 LEAKY = f"{FILE}:_leaky.session_token"
 """The one holder every hand-made exception below carries: the frame `_leaky` raised from."""
 
+RAISED_VALUE_ERROR = "(raised):ValueError"
+"""How `holding` names a hit on an exception it entered: `(raised):` and the type's name."""
+
+RAISED_CARRYING = "(raised):Carrying"
+RAISED_GROUP = "(raised):ExceptionGroup"
+
 
 def _leaky(session_token: str, factory: Callable[[], BaseException]) -> None:
     raise factory()
@@ -227,6 +233,9 @@ HOLDING_SHAPES: dict[str, Callable[[object], object]] = {
 }
 """An exception holding any object `held`, by `args` or by an instance attribute."""
 
+NOT_ENTERED_SHAPES = frozenset({"in-a-list", "in-a-dict-value", "in-a-dict-key"})
+"""The `ARGS_SHAPES` whose exception sits inside a container, so it is read but not entered."""
+
 
 class TestTheOneWalk:
     """`holding` is the only walk: it follows what an exception links to, and what a frame holds."""
@@ -276,12 +285,13 @@ class TestTheOneWalk:
         """`self` is not checked as a value, but an exception in it is followed like any other.
 
         The failure also carries the token as an attribute: a walk that read `self` as a value
-        would report `refuse.self` as well, and the exact list below says it does not.
+        would report `refuse.self` as well, and the exact list below says it does not. The
+        failure is entered, so its attribute is a hit as an exception, not as `self`.
         """
         with pytest.raises(RuntimeError) as caught:
             _failure().refuse()
 
-        assert holding(caught.value, TOKEN) == [LEAKY]
+        assert holding(caught.value, TOKEN) == ["(raised):Failure", LEAKY]
 
     def test_a_local_named_self_is_not_checked_as_a_value(self) -> None:
         with pytest.raises(ValueError) as caught:
@@ -294,15 +304,20 @@ class TestTheOneWalk:
         with pytest.raises(RuntimeError) as caught:
             _refuse(_carrying(TOKEN))
 
-        assert holding(caught.value, TOKEN) == [f"{FILE}:_refuse.inner"]
+        assert holding(caught.value, TOKEN) == [RAISED_CARRYING, f"{FILE}:_refuse.inner"]
 
     @pytest.mark.parametrize("shape", ARGS_SHAPES)
     def test_it_reads_the_args_of_an_exception_a_frame_holds(self, shape: str) -> None:
-        """`vars(ValueError(token))` is `{}` and `repr` shows `args`, which is what a reporter writes."""
+        """`vars(ValueError(token))` is `{}` and `repr` shows `args`, which is what a reporter writes.
+
+        A local that is itself an exception, or holds one in its `args`, is entered as well, so it
+        is a second hit under its type's name. An exception inside a list or a dict is not entered.
+        """
         with pytest.raises(RuntimeError) as caught:
             _refuse(ARGS_SHAPES[shape](TOKEN))
 
-        assert holding(caught.value, TOKEN) == [f"{FILE}:_refuse.inner"]
+        entered = [RAISED_VALUE_ERROR] if shape not in NOT_ENTERED_SHAPES else []
+        assert holding(caught.value, TOKEN) == [*entered, f"{FILE}:_refuse.inner"]
 
     @pytest.mark.parametrize("shape", HOLDING_SHAPES)
     def test_a_secret_str_in_an_exception_is_not_a_hit(self, shape: str) -> None:
@@ -340,9 +355,10 @@ class TestTheOneWalk:
             buried = _nested(TOKEN, depth)
             return ValueError("refused", buried) if where == "args" else _carrying(buried)
 
+        entered = RAISED_VALUE_ERROR if where == "args" else RAISED_CARRYING
         with pytest.raises(RuntimeError) as caught:
             _refuse(held(MAX_DEPTH - 1))
-        assert holding(caught.value, TOKEN) == [f"{FILE}:_refuse.inner"]
+        assert holding(caught.value, TOKEN) == [entered, f"{FILE}:_refuse.inner"]
 
         with pytest.raises(RuntimeError) as beyond:
             _refuse(held(MAX_DEPTH))
@@ -364,11 +380,6 @@ class TestTheOneWalk:
 
 
 # ---------------------------------------------------------------- an entered exception
-
-RAISED_VALUE_ERROR = "(raised):ValueError"
-"""How `holding` names a hit on an exception it entered: `(raised):` and the type's name."""
-
-RAISED_GROUP = "(raised):ExceptionGroup"
 
 
 def _refusal(
