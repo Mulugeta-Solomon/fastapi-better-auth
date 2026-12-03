@@ -17,8 +17,9 @@ inside a group, an exception held in a frame local and followed into its own tra
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
-from typing import TypeVar, cast
+from typing import Any, TypeVar, cast
 
 import pytest
 from exceptiongroup import ExceptionGroup
@@ -360,6 +361,104 @@ class TestTheOneWalk:
             _holding_itself(TOKEN)
 
         assert holding(caught.value, TOKEN) == [f"{FILE}:_holding_itself.session_token"]
+
+
+# ---------------------------------------------------------------- an entered exception
+
+RAISED_VALUE_ERROR = "(raised):ValueError"
+"""How `holding` names a hit on an exception it entered: `(raised):` and the type's name."""
+
+RAISED_GROUP = "(raised):ExceptionGroup"
+
+
+def _refusal(
+    *, cause: BaseException | None = None, context: BaseException | None = None
+) -> RuntimeError:
+    """A refusal that was never raised, so no frame is on it, linked to `cause` and `context`."""
+    refusal = RuntimeError("refused")
+    refusal.__cause__ = cause
+    refusal.__context__ = context
+    return refusal
+
+
+class TestAnEnteredExceptionIsCheckedAsAValue:
+    """A reporter writes the message of every exception in the chain, so a credential in the
+    `args` or an attribute of one is as exposed as one in a frame local. None of the exceptions
+    here was raised, so no frame holds the credential and only the value check can find it."""
+
+    @pytest.mark.parametrize(
+        "kind", [ValueError, KeyError, OSError], ids=lambda kind: kind.__name__
+    )
+    def test_the_exception_passed_in_is_checked_and_named_by_its_type(
+        self, kind: type[Exception]
+    ) -> None:
+        found = holding(kind(TOKEN), TOKEN)
+
+        assert found == [f"(raised):{kind.__name__}"]
+        assert TOKEN not in " ".join(found)
+
+    def test_its_cause_is_checked(self) -> None:
+        assert holding(_refusal(cause=ValueError(TOKEN)), TOKEN) == [RAISED_VALUE_ERROR]
+
+    def test_its_context_is_checked(self) -> None:
+        assert holding(_refusal(context=ValueError(TOKEN)), TOKEN) == [RAISED_VALUE_ERROR]
+
+    def test_its_context_is_checked_when_from_none_hid_it_from_the_display(self) -> None:
+        refusal = _refusal(context=ValueError(TOKEN))
+        refusal.__suppress_context__ = True
+
+        assert holding(refusal, TOKEN) == [RAISED_VALUE_ERROR]
+
+    def test_a_group_member_is_checked(self) -> None:
+        """The group's own `args` list its members, so the group is a hit as well as the member."""
+        group = ExceptionGroup("refused", [ValueError(TOKEN)])
+
+        assert holding(group, TOKEN) == [RAISED_GROUP, RAISED_VALUE_ERROR]
+
+    def test_a_member_of_a_group_inside_a_group_is_checked(self) -> None:
+        group = ExceptionGroup("outer", [ExceptionGroup("inner", [ValueError(TOKEN)])])
+
+        assert holding(group, TOKEN) == [RAISED_GROUP, RAISED_VALUE_ERROR]
+
+    def test_an_exception_held_only_by_a_frame_local_is_checked_when_it_is_entered(self) -> None:
+        """Beside the frame local that holds it, the exception is entered, and entered once."""
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(ValueError(TOKEN))
+
+        assert holding(caught.value, TOKEN) == [RAISED_VALUE_ERROR, f"{FILE}:_refuse.inner"]
+
+    def test_an_instance_attribute_is_checked(self) -> None:
+        assert holding(_refusal(cause=_carrying(TOKEN)), TOKEN) == ["(raised):Carrying"]
+
+    @pytest.mark.skipif(sys.version_info < (3, 11), reason="add_note arrived in Python 3.11")
+    def test_a_note_is_checked(self) -> None:
+        noted = ValueError("refused")
+        cast("Any", noted).add_note(TOKEN)
+
+        assert holding(_refusal(cause=noted), TOKEN) == [RAISED_VALUE_ERROR]
+
+    def test_a_secret_str_in_the_args_is_not_a_hit(self) -> None:
+        assert holding(_refusal(cause=ValueError(SecretStr(TOKEN))), TOKEN) == []
+
+    def test_an_ignored_object_in_the_args_is_not_a_hit(self) -> None:
+        carrier = [TOKEN]
+
+        assert holding(ValueError(carrier), TOKEN) == [RAISED_VALUE_ERROR]
+        assert holding(ValueError(carrier), TOKEN, ignore=[carrier]) == []
+
+    def test_an_ignored_exception_is_not_a_hit_as_a_value_but_is_still_entered(self) -> None:
+        leaked = _leaked(lambda: ValueError(TOKEN))
+
+        assert holding(leaked, TOKEN) == [RAISED_VALUE_ERROR, LEAKY]
+        assert holding(leaked, TOKEN, ignore=[leaked]) == [LEAKY]
+
+    def test_an_entered_exception_is_read_no_deeper_than_a_local_is(self) -> None:
+        """The exception is one level, as it is when a frame local holds it."""
+        within = ValueError("refused", _nested(TOKEN, MAX_DEPTH - 1))
+        beyond = ValueError("refused", _nested(TOKEN, MAX_DEPTH))
+
+        assert holding(within, TOKEN) == [RAISED_VALUE_ERROR]
+        assert holding(beyond, TOKEN) == []
 
 
 # ---------------------------------------------------------------- the matrix
