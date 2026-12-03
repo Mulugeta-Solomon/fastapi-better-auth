@@ -21,12 +21,15 @@ from tests.conftest import SPEED_INDEPENDENT
 
 TESTS = pathlib.Path(__file__).resolve().parent
 OVERRIDES = re.compile(
-    r"\b(?:deadline\s*=|suppress_health_check\s*=|load_profile|register_profile)"
+    r"\b(?:deadline\s*=(?!=)|suppress_health_check\s*=(?!=)|load_profile|register_profile)"
 )
 """What undoes the profile: a `deadline=` or a `suppress_health_check=` (which replaces the
 profile's list and brings `too_slow` back) in a test's own `@settings`, or a `load_profile` or
 `register_profile` anywhere, which replaces the profile for every test after it. Any `deadline=`
-is refused, a cancel scope's too: the search cannot tell them apart, and none is needed today."""
+is refused, a cancel scope's too: the search cannot tell them apart, and none is needed today. A
+comparison (`==`) is not an override and is let through. This is a tripwire, not a proof: it
+cannot see `@settings(**options)`, a profile's `parent=`, a `deadline` and its `=` on two lines,
+or configuration outside `tests/`."""
 
 OVERRIDING_LINES = (
     "@settings(deadline=None)",
