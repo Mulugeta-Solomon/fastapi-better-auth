@@ -20,8 +20,13 @@ from hypothesis import strategies as st
 from tests.conftest import SPEED_INDEPENDENT
 
 TESTS = pathlib.Path(__file__).resolve().parent
-OVERRIDES = re.compile(r"\bdeadline\s*=")
-"""A deadline named in a test's own `@settings` overrides the profile for that test."""
+OVERRIDES = re.compile(
+    r"\b(?:deadline\s*=|suppress_health_check\s*=|load_profile|register_profile)"
+)
+"""What undoes the profile: a `deadline=` or a `suppress_health_check=` (which replaces the
+profile's list and brings `too_slow` back) in a test's own `@settings`, or a `load_profile` or
+`register_profile` anywhere, which replaces the profile for every test after it. Any `deadline=`
+is refused, a cancel scope's too: the search cannot tell them apart, and none is needed today."""
 
 OVERRIDING_LINES = (
     "@settings(deadline=None)",
@@ -39,8 +44,9 @@ HARMLESS_LINES = (
 
 
 def searched() -> list[pathlib.Path]:
-    this_file = pathlib.Path(__file__).resolve()
-    return sorted(path for path in TESTS.rglob("test_*.py") if path != this_file)
+    """Every module under `tests/` but the profile's own home and this file's samples."""
+    skipped = {TESTS / "conftest.py", pathlib.Path(__file__).resolve()}
+    return sorted(path for path in TESTS.rglob("*.py") if path not in skipped)
 
 
 def test_the_speed_independent_profile_is_the_active_one() -> None:
@@ -68,20 +74,20 @@ def test_a_given_test_runs_with_no_deadline_and_no_too_slow_check(_: None) -> No
     assert HealthCheck.too_slow in effective.suppress_health_check
 
 
-def test_no_hypothesis_test_sets_a_deadline_of_its_own() -> None:
-    """Test modules only: the profile itself, in `tests/conftest.py`, is where a deadline is set."""
+def test_no_module_overrides_the_profile() -> None:
+    modules = searched()
     using_hypothesis = [
-        path for path in searched() if "hypothesis" in path.read_text(encoding="utf-8")
+        path for path in modules if "hypothesis" in path.read_text(encoding="utf-8")
     ]
     found = [
         f"{path.relative_to(TESTS)}:{number}"
-        for path in using_hypothesis
+        for path in modules
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
         if OVERRIDES.search(line)
     ]
 
     assert len(using_hypothesis) >= 4, "the search found fewer files than use Hypothesis today"
-    assert found == [], f"these lines set a deadline the profile cannot override: {found}"
+    assert found == [], f"these lines override the profile: {found}"
 
 
 @pytest.mark.parametrize("line", OVERRIDING_LINES)
