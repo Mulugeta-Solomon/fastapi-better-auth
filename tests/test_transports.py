@@ -59,9 +59,13 @@ CAP = 4096
 OVERSIZED = 8 * 1024 * 1024
 REDIRECTS = (301, 302, 303, 307, 308)
 STALL_TIMEOUT = 0.25
+PROMISED_GRACE = 0.5
+"""What the library promises after `timeout` before the whole-exchange deadline lands. Stated
+here, not imported from `httpx_transports.DEADLINE_GRACE`, so a grace changed there goes red."""
 # The trickling test moves the clock in two steps around a `timeout=LONG` fetch's deadline,
 # `LONG` plus a grace of 0.5 s. Real time passes on that clock as well, so a slow machine may
-# turn a red into a green but never a green into a red: the first step plus every real wait
+# turn a red into a green but never a green into a red, except by outrunning a guard, which
+# goes red and says which wait it was: the first step plus every real wait
 # before the "not ended" check is bounded below the deadline (1/4 + 1/2 + 1/8 of `LONG`, 52.5 s
 # of 60.5 s), and the second step only has to be past it, which real time can only help. The
 # server's bytes are released by the test, never paced by a timer, so after a step the only
@@ -597,6 +601,36 @@ def test_a_transport_failure_names_only_its_reason_and_survives_a_pickle() -> No
     assert restored.reason == error.reason
 
 
+@pytest.mark.anyio
+async def test_the_whole_exchange_deadline_is_the_timeout_and_half_a_second_from_the_start(
+    library: Library,
+) -> None:
+    """When the deadline lands, exactly and by order. `_fetch` makes its client call inside its
+    scope, so the injected client's request hook reads the deadline in force there. The scope
+    is entered between `before` and that reading, so `before + budget <= deadline <= inside +
+    budget` holds on any machine, and a deadline early, late or missing (`inf`) breaks one side.
+    No scope of the test's encloses the fetch, so the nearest deadline the hook sees is its own.
+    """
+    budget = LONG + PROMISED_GRACE
+    readings: list[tuple[float, float]] = []
+
+    async def record(request: object) -> None:
+        readings.append((anyio.current_effective_deadline(), anyio.current_time()))
+
+    async with (
+        scripted_server(replying(200, body=b"{}")) as served,
+        library.connect(timeout=None, event_hooks={"request": [record]}) as client,
+        library.build(timeout=LONG, client=client) as transport,
+    ):
+        before = anyio.current_time()
+        await transport.get(f"{served.origin()}/api/auth/jwks", max_bytes=CAP)
+
+    ((deadline, inside),) = readings
+    assert before + budget <= deadline <= inside + budget, (
+        f"the deadline is {deadline - before:.3f}s after the fetch started, not {budget}s"
+    )
+
+
 async def every_due_task_has_run() -> None:
     """Return once every timer the clock has passed has fired and every task it woke is blocked
     again or done. `wait_all_tasks_blocked` alone is not enough on asyncio: right after a leap
@@ -635,11 +669,13 @@ class Dribble:
 
 
 class TestTheWholeExchangeDeadline:
-    """The deadline lands where the test says, on any machine (F19): the fetch runs under a
-    deadline no case waits out (`LONG`), and once the response is trickling the test moves the
-    clock - short of the deadline, where the fetch must still be running, then just past it,
-    where it must end. `LeapingClock` on asyncio, trio's `MockClock` on trio, passed to the
-    backend as its clock and running at real speed so a guard still bounds every wait."""
+    """The deadline, and nothing else, ends a response that keeps trickling; when it lands is
+    pinned exactly by the test above. Here it lands where the test says, on any machine (F19):
+    the fetch runs under a deadline no case waits out (`LONG`), and once the response is
+    trickling the test moves the clock - short of the deadline, where the fetch must still be
+    running, then just past it, where it must end. `LeapingClock` on asyncio, trio's `MockClock`
+    on trio, passed to the backend as its clock and running at real speed so a guard still
+    bounds every wait."""
 
     @pytest.fixture
     def trio_clock(self) -> MockClock:
@@ -691,7 +727,7 @@ class TestTheWholeExchangeDeadline:
                 with anyio.fail_after(SETTLE_GUARD):
                     await every_due_task_has_run()
                 assert not ended.is_set(), "the deadline landed far short of the timeout"
-                with anyio.fail_after(GUARD):
+                with anyio.fail_after(SETTLE_GUARD):
                     await dribble.one_byte()
                 leap(PAST_THE_DEADLINE - SHORT_OF_THE_DEADLINE)
                 with anyio.fail_after(GUARD):
