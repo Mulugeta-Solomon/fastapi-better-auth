@@ -14,7 +14,7 @@ import pathlib
 import re
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, Verbosity, given, settings
 from hypothesis import strategies as st
 
 from tests.conftest import SPEED_INDEPENDENT
@@ -53,10 +53,33 @@ def searched() -> list[pathlib.Path]:
     return sorted(path for path in TESTS.rglob("*.py") if path not in skipped)
 
 
+DERIVED = "speed-independent-derived-in-a-test"
+RESTORED = "speed-independent-restored-after-a-test"
+
+
+def check_the_active_settings() -> None:
+    assert settings.default is settings.get_profile(SPEED_INDEPENDENT)
+
+
 def test_the_speed_independent_profile_is_the_active_one() -> None:
     """Checked by identity, so it fails under `CI` too, where the built-in `ci` profile would
     otherwise make every value below look right."""
-    assert settings.default is settings.get_profile(SPEED_INDEPENDENT)
+    check_the_active_settings()
+
+
+def test_the_check_holds_under_a_profile_hypothesis_derives_from_ours() -> None:
+    """What Hypothesis's pytest plugin does for `--hypothesis-verbosity`: register a profile
+    derived from the active one with another verbosity, and load it. The settings in force are
+    the same, so the check must hold. Whatever was active before is put back afterwards."""
+    active = settings.default
+    assert active is not None
+    settings.register_profile(DERIVED, verbosity=Verbosity.verbose)
+    settings.load_profile(DERIVED)
+    try:
+        check_the_active_settings()
+    finally:
+        settings.register_profile(RESTORED, active)
+        settings.load_profile(RESTORED)
 
 
 def test_the_profile_has_no_deadline_and_no_too_slow_check() -> None:
