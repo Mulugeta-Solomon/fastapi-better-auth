@@ -7,6 +7,7 @@ of our supported surface untested.
 
 from __future__ import annotations
 
+import importlib.util
 from collections.abc import Generator
 
 import pytest
@@ -14,6 +15,28 @@ import pytest
 from tests.recursion_limit import REACHES_RECURSION_LIMIT, collector_paused
 
 ANYIO_BACKENDS = ("asyncio", "trio")
+
+SPEED_INDEPENDENT = "speed-independent"
+"""The Hypothesis profile every test runs under: no per-example deadline and no `too_slow` health
+check, the two outcomes a slow machine decides on its own (F19). Built on whichever profile is
+active, so under `CI` the built-in `ci` profile keeps its other values. Loaded here, before any
+test module is imported, because a `@settings(...)` takes what it does not name from the profile
+active when it is created."""
+
+
+def _load_the_speed_independent_profile() -> None:
+    # The published-wheel canary leg loads this file and installs no Hypothesis.
+    if importlib.util.find_spec("hypothesis") is None:
+        return
+    from hypothesis import HealthCheck, settings
+
+    settings.register_profile(
+        SPEED_INDEPENDENT, deadline=None, suppress_health_check=[HealthCheck.too_slow]
+    )
+    settings.load_profile(SPEED_INDEPENDENT)
+
+
+_load_the_speed_independent_profile()
 
 
 def pytest_configure(config: pytest.Config) -> None:

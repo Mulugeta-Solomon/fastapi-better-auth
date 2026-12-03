@@ -25,7 +25,9 @@ import pytest
 
 from tests.e2e import conftest
 from tests.traceback_probes import (
+    BOTH_SUMMARY,
     HIDING_OPTIONS,
+    LIVE_SUMMARY,
     PRINTING_OPTIONS,
     check_ci_prints_no_values,
     check_outside_the_live_lane_ci_changes_nothing,
@@ -34,6 +36,13 @@ from tests.traceback_probes import (
 
 REPORT = cast("pytest.TestReport", object())
 CALL = cast("pytest.CallInfo[None]", object())
+
+SUMMARIES = {
+    "live": (LIVE_SUMMARY, "3 failed, 1 passed, 2 errors"),
+    "both": (BOTH_SUMMARY, "4 failed, 1 passed, 2 errors"),
+}
+DURATIONS = ("0.85s", "59.99s", "60.00s (0:01:00)", "118.85s (0:01:58)")
+"""How pytest prints a session's length: past 60 seconds it appends the minutes in brackets."""
 
 
 @dataclasses.dataclass
@@ -131,3 +140,32 @@ def test_without_ci_the_probe_values_print_as_they_do_today(
 
 def test_outside_tests_e2e_ci_changes_nothing() -> None:
     check_outside_the_live_lane_ci_changes_nothing()
+
+
+@pytest.mark.parametrize("duration", DURATIONS)
+@pytest.mark.parametrize("which", SUMMARIES.keys())
+def test_the_summary_line_matches_however_long_the_probe_ran(which: str, duration: str) -> None:
+    """F44: a probe run of 60 to 120 seconds - inside its own timeout - must still be read as the
+    failed run it is, not reported as a wrong summary line."""
+    pattern, counts = SUMMARIES[which]
+
+    assert pattern.search(f"{counts} in {duration}\n")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "3 failed, 2 passed, 2 errors in 118.85s (0:01:58)",
+        "4 failed, 1 passed, 1 error in 118.85s (0:01:58)",
+        "3 failed, 1 passed, 2 errors in 118.85s (0:01:58) and more",
+        "3 failed, 1 passed, 2 errors in 118.85s (soon)",
+        "3 failed, 1 passed, 2 errors in 118.85s (0:1:58)",
+        "4 failed, 1 passed, 2 errors in 118.85s (0:1:58)",
+        "3 failed, 1 passed, 2 errors in (0:01:58)",
+        "4 failed, 1 passed, 2 errors in s (0:01:58)",
+        "13 failed, 1 passed, 2 errors in 0.85s",
+    ],
+)
+def test_a_summary_line_with_other_counts_or_trailing_text_does_not_match(line: str) -> None:
+    for pattern, _ in SUMMARIES.values():
+        assert not pattern.search(f"{line}\n"), f"{pattern.pattern!r} matched {line!r}"
