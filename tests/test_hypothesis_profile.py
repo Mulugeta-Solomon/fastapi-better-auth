@@ -37,6 +37,7 @@ OVERRIDING_LINES = (
 )
 HARMLESS_LINES = (
     "verifier(store, lookup_deadline=DEADLINE)",
+    "assert scope.deadline == before + GUARD",
     "the deadline under test",
     "assert profile.deadline is None",
     "assert HealthCheck.too_slow in effective.suppress_health_check",
