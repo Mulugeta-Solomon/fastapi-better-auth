@@ -20,8 +20,10 @@ directly, as `test_store_lookup_warning.py` explains); the sync adapter runs on 
 
 from __future__ import annotations
 
+import functools
 import inspect
 import pathlib
+import types
 from collections.abc import (
     AsyncIterator,
     Awaitable,
@@ -130,7 +132,18 @@ def in_library(seen: Emitted) -> dict[str, tuple[str, ...]]:
     return {"held": seen.held_in_library, "shown": seen.shown.in_library}
 
 
+def _hidden_parts(value: object) -> tuple[object, ...]:
+    """A `partial` keeps its parts and a bound method its instance outside `__dict__` and slots."""
+    if isinstance(value, functools.partial):
+        bound = cast("functools.partial[object]", value)
+        return (bound.func, bound.args, bound.keywords)
+    if isinstance(value, types.MethodType):
+        return (value.__self__,)
+    return ()
+
+
 def _attributes(value: object) -> Iterator[object]:
+    yield from _hidden_parts(value)
     names: list[str] = list(vars(value)) if hasattr(value, "__dict__") else []
     for klass in type(value).__mro__:
         slots: object = vars(klass).get("__slots__", ())
@@ -538,6 +551,24 @@ def test_the_slot_reading_walk_sees_a_slot_that_holding_does_not() -> None:
     assert holding(error, TOKEN) == []
     assert reaches(carrier, TOKEN, set())
     assert not reaches(empty, TOKEN, set())
+
+
+class _Holder:
+    __slots__ = ("kept",)
+
+    def __init__(self, kept: object) -> None:
+        self.kept = kept
+
+    def run(self) -> None:
+        return None
+
+
+def test_the_walk_follows_a_partial_and_a_bound_method_into_what_they_keep() -> None:
+    """What a thread runner is handed: a `partial`'s arguments, and a bound method's instance."""
+    assert reaches(functools.partial(print, {"token": TOKEN}), TOKEN, set())
+    assert reaches(_Holder({"token": TOKEN}).run, TOKEN, set())
+    assert not reaches(functools.partial(print, {"token": "nothing"}), TOKEN, set())
+    assert not reaches(_Holder(None).run, TOKEN, set())
 
 
 # ---------------------------------------------------------------- RedisSessionStore
