@@ -676,7 +676,12 @@ def reflected(connection: Connection, names: Sequence[str], schema: str | None) 
 
 def rows(result: Any) -> list[Mapping[str, Any]]:
     """At most `ROW_LIMIT` rows, materialized before the connection closes."""
-    return [dict(row) for row in result.mappings().fetchmany(ROW_LIMIT)]
+    try:
+        return [dict(row) for row in result.mappings().fetchmany(ROW_LIMIT)]
+    finally:
+        # The result keeps the statement it ran, the bound token among its parameters, in a slot
+        # (`context`): an error while reading the rows propagates through here.
+        result = None
 
 
 def lookup_unavailable(params: Mapping[str, Any]) -> AuthServiceUnavailable:
