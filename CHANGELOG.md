@@ -10,6 +10,10 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.8.1] - 2026-12-04
+
 ### Changed
 
 - `VERIFIED_BETTER_AUTH` now ends with 1.7.29, the newest Better Auth release. The canary tests it
@@ -411,7 +415,8 @@ it.
 
 Name reservation on PyPI. Not usable.
 
-[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.8.0...main
+[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.8.1...main
+[0.8.1]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.8.1
 [0.8.0]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.8.0
 [0.7.0]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.7.0
 [0.6.0]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.6.0
