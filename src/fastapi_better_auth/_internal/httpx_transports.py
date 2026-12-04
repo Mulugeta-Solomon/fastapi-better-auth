@@ -201,16 +201,21 @@ async def _capped(response: _StreamedResponse, max_bytes: int) -> bytes:
     `ResourceWarning` under trio, a silent late finalization under asyncio. Cancelling unwinds
     the whole stack, the same path a timeout takes.
     """
-    _reject_content_encoding(response)
-    body = bytearray()
-    with anyio.CancelScope() as abort:
-        async for chunk in response.aiter_raw():
-            body += chunk[: max_bytes - len(body) + 1]
-            if len(body) > max_bytes:
-                abort.cancel()
-    if abort.cancel_called:
-        raise ResponseTooLarge(max_bytes=max_bytes)
-    return bytes(body)
+    try:
+        _reject_content_encoding(response)
+        body = bytearray()
+        with anyio.CancelScope() as abort:
+            async for chunk in response.aiter_raw():
+                body += chunk[: max_bytes - len(body) + 1]
+                if len(body) > max_bytes:
+                    abort.cancel()
+        if abort.cancel_called:
+            raise ResponseTooLarge(max_bytes=max_bytes)
+        return bytes(body)
+    finally:
+        # D-094: `response.request` carries the forwarded `cookie:`, and an outer cancellation
+        # mid-body is not translated by `_fetch`: it leaves with this frame on it.
+        del response
 
 
 def _shut_the_cookie_jar(client: _Client) -> None:
@@ -278,9 +283,12 @@ class _HttpxFamilyTransport:
         except Exception as exc:  # noqa: BLE001 - translated below so no request rides it out
             failed = type(exc).__name__
         finally:
-            # D-094: this frame is the one a locals-capturing reporter would blame us for.
+            # D-094: this frame is the one a locals-capturing reporter would blame us for. The
+            # response keeps the request it answered, forwarded headers and all, and a
+            # cancellation is never caught above, so it is dropped here too.
             headers = None
             content = b""
+            response = None
         if timed_out:
             raise TimeoutError(f"{method} {url} timed out after {self._timeout}s")
         raise TransportFailure(reason=f"[{failed}] {url}")
