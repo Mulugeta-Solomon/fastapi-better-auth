@@ -18,11 +18,11 @@ notes". The full release notes for each version are on the
 ### Security
 
 - **A log handler could read the credential while a verifier's error was being logged.** Every
-  release up to 0.8.0 logs an exception that escaped a verifier while the dispatcher's frame still
-  holds the credential, where a log handler or error reporter that reads the frame locals of the
-  logged traceback as the record is written can read it. In bearer mode, and with a custom
-  verifier that passes a plain string, that frame showed the credential as text. In cookie and
-  remote modes it held an object whose `repr` is redacted when `verify` raised, and when
+  release from 0.1.0 to 0.8.0 logs an exception that escaped a verifier while the dispatcher's
+  frame still holds the credential, where a log handler or error reporter that reads the frame
+  locals of the logged traceback as the record is written can read it. In bearer mode, and with a
+  custom verifier that passes a plain string, that frame showed the credential as text. In cookie
+  and remote modes it held an object whose `repr` is redacted when `verify` raised, and when
   `extract` raised because the operator's own CSRF policy failed, the `extract` frames showed the
   raw cookie. The dispatcher and the built-in verifiers now drop the credential before the record
   is written. The frames that logged an accident, the ones that run an authorization rule or a
