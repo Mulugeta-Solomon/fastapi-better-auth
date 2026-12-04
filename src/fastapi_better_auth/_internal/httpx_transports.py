@@ -201,9 +201,10 @@ async def _capped(response: _StreamedResponse, max_bytes: int) -> bytes:
     `ResourceWarning` under trio, a silent late finalization under asyncio. Cancelling unwinds
     the whole stack, the same path a timeout takes.
     """
+    body = bytearray()
+    chunk = b""
     try:
         _reject_content_encoding(response)
-        body = bytearray()
         with anyio.CancelScope() as abort:
             async for chunk in response.aiter_raw():
                 body += chunk[: max_bytes - len(body) + 1]
@@ -213,9 +214,12 @@ async def _capped(response: _StreamedResponse, max_bytes: int) -> bytes:
             raise ResponseTooLarge(max_bytes=max_bytes)
         return bytes(body)
     finally:
-        # D-094: `response.request` carries the forwarded `cookie:`, and an outer cancellation
-        # mid-body is not translated by `_fetch`: it leaves with this frame on it.
+        # D-094: `response.request` carries the forwarded `cookie:`, and the body read so far
+        # can name the session token; an outer cancellation mid-body is not translated by
+        # `_fetch`, so it leaves with this frame on it. The return value is built before this.
         del response
+        body = bytearray()
+        chunk = b""
 
 
 def _shut_the_cookie_jar(client: _Client) -> None:
