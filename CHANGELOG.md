@@ -24,10 +24,12 @@ notes". The full release notes for each version are on the
   verifier that passes a plain string, that frame showed the credential as text. In cookie and
   remote modes it held an object whose `repr` is redacted when `verify` raised, and when
   `extract` raised because the operator's own CSRF policy failed, the `extract` frames showed the
-  raw cookie. The frames that logged an accident, and the ones that run an authorization rule or
-  a membership lookup, also kept the refusal they raised, and with it, on Starlette before 1.10,
-  every frame it passed through, for as long as the log record lived. None of these frames holds
-  either now. A custom verifier's own frames are still yours to scrub.
+  raw cookie. The dispatcher and the built-in verifiers now drop the credential before the record
+  is written. The frames that logged an accident, the ones that run an authorization rule or a
+  membership lookup included, also kept the refusal they raised, and with it, on Starlette before
+  1.10, every frame it passed through, for as long as the log record lived; they no longer keep
+  it. A custom verifier's own frames are still yours to scrub, and the frames that run your rule
+  or lookup still hold the session they hand to it.
 
 ### Project
 

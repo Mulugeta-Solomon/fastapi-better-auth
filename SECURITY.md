@@ -165,13 +165,17 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   `SyncStoreAdapter`, and guard those logs
   as you guard the `session` table. Other databases and drivers are not tested. See
   [Stores](docs/stores.md#a-statement-timeout).
-- **Traceback hygiene.** Every frame of this library that holds a raw credential drops it before a
-  refusal propagates, so an error reporter that captures frame locals finds nothing. While an
-  exception that escaped a verifier is being logged, no frame of this library on that traceback
-  holds it either, the built-in `extract` frames included, so a log handler that reads the frame
-  locals of the logged traceback finds nothing there; a handler that walks the live call stack
-  still finds the request, which carries the credential, in the framework's own frames. If you
-  write your own `Verifier`, `SessionStore` or `CsrfPolicy`, the frames you own are yours to
+- **Traceback hygiene.** Every frame of the dispatcher, the built-in verifiers and the shipped
+  CSRF policies that holds a raw credential drops it before a refusal propagates, so an error
+  reporter that captures frame locals finds nothing in them. While an exception that escaped a
+  verifier is being logged, those frames have dropped it as well, the built-in `extract` frames
+  included, so a log handler that reads the frame locals of the logged traceback finds nothing in
+  them either. Three things are outside this. The verified session is not scrubbed anywhere: your
+  routes, rules and membership lookups receive it, the frames that pass it to them hold it, and in
+  cookie mode its `raw` mapping carries the stored row, token included; its `repr` masks the
+  token. A handler that walks the live call stack, rather than a traceback, still finds the
+  request, which carries the credential, in the framework's frames and in the dispatcher's. And if
+  you write your own `Verifier`, `SessionStore` or `CsrfPolicy`, the frames you own are yours to
   scrub the same way — the library cannot reach into them.
 
 ## Deployment hazards this library cannot fix
