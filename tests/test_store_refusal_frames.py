@@ -20,9 +20,18 @@ directly, as `test_store_lookup_warning.py` explains); the sync adapter runs on 
 
 from __future__ import annotations
 
+import inspect
 import pathlib
-from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Any
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+)
+from typing import Any, cast
 
 import anyio
 import pytest
@@ -51,9 +60,17 @@ from tests.deadlines import (
     abandoned_once_inside,
     every_slot_returned,
 )
-from tests.emit_frames import Emitted, Looking, walked
+from tests.emit_frames import (
+    Emitted,
+    Looking,
+    chained,
+    is_library,
+    traceback_frames,
+    walked,
+    where,
+)
 from tests.fakes import resolver_of
-from tests.refusal_frames import COOKIE_NAME, SECRET, request, signed
+from tests.refusal_frames import COOKIE_NAME, MAX_DEPTH, SECRET, holding, request, signed
 from tests.stores import TOKEN, DeniedError, DriverFault, StoreFixture
 
 COOKIE_VALUE = signed(TOKEN)
@@ -111,6 +128,64 @@ async def build(tmp_path: pathlib.Path, flavour: str) -> AsyncIterator[StoreFixt
 
 def in_library(seen: Emitted) -> dict[str, tuple[str, ...]]:
     return {"held": seen.held_in_library, "shown": seen.shown.in_library}
+
+
+def _attributes(value: object) -> Iterator[object]:
+    names: list[str] = list(vars(value)) if hasattr(value, "__dict__") else []
+    for klass in type(value).__mro__:
+        slots: object = vars(klass).get("__slots__", ())
+        names += [slots] if isinstance(slots, str) else list(cast("Iterable[str]", slots))
+    for name in dict.fromkeys(names):
+        try:
+            yield getattr(value, name)
+        except Exception:  # noqa: BLE001, S112 - an unset slot or a raising property holds nothing
+            continue
+
+
+def reaches(value: object, needle: str, seen: set[int], depth: int = 0) -> bool:
+    """`holding`'s rule, reading an object's slots as well as its `__dict__`.
+
+    `tests/refusal_frames.py` reads the slots only of an object with no `__dict__`. SQLAlchemy's
+    `CursorResult` has both, and keeps the statement it ran, parameters and all, in a slot.
+    """
+    if depth > MAX_DEPTH or id(value) in seen or inspect.isclass(value) or inspect.ismodule(value):
+        return False
+    seen.add(id(value))
+    if isinstance(value, str):
+        return needle in value
+    if isinstance(value, (bytes, bytearray)):
+        return needle.encode() in value
+    if isinstance(value, Mapping):
+        mapping = cast("Mapping[object, object]", value)
+        children: list[object] = [*mapping.keys(), *mapping.values()]
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        children = list(cast("Collection[object]", value))
+    else:
+        children = list(_attributes(value))
+    return any(reaches(child, needle, seen, depth + 1) for child in children)
+
+
+def reached_in_library(exc: BaseException, needle: str) -> tuple[str, ...]:
+    """Every `file:function.local` of a library frame that `reaches` the needle; names only."""
+    return tuple(
+        sorted(
+            {
+                where(frame, local)
+                for current in chained(exc)
+                for frame in traceback_frames(current)
+                if is_library(frame)
+                for local, value in list(frame.f_locals.items())
+                if local != "self" and reaches(value, needle, set())
+            }
+        )
+    )
+
+
+def nothing_anywhere(seen: Emitted, exc: BaseException) -> dict[str, tuple[str, ...]]:
+    return {**in_library(seen), "reached": reached_in_library(exc, TOKEN)}
+
+
+CLEAN_EVERYWHERE = {**CLEAN, "reached": ()}
 
 
 def store_frames(seen: Emitted) -> tuple[str, ...]:
@@ -177,7 +252,7 @@ async def test_a_driver_failure_leaves_the_token_in_no_store_frame(
     assert type(caught.value) is AuthServiceUnavailable
     assert caught.value.reason.startswith(LOOKUP_REASON)
     assert "sqlalchemy_store.py:fetch_session_by_token" in seen.library_frames
-    assert in_library(seen) == CLEAN
+    assert nothing_anywhere(seen, caught.value) == CLEAN_EVERYWHERE
 
 
 @pytest.mark.anyio
@@ -374,7 +449,7 @@ async def test_a_configuration_error_at_first_use_discovery_leaves_no_token(
 
     seen = walked(caught.value, Looking((TOKEN,)))
     assert "sqlalchemy_store.py:_ready" in seen.library_frames
-    assert in_library(seen) == CLEAN
+    assert nothing_anywhere(seen, caught.value) == CLEAN_EVERYWHERE
 
 
 @pytest.mark.anyio
@@ -394,7 +469,7 @@ async def test_the_autocommit_refusal_at_lookup_time_leaves_no_token(
     seen = walked(caught.value, Looking((TOKEN,)))
     assert "AUTOCOMMIT" in str(caught.value)
     assert deepest(flavour) in seen.library_frames
-    assert in_library(seen) == CLEAN
+    assert nothing_anywhere(seen, caught.value) == CLEAN_EVERYWHERE
 
 
 # ---------------------------------------------------------------- an exception nobody expected
@@ -413,15 +488,15 @@ async def test_an_unexpected_driver_exception_leaves_the_token_in_no_store_frame
     seen = walked(caught.value, Looking((TOKEN,)))
     assert str(caught.value) == UNEXPECTED
     assert deepest(flavour) in seen.library_frames
-    assert in_library(seen) == CLEAN
+    assert nothing_anywhere(seen, caught.value) == CLEAN_EVERYWHERE
 
 
 @pytest.mark.anyio
 async def test_an_unexpected_exception_while_rows_are_read_leaves_no_token(
     build: StoreFixture, flavour: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The statement ran; reading its rows fails. The result being read is bound to the statement
-    it ran, parameters and all."""
+    """The statement ran; reading its rows fails. The result being read keeps the statement it
+    ran, parameters and all, in a slot only `reaches` reads (`holding` does not)."""
     store = await connected(build)
 
     def broken(self: MappingResult, size: int | None = None) -> Any:
@@ -436,7 +511,33 @@ async def test_an_unexpected_exception_while_rows_are_read_leaves_no_token(
     assert str(caught.value) == UNEXPECTED
     assert "sqlalchemy_core.py:rows" in seen.library_frames
     assert deepest(flavour) in seen.library_frames
-    assert in_library(seen) == CLEAN
+    assert nothing_anywhere(seen, caught.value) == CLEAN_EVERYWHERE
+
+
+# ---------------------------------------------------------------- the slot-reading walk itself
+
+
+class _Slotted:
+    __slots__ = ("kept",)
+
+
+class _SlottedWithDict(_Slotted):
+    """No `__slots__` of its own, so it has a `__dict__` beside its parent's slot."""
+
+
+def test_the_slot_reading_walk_sees_a_slot_that_holding_does_not() -> None:
+    carrier = _SlottedWithDict()
+    carrier.kept = {"token": TOKEN}
+    empty = _SlottedWithDict()
+    empty.kept = {"token": "nothing here"}
+    try:
+        raise RuntimeError("planted beside the carrier")
+    except RuntimeError as exc:
+        error = exc
+
+    assert holding(error, TOKEN) == []
+    assert reaches(carrier, TOKEN, set())
+    assert not reaches(empty, TOKEN, set())
 
 
 # ---------------------------------------------------------------- RedisSessionStore

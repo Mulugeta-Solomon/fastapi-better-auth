@@ -16,6 +16,7 @@ on both backends.
 
 from __future__ import annotations
 
+import json
 import pathlib
 from collections.abc import AsyncIterator, Mapping
 from typing import Any
@@ -68,12 +69,18 @@ SQL_RECORDS: Mapping[str, tuple[str, dict[str, Any]]] = {
 """Each planted record, the function whose `unusable` call refuses it, and the schema keywords."""
 
 WATERMARK_KEY = f"revoked-sessions-before-{USER_ID}"
+OTHER_TOKEN = "another-session-token-0123456789"
+"""The token a planted value names instead of the one it sits under: a live credential too."""
 
 REDIS_RECORDS: Mapping[str, tuple[str, dict[str, str]]] = {
     "a value that is not JSON": ("redis_store.py:_document", {TOKEN: "not json"}),
+    "a JSON value that is not an object": (
+        "redis_store.py:_document",
+        {TOKEN: json.dumps([TOKEN])},
+    ),
     "a value naming another token": (
         "redis_store.py:_record",
-        {TOKEN: stored(session=wire_session(token="another-session-token-0123456789"))},
+        {TOKEN: stored(session=wire_session(token=OTHER_TOKEN))},
     ),
     "an unreadable expiry": (
         "session_document.py:parse_session_document",
@@ -157,7 +164,7 @@ class TestRedisStore:
 
         error = await failed_report(store)
 
-        seen = walked(error, Looking((TOKEN,)))
+        seen = walked(error, Looking((TOKEN, OTHER_TOKEN)))
         assert str(error) == BROKEN
         assert "diagnostics.py:unusable" in seen.library_frames
         assert refusing in seen.library_frames
