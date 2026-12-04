@@ -125,12 +125,6 @@ class _Slot:
             if abandoned:
                 self._post_release()
 
-    def run(self, call: Callable[[], T]) -> T:
-        """`start`, for a call handed over here rather than held first."""
-        self.hold(call)
-        del call
-        return self.start()
-
     def settle(self) -> None:
         """The caller's side, on the loop, however the await ended."""
         with self._lock:
