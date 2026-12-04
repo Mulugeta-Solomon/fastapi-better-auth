@@ -17,14 +17,17 @@ notes". The full release notes for each version are on the
 
 ### Security
 
-- **A log handler could read the credential while a verifier's error was being logged.** When a
-  verifier raised something that is not a refusal, the dispatcher logged it before it dropped the
-  credential. A log handler or error reporter that reads the frame locals of the logged traceback
-  as the record is written found the raw credential in the dispatcher's own frame. Those frames,
-  and the ones that run an authorization rule or a membership lookup, also kept the refusal they
-  raised, and with it, on Starlette before 1.10, every frame it passed through, for as long as
-  the log record lived. The dispatcher now drops both first. A custom verifier's own frames are
-  still yours to scrub.
+- **A log handler could read the credential while a verifier's error was being logged.** Every
+  release up to 0.8.0 logs an exception that escaped a verifier while the dispatcher's frame still
+  holds the credential, where a log handler or error reporter that reads the frame locals of the
+  logged traceback as the record is written can read it. In bearer mode, and with a custom
+  verifier that passes a plain string, that frame showed the credential as text. In cookie and
+  remote modes it held an object whose `repr` is redacted when `verify` raised, and when
+  `extract` raised because the operator's own CSRF policy failed, the `extract` frames showed the
+  raw cookie. The frames that logged an accident, and the ones that run an authorization rule or
+  a membership lookup, also kept the refusal they raised, and with it, on Starlette before 1.10,
+  every frame it passed through, for as long as the log record lived. None of these frames holds
+  either now. A custom verifier's own frames are still yours to scrub.
 
 ### Project
 
