@@ -168,11 +168,12 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
 - **Traceback hygiene.** Every frame of the dispatcher, the built-in verifiers, the shipped CSRF
   policies, the shipped session stores and the shipped HTTP adapters that holds a raw credential
   drops it before a refusal propagates, whether the request presented the credential or an
-  answer from upstream names it, in its body or in a `set-cookie` header. While an exception
-  that escaped a verifier is being logged, the ones on its traceback have dropped it as well, the
-  built-in `extract` frames included. So in these frames an error reporter that captures the
-  frame locals of a refusal, and a log handler that reads those of the logged traceback, find no
-  credential except inside the request. Six things are
+  answer from upstream names it, in its body or in a `set-cookie` header; the content type and
+  the content encoding upstream sends are labels a refusal may report, not credentials. While an
+  exception that escaped a verifier is being logged, the ones on its traceback have dropped it as
+  well, the built-in `extract` frames included. So in these frames an error reporter that
+  captures the frame locals of a refusal, and a log handler that reads those of the logged
+  traceback, find no credential except inside the request. Six things are
   outside this. The request carries the credential, and every frame that was handed it still
   holds it, the framework's and this library's alike, on a traceback and on the call stack; the
   library cannot scrub it. While that exception is being logged, a dispatcher frame further up

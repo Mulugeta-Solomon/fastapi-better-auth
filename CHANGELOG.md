@@ -59,8 +59,10 @@ notes". The full release notes for each version are on the
   included, while it read its clock and logged its warning, so when a clock passed as
   `RemoteVerifier(clock=...)` or a deployment's log filter raised there, the exception carried
   that frame. No frame of the remote verifier or its probe holds the session cookie, the session
-  token, or a body or a header of upstream's that names them, on any of these exits now. The user
-  an answer describes is not a credential and is not covered: see `SECURITY.md`.
+  token, or a body or a `set-cookie` header of upstream's that names them, on any of these exits
+  now. The user an answer describes is not a credential and is not covered, and neither are the
+  content type and the content encoding upstream sends, which a refusal may report: see
+  `SECURITY.md`.
 - **`RemoteVerifier` left the session cookie in a frame when a fetch was cancelled or an injected
   clock raised.** When a request was cancelled while `HttpxTransport` or `Httpx2Transport` was
   reading upstream's answer, the cancellation left through the adapter's frames, which still held
