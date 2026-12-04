@@ -28,6 +28,16 @@ notes". The full release notes for each version are on the
   a membership lookup, also kept the refusal they raised, and with it, on Starlette before 1.10,
   every frame it passed through, for as long as the log record lived. None of these frames holds
   either now. A custom verifier's own frames are still yours to scrub.
+- **During a database outage, the refusal carried the raw session token in the SQL stores'
+  frames.** When a lookup through `SqlAlchemySessionStore` or `SyncStoreAdapter` failed at the
+  database, the `AuthServiceUnavailable` it raised still held the token in the store's frames,
+  where an error reporter that captures the frame locals of that exception could read it. With the
+  default answer that refusal is the one the application receives; under
+  `BetterAuth(unavailable_status=503)` the application receives a new refusal, which does not carry
+  those frames. The stores' frames now drop the token before anything leaves them: a database
+  error, a cancelled lookup, a `ConfigurationError` raised during a lookup, an unexpected error
+  from the driver, and a warning about an unusable stored record that a deployment's log filter
+  turned into an exception, in `RedisSessionStore` too.
 
 ### Project
 
