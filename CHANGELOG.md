@@ -15,6 +15,23 @@ notes". The full release notes for each version are on the
 - `VERIFIED_BETTER_AUTH` now ends with 1.7.29, the newest Better Auth release. The canary tests it
   as a pinned version.
 
+### Security
+
+- **A log handler could read the credential while a verifier's error was being logged.** Every
+  release from 0.1.0 to 0.8.0 logs an exception that escaped a verifier while the dispatcher's
+  frame still holds the credential, where a log handler or error reporter that reads the frame
+  locals of the logged traceback as the record is written can read it. In bearer mode, and with a
+  custom verifier that passes a plain string, that frame showed the credential as text. In cookie
+  and remote modes it held an object whose `repr` is redacted when `verify` raised, and when
+  `extract` raised because the operator's own CSRF policy failed, the `extract` frames showed the
+  raw cookie. The frames of the dispatcher and the built-in verifiers on that traceback now drop
+  the credential before the record is written; the request they were handed still carries it. The
+  frames that logged an accident, the ones that run an authorization rule or a membership lookup
+  included, also kept the refusal they raised, and with it, on Starlette before 1.10, every frame
+  it passed through, for as long as the log record lived; they no longer keep it. A custom
+  verifier's own frames are still yours to scrub, and the frames that run your rule or lookup
+  still hold the session they hand to it.
+
 ### Project
 
 - The canary now also reports when Better Auth changes one of its built files this library's

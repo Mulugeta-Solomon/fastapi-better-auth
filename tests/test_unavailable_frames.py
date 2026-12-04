@@ -219,9 +219,8 @@ async def test_after_a_replacement_the_dispatcher_frame_holds_no_refusal_and_no_
     (verified,) = [frame for frame in frames if frame.f_code.co_name == "_verified"]
     kept: dict[str, Any] = dict(verified.f_locals)
 
-    assert error is kept["failure"]
+    assert kept["failure"] is None, "the dispatcher frame still keeps the refusal it raised"
     assert kept["credential"] is None
-    others = [value for key, value in kept.items() if key != "failure"]
-    assert not any(isinstance(value, BaseException) for value in others)
+    assert not any(isinstance(value, BaseException) for value in kept.values())
     assert inspect.iscoroutine(kept["answer"])
     assert kept["answer"].cr_frame is None, "the verifier's coroutine still holds its frame"
