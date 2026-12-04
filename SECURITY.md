@@ -170,16 +170,19 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   exception that escaped a verifier is being logged, the ones on its traceback have dropped it as
   well, the built-in `extract` frames included. So in these frames an error reporter that
   captures the frame locals of a refusal, and a log handler that reads those of the logged
-  traceback, find no credential except inside the request. Four things are outside this. The
+  traceback, find no credential except inside the request. Five things are outside this. The
   request carries the credential, and every frame that was handed it still holds it, the
   framework's and this library's alike, on a traceback and on the call stack; the library cannot
   scrub it. While that exception is being logged, a dispatcher frame further up the stack still
   holds the credential, so a handler that walks the live call stack, rather than the logged
-  traceback, finds it there. The verified session is not scrubbed anywhere: your routes, rules and
-  membership lookups receive it, the frames that pass it to them hold it, and in cookie mode its
-  `raw` mapping carries the stored row, token included; its `repr` masks the token. And if you
-  write your own `Verifier`, `SessionStore` or `CsrfPolicy`, the frames you own are yours to scrub
-  the same way — the library cannot reach into them.
+  traceback, finds it there. A third-party library that this one hands the credential to, the
+  JWT library for example, holds it in its own frames while it runs; if it raises something this
+  library does not expect, those frames are on the traceback that is logged. The verified session
+  is not scrubbed anywhere: your routes, rules and membership lookups receive it, the frames that
+  pass it to them hold it, and in cookie mode its `raw` mapping carries the stored row, token
+  included; its `repr` masks the token. And if you write your own `Verifier`, `SessionStore` or
+  `CsrfPolicy`, the frames you own are yours to scrub the same way — the library cannot reach
+  into them.
 
 ## Deployment hazards this library cannot fix
 
