@@ -294,19 +294,23 @@ class CookieVerifier:
         out-of-scope `session_data` cookie is seen (CVE-2026-67337); its value is never read.
         """
         header = _joined_cookie_header(connection)
-        if len(header) > MAX_COOKIE_HEADER_BYTES:
-            return None
-        pairs = cookie_pairs(header)
-        if len(pairs) > MAX_COOKIE_PAIRS:
-            return None
-        self._observe_session_data(pairs)
-        matched = tuple(
-            (name, value) for name, value in pairs if name in self._acceptable and value.strip()
-        )
-        if not matched:
-            return None
-        facts = CsrfFacts.from_connection(connection, policy=self._csrf)
-        return CookieCredential(pairs=matched, facts=facts)
+        try:
+            if len(header) > MAX_COOKIE_HEADER_BYTES:
+                return None
+            pairs = cookie_pairs(header)
+            if len(pairs) > MAX_COOKIE_PAIRS:
+                return None
+            self._observe_session_data(tuple(name for name, _value in pairs))
+            matched = tuple(
+                (name, value) for name, value in pairs if name in self._acceptable and value.strip()
+            )
+            if not matched:
+                return None
+            facts = CsrfFacts.from_connection(connection, policy=self._csrf)
+            return CookieCredential(pairs=matched, facts=facts)
+        finally:
+            # The operator's policy and the log call above can raise: nothing raw rides out.
+            header = pairs = matched = None
 
     async def verify(self, credential: Any, user_model: type[UserModelT]) -> Session[UserModelT]:
         """Verify a cookie `extract` found, in the pinned order, and build the session it proves.
@@ -461,8 +465,10 @@ class CookieVerifier:
         report_once(latch, LookupDeadlineExceeded(), subject)
         return _store_timed_out(marker, self._lookup_timeout)
 
-    def _observe_session_data(self, pairs: tuple[tuple[str, str], ...]) -> None:
-        observed = next((name for name, _ in pairs if name in self._data_names), None)
+    def _observe_session_data(self, names: tuple[str, ...]) -> None:
+        # Names only: the log call below can raise (a deployment's filter), and a cookie value
+        # held here would ride that traceback out.
+        observed = next((name for name in names if name in self._data_names), None)
         if observed is not None and self._session_data_once.fire():
             logger.warning(
                 "a %s cookie was observed; the session-data cookie cache is out of scope in this"

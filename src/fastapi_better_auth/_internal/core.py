@@ -571,7 +571,11 @@ def _extracted(verifier: Verifier, connection: HTTPConnection) -> object | None:
         return _presence(credential, verifier)
     # Decided inside the handler (so _contained logs the escape), raised outside it: raised in
     # there, even `from None` keeps the verifier's exception - and what it quotes - on __context__.
-    raise failure from None
+    # Dropped once raised: this frame is on the logged traceback, which would keep the refusal.
+    try:
+        raise failure from None
+    finally:
+        del failure
 
 
 def _presence(credential: object, verifier: Verifier) -> object | None:
@@ -595,13 +599,15 @@ async def _verified(
 ) -> Any:
     # Every refusal of every verifier passes through this frame, which holds the raw credential
     # in a parameter: a parameter is a frame local, and a locals-capturing reporter reads it
-    # (D-094, D-180). Scrubbed in `finally`, so no path can skip it.
+    # (D-094, D-180). Scrubbed in `finally`, so no path can skip it - and before `_resolved`
+    # too, which logs while this frame is live and first on the logged traceback.
     #
     # It is also the one place `AuthServiceUnavailable` takes this bridge's form. A refusal the
     # policy leaves alone is re-raised as itself, the same object `main` raised, and carries
     # whatever frames it was raised through: a custom verifier's frames are that verifier's to
-    # scrub. One the policy replaces is a new object, raised outside the handler and `from None`,
-    # and no local of this frame keeps the refusal it replaced, so the new one cannot reach it.
+    # scrub. One the policy replaces is a new object, raised outside the handler and `from None`.
+    # Once raised, no local of this frame keeps it or the refusal it replaced, so neither the
+    # new one nor a logged accident can reach either.
     try:
         try:
             answer = verifier.verify(credential, user_model)
@@ -618,12 +624,14 @@ async def _verified(
             if failure is None:
                 raise
         except Exception as exc:  # noqa: BLE001 - see _contained: a 500 here is the leak
+            credential = None
             # One name only: a second one would keep the replaced leaf, and its traceback, alive.
             failure = _resolved(exc, verifier, "verify", (BetterAuthError, SessionError))
             failure = unavailable.replacing(failure) or failure
         raise failure from None  # outside the handler, as in `_extracted`
     finally:
         credential = None
+        failure = None
 
 
 def _resolved(

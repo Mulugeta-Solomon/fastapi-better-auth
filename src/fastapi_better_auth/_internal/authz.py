@@ -166,7 +166,11 @@ def permitted(predicate: Predicate, session: Session[Any], unavailable: Unavaila
         return _exactly_true(answer)
     # Decided inside the handler (so _contained logs the accident), raised outside it: raised in
     # there, even `from None` keeps the rule's exception - detail, headers - on __context__.
-    raise failure from None
+    # Dropped once raised: this frame is on the logged traceback, which would keep the refusal.
+    try:
+        raise failure from None
+    finally:
+        del failure
 
 
 async def granted(
@@ -192,7 +196,10 @@ async def granted(
             raise
     except Exception as exc:  # noqa: BLE001 - see _contained: a 500 here is the leak
         failure = _resolved(exc, LOOKUP, unavailable)
-    raise failure from None  # outside the handler, as in `permitted`
+    try:
+        raise failure from None  # outside the handler, and dropped once raised, as in `permitted`
+    finally:
+        del failure
 
 
 def _exactly_true(answer: object) -> bool:

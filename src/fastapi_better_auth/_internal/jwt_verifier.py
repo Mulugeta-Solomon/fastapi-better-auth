@@ -312,10 +312,12 @@ def _unverified_header(token: str, marker: str) -> Mapping[str, Any]:
     trusted: the `kid` to look up, and the `alg` to match against the key's own.
     """
     try:
-        return jwt.get_unverified_header(token)
-    except (jwt.PyJWTError, ValueError, TypeError, RecursionError) as exc:
-        failure = type(exc).__name__
-    token = ""
+        try:
+            return jwt.get_unverified_header(token)
+        except (jwt.PyJWTError, ValueError, TypeError, RecursionError) as exc:
+            failure = type(exc).__name__
+    finally:
+        token = ""  # whatever the library raises, uncaught types included
     raise InvalidCredential(reason=f"unreadable token header [{failure}] {marker}") from None
 
 
@@ -356,22 +358,24 @@ def _decoded(token: str, key: Jwk, verifier: JwtVerifier, marker: str) -> Mappin
     `audience` are the canonical origin.
     """
     try:
-        return jwt.decode(
-            token,
-            key=key.key,
-            algorithms=list(verifier.algorithms),
-            options={"require": list(REQUIRED_CLAIMS)},
-            issuer=verifier.origin,
-            audience=verifier.origin,
-            leeway=verifier.leeway,
-        )
-    except jwt.ExpiredSignatureError:
-        expired, failure = True, "ExpiredSignatureError"
-    except (jwt.PyJWTError, ValueError, TypeError, OverflowError, RecursionError) as exc:
-        # OverflowError: a date claim's int() conversion inside PyJWT, should a version not
-        # catch it itself - the claim is the token's, so it is the token that is refused.
-        expired, failure = False, type(exc).__name__
-    token = ""
+        try:
+            return jwt.decode(
+                token,
+                key=key.key,
+                algorithms=list(verifier.algorithms),
+                options={"require": list(REQUIRED_CLAIMS)},
+                issuer=verifier.origin,
+                audience=verifier.origin,
+                leeway=verifier.leeway,
+            )
+        except jwt.ExpiredSignatureError:
+            expired, failure = True, "ExpiredSignatureError"
+        except (jwt.PyJWTError, ValueError, TypeError, OverflowError, RecursionError) as exc:
+            # OverflowError: a date claim's int() conversion inside PyJWT, should a version not
+            # catch it itself - the claim is the token's, so it is the token that is refused.
+            expired, failure = False, type(exc).__name__
+    finally:
+        token = ""  # whatever the library raises, uncaught types included
     if expired:
         raise SessionExpired(reason=f"token expired [{failure}] {marker}") from None
     raise InvalidCredential(reason=f"token rejected [{failure}] {marker}") from None

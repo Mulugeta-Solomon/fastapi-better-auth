@@ -126,10 +126,12 @@ class CsrfFacts:
         Returns:
             The facts, frozen.
         """
-        scope = connection.scope
-        headers = connection.headers
+        # Read first: it is the operator's code, the one thing here that can raise, and a raise
+        # must not leave the request's scope or headers on the traceback.
         wanted = policy.required_header
         name = wanted.strip().lower() if isinstance(wanted, str) and wanted.strip() else None
+        scope = connection.scope
+        headers = connection.headers
         method = scope.get("method")
         return cls(
             method=method if isinstance(method, str) else None,
