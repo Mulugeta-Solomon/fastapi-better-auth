@@ -300,7 +300,7 @@ class CookieVerifier:
             pairs = cookie_pairs(header)
             if len(pairs) > MAX_COOKIE_PAIRS:
                 return None
-            self._observe_session_data(pairs)
+            self._observe_session_data(tuple(name for name, _value in pairs))
             matched = tuple(
                 (name, value) for name, value in pairs if name in self._acceptable and value.strip()
             )
@@ -465,8 +465,10 @@ class CookieVerifier:
         report_once(latch, LookupDeadlineExceeded(), subject)
         return _store_timed_out(marker, self._lookup_timeout)
 
-    def _observe_session_data(self, pairs: tuple[tuple[str, str], ...]) -> None:
-        observed = next((name for name, _ in pairs if name in self._data_names), None)
+    def _observe_session_data(self, names: tuple[str, ...]) -> None:
+        # Names only: the log call below can raise (a deployment's filter), and a cookie value
+        # held here would ride that traceback out.
+        observed = next((name for name in names if name in self._data_names), None)
         if observed is not None and self._session_data_once.fire():
             logger.warning(
                 "a %s cookie was observed; the session-data cookie cache is out of scope in this"
