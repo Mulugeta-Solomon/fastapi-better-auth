@@ -294,19 +294,23 @@ class CookieVerifier:
         out-of-scope `session_data` cookie is seen (CVE-2026-67337); its value is never read.
         """
         header = _joined_cookie_header(connection)
-        if len(header) > MAX_COOKIE_HEADER_BYTES:
-            return None
-        pairs = cookie_pairs(header)
-        if len(pairs) > MAX_COOKIE_PAIRS:
-            return None
-        self._observe_session_data(pairs)
-        matched = tuple(
-            (name, value) for name, value in pairs if name in self._acceptable and value.strip()
-        )
-        if not matched:
-            return None
-        facts = CsrfFacts.from_connection(connection, policy=self._csrf)
-        return CookieCredential(pairs=matched, facts=facts)
+        try:
+            if len(header) > MAX_COOKIE_HEADER_BYTES:
+                return None
+            pairs = cookie_pairs(header)
+            if len(pairs) > MAX_COOKIE_PAIRS:
+                return None
+            self._observe_session_data(pairs)
+            matched = tuple(
+                (name, value) for name, value in pairs if name in self._acceptable and value.strip()
+            )
+            if not matched:
+                return None
+            facts = CsrfFacts.from_connection(connection, policy=self._csrf)
+            return CookieCredential(pairs=matched, facts=facts)
+        finally:
+            # The operator's policy and the log call above can raise: nothing raw rides out.
+            header = pairs = matched = None
 
     async def verify(self, credential: Any, user_model: type[UserModelT]) -> Session[UserModelT]:
         """Verify a cookie `extract` found, in the pinned order, and build the session it proves.

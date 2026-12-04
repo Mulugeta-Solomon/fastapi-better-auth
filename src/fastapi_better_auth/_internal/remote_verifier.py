@@ -423,18 +423,22 @@ class RemoteVerifier:
         Mode C never parses that cookie and never forwards it.
         """
         header = "; ".join(connection.headers.getlist(COOKIE_HEADER))
-        if len(header) > MAX_COOKIE_HEADER_BYTES:
-            return None
-        pairs = cookie_pairs(header)
-        if len(pairs) > MAX_COOKIE_PAIRS:
-            return None
-        matched = tuple(
-            (name, value) for name, value in pairs if name in self._acceptable and value.strip()
-        )
-        if not matched:
-            return None
-        facts = CsrfFacts.from_connection(connection, policy=self._csrf)
-        return RemoteCredential(pairs=matched, facts=facts)
+        try:
+            if len(header) > MAX_COOKIE_HEADER_BYTES:
+                return None
+            pairs = cookie_pairs(header)
+            if len(pairs) > MAX_COOKIE_PAIRS:
+                return None
+            matched = tuple(
+                (name, value) for name, value in pairs if name in self._acceptable and value.strip()
+            )
+            if not matched:
+                return None
+            facts = CsrfFacts.from_connection(connection, policy=self._csrf)
+            return RemoteCredential(pairs=matched, facts=facts)
+        finally:
+            # The operator's policy can raise: nothing raw rides out on the traceback.
+            header = pairs = matched = None
 
     async def verify(self, credential: Any, user_model: type[UserModelT]) -> Session[UserModelT]:
         """Verify a cookie `extract` found, in the pinned order, and build the session it proves.
