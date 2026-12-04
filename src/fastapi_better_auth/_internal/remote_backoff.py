@@ -54,11 +54,18 @@ class BackoffLatch:
         of concurrent fetches that each raced past the gate and each got a 429 still logs once and
         does not extend an existing window; only a 429 seen while unlatched sets a fresh one.
         """
-        if response.status_code != RATE_LIMITED:
+        try:
+            status = response.status_code
+            headers = response.headers
+        finally:
+            # D-094: the body names the session token, and the clock (`latched` reads it too)
+            # and the warning below can each raise with this frame on the traceback.
+            del response
+        if status != RATE_LIMITED:
             return
         if self.latched():
             return
-        backoff = retry_after_seconds(response.headers)
+        backoff = retry_after_seconds(headers)
         self._blocked_until = self._clock() + backoff
         logger.warning(
             "get-session is rate-limited upstream (429); backing off %ss before the next call",
