@@ -19,7 +19,7 @@ statement was given.
 from __future__ import annotations
 
 import pathlib
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from types import FrameType
 from typing import Any
 
@@ -28,8 +28,21 @@ import pytest
 from sqlalchemy import Engine
 from sqlalchemy.engine import MappingResult
 
-from fastapi_better_auth import AuthServiceUnavailable, ConfigurationError, SyncStoreAdapter
-from tests.deadlines import GUARD, LONG, DriverGate, abandoned_once_inside, every_slot_returned
+from fastapi_better_auth import (
+    AuthServiceUnavailable,
+    ConfigurationError,
+    SqlAlchemySessionStore,
+    SyncStoreAdapter,
+)
+from fastapi_better_auth._internal.stores import thread_handoff
+from tests.deadlines import (
+    GUARD,
+    LONG,
+    DriverGate,
+    abandoned_once_inside,
+    every_call_ended,
+    every_slot_returned,
+)
 from tests.emit_frames import chained, traceback_frames
 from tests.stores import TOKEN, DeniedError, DriverFault, StoreFixture
 from tests.test_store_refusal_frames import (
@@ -201,24 +214,93 @@ async def test_the_refusal_fastapi_gets_by_default_shows_the_token_in_no_frame(
     assert anywhere(caught.value, (TOKEN, COOKIE_VALUE), (connection,)) == NOTHING
 
 
+class WalkedWhenCaught:
+    """`Caught`, which also walks the cancellation at the moment the lookup catches it."""
+
+    def __init__(self, walk: Callable[[BaseException], dict[str, object]]) -> None:
+        self.error: BaseException | None = None
+        self.verdict: dict[str, object] | None = None
+        self._walk = walk
+
+    def around(self, call: Callable[[], Awaitable[object]]) -> Callable[[], Awaitable[None]]:
+        async def watched() -> None:
+            try:
+                await call()
+            except anyio.get_cancelled_exc_class() as exc:
+                self.error = exc
+                self.verdict = self._walk(exc)
+                raise
+
+        return watched
+
+
+def outcomes_taken_in(monkeypatch: pytest.MonkeyPatch) -> Callable[[], Awaitable[int]]:
+    """How to wait until the loop has taken in what every abandoned worker returned.
+
+    On trio a worker posts its outcome only after it has given its slot back, so a slot that is
+    back says nothing about it; the loop releases the call's own thread limiter as it takes the
+    outcome in, and that is what is waited for. On asyncio that limiter is back as soon as the
+    caller leaves, so there the wait is the drain alone.
+    """
+    limiters: list[anyio.CapacityLimiter] = []
+    handed = thread_handoff.run_sync
+
+    async def recorded(
+        func: Callable[[], object], *, abandon_on_cancel: bool, limiter: anyio.CapacityLimiter
+    ) -> object:
+        limiters.append(limiter)
+        return await handed(func, abandon_on_cancel=abandon_on_cancel, limiter=limiter)
+
+    monkeypatch.setattr(thread_handoff, "run_sync", recorded)
+
+    async def taken_in() -> int:
+        """Wait, and say how many worker calls were waited for."""
+        probe = object()
+        with anyio.fail_after(GUARD):
+            for limiter in limiters:
+                await limiter.acquire_on_behalf_of(probe)
+                limiter.release_on_behalf_of(probe)
+        await anyio.wait_all_tasks_blocked()
+        return len(limiters)
+
+    return taken_in
+
+
 @pytest.mark.anyio
 async def test_a_cancelled_lookup_shows_the_token_in_no_frame(
     build: StoreFixture, flavour: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Walked twice: when the lookup catches the cancellation, while its call is still held in
+    the driver, and again once that abandoned call has ended and the loop has taken in what it
+    returned."""
     store = await connected(build)
     arrived, release = held_driver(build, store, monkeypatch)
+    taken_in = outcomes_taken_in(monkeypatch)
     connection = presented()
-    caught = Caught()
+    needles, ignore = (TOKEN, COOKIE_VALUE), (connection,)
+
+    def verdict(exc: BaseException) -> dict[str, object]:
+        return {"through": passed_through(flavour, exc), **anywhere(exc, needles, ignore)}
+
+    caught = WalkedWhenCaught(verdict)
     resolve = resolver(store, verifier={"lookup_timeout": LONG})
 
     try:
         await abandoned_once_inside(arrived, caught.around(lambda: resolve(connection)))
     finally:
         await release()
+    if isinstance(store, SqlAlchemySessionStore):
+        await every_call_ended(store)
+    # trio holds the abandoned outcome, token included, in a frame's `TrioToken` until taken in.
+    waited = await taken_in()
 
     assert caught.error is not None
-    assert passed_through(flavour, caught.error) == expected(flavour)
-    assert anywhere(caught.error, (TOKEN, COOKIE_VALUE), (connection,)) == NOTHING
+    assert waited == (1 if flavour == "sync" else 0), "the worker call was not seen to be taken in"
+    clean = {"through": expected(flavour), **NOTHING}
+    assert {"when caught": caught.verdict, "taken in": verdict(caught.error)} == {
+        "when caught": clean,
+        "taken in": clean,
+    }
 
 
 @pytest.mark.anyio
