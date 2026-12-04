@@ -119,8 +119,13 @@ async def run_probe(
             `5xx`). Transient.
     """
     response = await _probe_get(transport, uri, {"accept": ACCEPT_JSON}, max_bytes)
-    _refuse_transient(response.status_code, uri, outage)
-    _assert_null_contract(response, uri, transport)
+    try:
+        _refuse_transient(response.status_code, uri, outage)
+        _assert_null_contract(response, uri, transport)
+    finally:
+        # D-094: an answer to a bare request can still name a session token (a replayed jar),
+        # and both refusals above, or the warning a broken log filter raises, leave through here.
+        del response
     await _advise(
         transport, uri=uri, max_bytes=max_bytes, refuse=refuse_unsigned_bearer, outage=outage
     )
@@ -157,31 +162,37 @@ def _refuse_transient(status: int, uri: str, outage: Once | None) -> None:
 
 
 def _assert_null_contract(response: TransportResponse, uri: str, transport: Transport) -> None:
-    status = response.status_code
-    if status != 200:
-        raise ConfigurationError(_status_message(status, uri))
-    media = _media_type(response)
-    if media not in JSON_MEDIA_TYPES:
+    parsed: Any = None
+    try:
+        status = response.status_code
+        if status != 200:
+            raise ConfigurationError(_status_message(status, uri))
+        media = _media_type(response)
+        if media not in JSON_MEDIA_TYPES:
+            raise ConfigurationError(
+                f"get-session at {uri} answered an anonymous request as {safe_label(media)}, not"
+                " JSON; the 200-null contract Mode C rests on is not being honoured."
+            )
+        parsed = _decoded(response, uri)
+        if parsed is None:
+            return
+        if isinstance(parsed, dict) and parse_session_document(
+            cast("dict[str, Any]", parsed), PROBE_MARKER
+        ):
+            raise ConfigurationError(
+                f"get-session at {uri} answered a bare request (no cookie) with a live session"
+                f" document, which means {type(transport).__name__} is replaying a retained"
+                " upstream cookie. The transport's jar must be shut; build one this library owns,"
+                " or pass a dedicated client."
+            )
         raise ConfigurationError(
-            f"get-session at {uri} answered an anonymous request as {safe_label(media)}, not JSON;"
-            " the 200-null contract Mode C rests on is not being honoured."
+            f"get-session at {uri} answered an anonymous request with a non-null body; the"
+            " 200-null contract Mode C rests on is not being honoured."
         )
-    parsed = _decoded(response, uri)
-    if parsed is None:
-        return
-    if isinstance(parsed, dict) and parse_session_document(
-        cast("dict[str, Any]", parsed), PROBE_MARKER
-    ):
-        raise ConfigurationError(
-            f"get-session at {uri} answered a bare request (no cookie) with a live session"
-            f" document, which means {type(transport).__name__} is replaying a retained upstream"
-            " cookie. The transport's jar must be shut; build one this library owns, or pass a"
-            " dedicated client."
-        )
-    raise ConfigurationError(
-        f"get-session at {uri} answered an anonymous request with a non-null body; the 200-null"
-        " contract Mode C rests on is not being honoured."
-    )
+    finally:
+        # D-094: a live document here names the replayed session's token.
+        del response
+        parsed = None
 
 
 async def _advise(
@@ -206,11 +217,18 @@ async def _advise(
     finally:
         headers.clear()
         token = ""
-    if SET_COOKIE not in response.headers:
+    try:
+        cookie_set = SET_COOKIE in response.headers
+        status = response.status_code
+    finally:
+        # D-094: what upstream answered can name a session token, and every refusal and
+        # warning below can raise with this frame on the traceback.
+        del response
+    if not cookie_set:
         # Only a cookie-free answer can be an outage: a `set-cookie` is the posture's evidence
         # whatever status sits beside it, so it is judged below and never retried away.
         if refuse:
-            _refuse_transient(response.status_code, uri, outage)
+            _refuse_transient(status, uri, outage)
         return
     if refuse:
         raise ConfigurationError(_unsigned_bearer_message(uri))
@@ -297,6 +315,8 @@ def _decoded(response: TransportResponse, uri: str) -> Any:
         unreadable = True
     else:
         unreadable = False
+    finally:
+        del response  # D-094: as `remote_response._decoded`
     if unreadable:
         raise ConfigurationError(
             f"get-session at {uri} answered an anonymous request with a body that is not JSON;"

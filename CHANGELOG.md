@@ -44,6 +44,38 @@ notes". The full release notes for each version are on the
   record that a deployment's log filter turns into an exception, in `RedisSessionStore` too; the
   database library's and the Redis client's own frames still hold what they were given. A lookup
   that was cancelled and is still finishing in the background keeps its parameters until it ends.
+- **`RemoteVerifier` kept upstream's answer, which names the session, in its frames when it
+  refused that answer.** When upstream answered a get-session request with something the
+  verifier refuses after reading it (a session document it cannot read, or a document under the
+  wrong content type, cut short, inside an array, or beside a status other than 200), the
+  `AuthServiceUnavailable` it raised still held that answer, which names the session token, in
+  the verifier's frames, where an error reporter that captures the frame locals of that exception
+  could read it. With the default answer that refusal is the one the application receives; under
+  `BetterAuth(unavailable_status=503)` the application receives a new refusal, which does not
+  carry those frames. The readiness probe kept the answer to its own request the same way; that
+  answer names a session only when a transport replays a cookie it kept or upstream answers an
+  anonymous request with one, and the probe's `ConfigurationError` reaches the application
+  whatever `unavailable_status` is. And the 429 back-off kept the answer, a `set-cookie` header
+  included, while it read its clock and logged its warning, so when a clock passed as
+  `RemoteVerifier(clock=...)` or a deployment's log filter raised there, the exception carried
+  that frame. No frame of the remote verifier or its probe holds the session cookie, the session
+  token, or a body or a `set-cookie` header of upstream's that names them, on any of these exits
+  now. The user an answer describes is not a credential and is not covered, and neither are the
+  content type and the content encoding upstream sends, which a refusal may report: see
+  `SECURITY.md`.
+- **`RemoteVerifier` left the session cookie in a frame when a fetch was cancelled or an injected
+  clock raised.** When a request was cancelled while `HttpxTransport` or `Httpx2Transport` was
+  reading upstream's answer, the cancellation left through the adapter's frames, which still held
+  the client's response, and with it the request and its forwarded `cookie` header, and the part
+  of the answer already read, which names the session token; an error reporter that captures the
+  frame locals of a cancellation could read both. Code that calls either adapter directly
+  received a refused content encoding with the client's response still in the adapter's frames,
+  and a `max_bytes` below one with the headers and the body it had passed. And when a clock
+  passed as `RemoteVerifier(clock=...)` raised while the verifier's negative cache read it, the
+  exception was logged with the cache's frame still holding the whole cookie value; the default
+  clock does not raise, so a deployment that passes no `clock` was not affected by this one.
+  These frames now drop what they held before any exit. The HTTP client's own frames still hold
+  what they were given.
 
 ### Project
 

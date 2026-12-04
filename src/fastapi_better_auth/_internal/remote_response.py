@@ -63,28 +63,37 @@ def session_document_from(
         SessionRevoked: A `200 + null` whose signature a keyring verified.
         AuthServiceUnavailable: Every non-200, non-JSON, or unreadable document.
     """
-    status = response.status_code
-    if status != 200:
-        raise _status_failure(response, uri)
-    media = _media_type(response)
-    if media not in JSON_MEDIA_TYPES:
-        raise AuthServiceUnavailable(
-            reason=f"get-session at {uri} is served as {safe_label(media)}, not JSON"
-        )
-    parsed = _decoded(response, uri)
-    if parsed is None:
-        raise null_outcome(signature_verified, marker)
-    if not isinstance(parsed, dict):
-        raise AuthServiceUnavailable(
-            reason=f"get-session at {uri} is unusable: it is not a JSON object"
-        )
-    document = cast("Mapping[str, Any]", parsed)
-    record = parse_session_document(document, marker)
-    if record is None:
-        raise AuthServiceUnavailable(
-            reason=f"get-session at {uri} answered a document this bridge cannot read [{marker}]"
-        )
-    return record
+    parsed: Any = None
+    document: Mapping[str, Any] = {}
+    try:
+        status = response.status_code
+        if status != 200:
+            raise _status_failure(response, uri)
+        media = _media_type(response)
+        if media not in JSON_MEDIA_TYPES:
+            raise AuthServiceUnavailable(
+                reason=f"get-session at {uri} is served as {safe_label(media)}, not JSON"
+            )
+        parsed = _decoded(response, uri)
+        if parsed is None:
+            raise null_outcome(signature_verified, marker)
+        if not isinstance(parsed, dict):
+            raise AuthServiceUnavailable(
+                reason=f"get-session at {uri} is unusable: it is not a JSON object"
+            )
+        document = cast("Mapping[str, Any]", parsed)
+        record = parse_session_document(document, marker)
+        if record is None:
+            raise AuthServiceUnavailable(
+                reason=f"get-session at {uri} answered a document this bridge cannot read [{marker}]"
+            )
+        return record
+    finally:
+        # D-094: the answer names the session token, and every refusal above, or a warning a
+        # broken log filter raises in `parse_session_document`, leaves with this frame on it.
+        del response
+        parsed = None
+        document = {}
 
 
 def is_cacheable_null(response: TransportResponse) -> bool:
@@ -156,6 +165,8 @@ def _decoded(response: TransportResponse, uri: str) -> Any:
         unparseable = True
     else:
         unparseable = False
+    finally:
+        del response  # D-094: it names the session token, and the refusal below leaves here
     if unparseable:
         raise AuthServiceUnavailable(
             reason=f"get-session at {uri} is unusable: it is not JSON"

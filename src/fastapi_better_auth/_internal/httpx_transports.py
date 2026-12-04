@@ -181,7 +181,12 @@ def _reject_content_encoding(response: _StreamedResponse) -> None:
     `Content-Encoding` is present the caller would eventually decompress it, so the honest
     answer is that this response cannot be trusted at all (D-079).
     """
-    encoding = response.headers.get("content-encoding")
+    try:
+        encoding = response.headers.get("content-encoding")
+    finally:
+        # D-094: `response.request` carries the forwarded `cookie:`, and a direct caller of
+        # the adapter receives the refusal below with this frame on it.
+        del response
     if encoding is not None:
         raise ContentEncodingRejected(encoding=encoding)
 
@@ -201,16 +206,25 @@ async def _capped(response: _StreamedResponse, max_bytes: int) -> bytes:
     `ResourceWarning` under trio, a silent late finalization under asyncio. Cancelling unwinds
     the whole stack, the same path a timeout takes.
     """
-    _reject_content_encoding(response)
     body = bytearray()
-    with anyio.CancelScope() as abort:
-        async for chunk in response.aiter_raw():
-            body += chunk[: max_bytes - len(body) + 1]
-            if len(body) > max_bytes:
-                abort.cancel()
-    if abort.cancel_called:
-        raise ResponseTooLarge(max_bytes=max_bytes)
-    return bytes(body)
+    chunk = b""
+    try:
+        _reject_content_encoding(response)
+        with anyio.CancelScope() as abort:
+            async for chunk in response.aiter_raw():
+                body += chunk[: max_bytes - len(body) + 1]
+                if len(body) > max_bytes:
+                    abort.cancel()
+        if abort.cancel_called:
+            raise ResponseTooLarge(max_bytes=max_bytes)
+        return bytes(body)
+    finally:
+        # D-094: `response.request` carries the forwarded `cookie:`, and the body read so far
+        # can name the session token; an outer cancellation mid-body is not translated by
+        # `_fetch`, so it leaves with this frame on it. The return value is built before this.
+        del response
+        body = bytearray()
+        chunk = b""
 
 
 def _shut_the_cookie_jar(client: _Client) -> None:
@@ -254,33 +268,39 @@ class _HttpxFamilyTransport:
         content: bytes,
         max_bytes: int,
     ) -> TransportResponse:
-        _validate_cap(max_bytes)
         timed_out = False
         failed = ""
         try:
-            with anyio.fail_after(self._timeout + DEADLINE_GRACE):
-                async with self._client.stream(
-                    method,
-                    url,
-                    headers=_request_headers(headers),
-                    content=content,
-                    follow_redirects=False,
-                ) as response:
-                    return TransportResponse(
-                        status_code=response.status_code,
-                        headers=response.headers,
-                        content=await _capped(response, max_bytes),
-                    )
-        except UntrustedResponse:
-            raise
-        except self._timeouts:
-            timed_out = True
-        except Exception as exc:  # noqa: BLE001 - translated below so no request rides it out
-            failed = type(exc).__name__
+            # Inside the outer `try` only: the cap's `ValueError` is the caller's mistake and
+            # must reach it as itself, not as the `TransportFailure` the inner `except` makes.
+            _validate_cap(max_bytes)
+            try:
+                with anyio.fail_after(self._timeout + DEADLINE_GRACE):
+                    async with self._client.stream(
+                        method,
+                        url,
+                        headers=_request_headers(headers),
+                        content=content,
+                        follow_redirects=False,
+                    ) as response:
+                        return TransportResponse(
+                            status_code=response.status_code,
+                            headers=response.headers,
+                            content=await _capped(response, max_bytes),
+                        )
+            except UntrustedResponse:
+                raise
+            except self._timeouts:
+                timed_out = True
+            except Exception as exc:  # noqa: BLE001 - translated below so no request rides it out
+                failed = type(exc).__name__
         finally:
-            # D-094: this frame is the one a locals-capturing reporter would blame us for.
+            # D-094: this frame is the one a locals-capturing reporter would blame us for. The
+            # response keeps the request it answered, forwarded headers and all, and a
+            # cancellation is never caught above, so it is dropped here too.
             headers = None
             content = b""
+            response = None
         if timed_out:
             raise TimeoutError(f"{method} {url} timed out after {self._timeout}s")
         raise TransportFailure(reason=f"[{failed}] {url}")

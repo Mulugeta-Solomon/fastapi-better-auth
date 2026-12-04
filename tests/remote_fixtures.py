@@ -51,6 +51,10 @@ def sign(token: str, secret_value: str = SECRET_VALUE) -> str:
 
 
 COOKIE_VALUE = sign(TOKEN)
+SET_COOKIE = f"{COOKIE_NAME}={COOKIE_VALUE}; Path=/; HttpOnly; SameSite=Lax"
+"""A `set-cookie` naming the presented session cookie, whole: upstream's answer can carry one."""
+SET_COOKIE_HEADER = (("set-cookie", SET_COOKIE),)
+"""The same as `tests.transports.Reply(headers=...)` takes it."""
 
 
 def document(
