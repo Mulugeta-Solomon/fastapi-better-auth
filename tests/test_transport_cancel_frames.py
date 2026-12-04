@@ -6,7 +6,8 @@ adapters hand that header to the client library, whose response keeps the reques
 refusal raised outside the failing `except`; a cancellation is not an `Exception`, so it is never
 caught and leaves through every frame it was raised through. These rows cancel the request while
 the body is streaming and walk the cancellation the caller catches: no frame of this library may
-reach any part of the cookie, through the object graph and not only through a `repr`.
+reach any part of the cookie, through the object graph and not only through a `repr`. The part of
+the body already read counts too: a get-session answer names the session token.
 
 The upstream is the client library's own `MockTransport`, behind the real adapter and the real
 client: it answers the headers and the first chunk of the body, then waits on an event. It says
@@ -20,6 +21,7 @@ connection is the credential's carrier and out of scope, as in `tests/refusal_fr
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -46,7 +48,9 @@ NEEDLES = {
 }
 """Every part of the forwarded cookie, by name. Module constants, never rendered by `pytest -l`."""
 
-FIRST_CHUNK = b'{"session": '
+FIRST_CHUNK = json.dumps(remote_fixtures.document()).encode()[:-1]
+"""All of a real get-session answer but its last byte: upstream names the session token in it."""
+
 ADAPTER_FRAMES = ("httpx_transports.py:_fetch", "httpx_transports.py:_capped")
 
 
