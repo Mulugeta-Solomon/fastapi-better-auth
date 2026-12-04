@@ -8,9 +8,10 @@ credential.
 
 `holding` is the one walk, and the strict one. It reaches an exception's cause and context, a
 group's members at any nesting, and any exception a frame local holds, entered through its own
-traceback. Every local, and every exception it enters, is also checked as a value: the `args` and
-attributes of an exception are read, because a reporter writes the message of each exception in
-the chain. A hit on a local is `file:function.local`; a hit on an exception entered is
+traceback. Every local, and every exception it enters, is also checked as a value: a reporter
+writes the message of each exception in the chain, so an exception's `args`, attributes, the
+fields its type keeps outside `__dict__` (`OSError.filename`, `ImportError.name`, a base class's
+slot) and its own text are read, an exception that is also a mapping included. A hit on a local is `file:function.local`; a hit on an exception entered is
 `(raised):` and the type's name, with nothing from its text. Each exception is walked once, so a
 cycle ends. An exception inside a list or a dict is read as a value but its traceback is not
 entered.
@@ -34,11 +35,13 @@ import base64
 import hashlib
 import hmac
 import inspect
+import types
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 
 import pytest
+from exceptiongroup import BaseExceptionGroup
 from pydantic import SecretStr
 from starlette.requests import HTTPConnection
 
@@ -117,6 +120,13 @@ def _holds(value: object, needle: str, excluded: frozenset[int], depth: int = 0)
     `excluded` is checked at every level, not only at the frame local: the store is reached
     through the verifier as readily as it is held directly, and an exclusion that only held at
     the top would be one the recursion walked around.
+
+    An exception is read for what a reporter writes of it, whatever else it is (a mapping, say):
+    its `args`, its instance attributes, the fields its class and bases declare as slots or
+    C-level members outside `__dict__` (`OSError.filename`, `ImportError.name`, a base class's
+    slot), and its text where that says more than `args` do. Each goes through this function, so
+    `excluded`, `SecretStr` and the depth limit apply to it. A property is not a field, and is
+    not read.
     """
     if depth > MAX_DEPTH or id(value) in excluded or isinstance(value, SecretStr):
         return False
@@ -124,31 +134,100 @@ def _holds(value: object, needle: str, excluded: frozenset[int], depth: int = 0)
         return needle in value
     if isinstance(value, (bytes, bytearray)):
         return needle.encode("utf-8", "replace") in value
+    contents = _contents(value, excluded)
+    return contents is not None and any(
+        _holds(item, needle, excluded, depth + 1) for item in contents
+    )
+
+
+def _entries(value: object) -> list[object] | None:
+    """The entries of a mapping (keys and values) or of a list, tuple or set; else `None`."""
     if isinstance(value, Mapping):
         mapping = cast("Mapping[object, object]", value)
-        items: Sequence[object] = [*mapping.keys(), *mapping.values()]
-        return any(_holds(item, needle, excluded, depth + 1) for item in items)
+        return [*mapping.keys(), *mapping.values()]
     if isinstance(value, (list, tuple, set, frozenset)):
-        entries = cast("Collection[object]", value)
-        return any(_holds(item, needle, excluded, depth + 1) for item in entries)
-    if inspect.isclass(value) or inspect.ismodule(value):
-        return False
+        return list(cast("Collection[object]", value))
+    return None
+
+
+def _contents(value: object, excluded: frozenset[int]) -> list[object] | None:
+    """What `value` holds that a reporter could write, or `None` for a class or a module.
+
+    An exception's payload is read whatever else the object is, so an exception that is also a
+    mapping gives up its `args` and attributes as well as its entries.
+    """
+    held = _entries(value)
     if isinstance(value, BaseException):
-        # `vars` of `ValueError(token)` is empty; `args` is where a reporter's `repr` reads it.
-        carried = [*value.args, *vars(value).values()]
-        return any(_holds(item, needle, excluded, depth + 1) for item in carried)
+        return [*(held or []), *_payload(value, excluded)]
+    if held is not None:
+        return held
+    if inspect.isclass(value) or inspect.ismodule(value):
+        return None
     if hasattr(value, "__dict__"):
-        return any(_holds(item, needle, excluded, depth + 1) for item in vars(value).values())
+        return list(vars(value).values())
     slots = getattr(type(value), "__slots__", ())
-    return any(_holds(getattr(value, name, None), needle, excluded, depth + 1) for name in slots)
+    return [getattr(value, name, None) for name in slots]
+
+
+def _payload(exc: BaseException, excluded: frozenset[int]) -> list[object]:
+    """What a reporter writes of `exc`: its `args`, attributes, declared fields and its text.
+
+    The text renders every field into one string, an excluded object's repr included, so it is
+    left unread when an excluded object is itself one of the fields. One nested inside a field
+    still reaches the text.
+    """
+    declared: list[object] = [getattr(exc, name, None) for name in _declared_fields(type(exc))]
+    fields: list[object] = [*exc.args, *vars(exc).values(), *declared]
+    if any(id(field) in excluded for field in fields):
+        return fields
+    return [*fields, *_text(exc)]
+
+
+def _declared_fields(kind: type[BaseException]) -> list[str]:
+    """The data fields `kind` and its bases keep outside `__dict__`, named by their descriptors.
+
+    `OSError.filename`, `ImportError.name`, `AttributeError.obj` and a `__slots__` entry on a base
+    class are all member or getset descriptors on the class that declares them, so the rule is
+    over the type and not a list of names. Dunder names (`__traceback__`, `__cause__`) and `args`
+    are not fields to read here: the walk already follows the first, and reads the second.
+    """
+    kinds = (types.MemberDescriptorType, types.GetSetDescriptorType)
+    return sorted(
+        {
+            name
+            for base in kind.__mro__
+            for name, attr in vars(base).items()
+            if isinstance(attr, kinds) and not name.startswith("__") and name != "args"
+        }
+    )
+
+
+def _text(exc: BaseException) -> list[str]:
+    """`str(exc)`, when it says more than the `args` do, else nothing.
+
+    A reporter writes the text, and `OSError` renders `filename` into it. When the text is only
+    the default rendering of `args`, those are already read, at the depth and with the exclusions
+    `_holds` applies; reading the rendering as well would walk around both. A `__str__` that
+    raises has no text to read, and does not stop the fields and `args` being read.
+    """
+    try:
+        text = str(exc)
+        plain = str(BaseException(*exc.args))
+    except Exception:  # noqa: BLE001 - one exception's broken `__str__` must not end the walk
+        return []
+    return [] if text == plain else [text]
 
 
 def _linked(exc: BaseException) -> list[BaseException]:
-    """The exceptions `exc` links to itself: its cause, its context and a group's members."""
+    """The exceptions `exc` links to itself: its cause, its context and a group's members.
+
+    `.exceptions` is read on a group only: on anything else it may be a property that raises, or
+    a plain attribute that is not a member list.
+    """
     linked = [found for found in (exc.__cause__, exc.__context__) if found is not None]
-    members: object = getattr(exc, "exceptions", ())
-    if isinstance(members, tuple):
-        linked += [m for m in cast("tuple[object, ...]", members) if isinstance(m, BaseException)]
+    if isinstance(exc, BaseExceptionGroup):
+        group = cast("BaseExceptionGroup[BaseException]", exc)
+        linked += list(group.exceptions)
     return linked
 
 
@@ -195,8 +274,11 @@ def holding(exc: BaseException, needle: str, *, ignore: Sequence[object] = ()) -
     The one walk. It covers the frames of `exc` and of everything it reaches: its cause and
     context, a group's members at any nesting, and an exception that a frame local holds, followed
     into that exception's own traceback, chain and members. A local is checked as a value as well
-    as followed, and so is every exception entered, `exc` itself included: the `args` and
-    attributes of an exception are read as a value.
+    as followed, and so is every exception entered, `exc` itself included. An exception is read
+    as a value for its `args`, its attributes, the fields its type declares outside `__dict__`
+    (`OSError.filename`, `ImportError.name`, a slot on a base class) and its `str()` where that
+    differs from the plain rendering of `args`. A group's `.exceptions` is entered on a group
+    only.
 
     A hit on a frame local is `file:function.local`. A hit on an exception entered is
     `(raised):` and the type's name, such as `(raised):ValueError`: stable, and never a value.
