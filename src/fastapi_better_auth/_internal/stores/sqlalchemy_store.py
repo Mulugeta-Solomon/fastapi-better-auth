@@ -102,10 +102,17 @@ class CoreStore(ABC):
         """
         if not token.strip():
             return None
-        plan = await self._ready()
-        found = await self._select(plan.session_statement, {self._sql.TOKEN_PARAM: token})
-        self._outage.rearm()
-        return self._sql.session_from(found, plan, token)
+        try:
+            plan = await self._ready()
+            found = await self._select(plan.session_statement, {self._sql.TOKEN_PARAM: token})
+            self._outage.rearm()
+            return self._sql.session_from(found, plan, token)
+        finally:
+            # Whatever propagates through here - a refusal, a cancellation, a warning a broken log
+            # filter raised - a reporter that captures frame locals would find the token, and the
+            # rows that repeat it. The return value is already computed; these are not it.
+            token = ""
+            found = ()
 
     async def fetch_user_by_id(self, user_id: str) -> StoredUser | None:
         """The user row with this id. See `SessionStore.fetch_user_by_id`.
@@ -359,20 +366,26 @@ class SqlAlchemySessionStore(CoreStore):
         # Only the database call is handed off. Its error is translated here, in the caller's
         # task, so an abandoned call that fails late has nobody to report to and trips no latch.
         try:
-            return await self._handoff.run(partial(self._queried, statement, dict(params)))
-        except self._sql.SQLAlchemyError as exc:
-            failure = self._unavailable(exc, params)
-        # Raised outside the `except` so no `__context__` links back to the DBAPIError whose
-        # str() embeds the token; `from None` clears `__cause__` as well (A1).
-        raise failure from None
+            try:
+                return await self._handoff.run(partial(self._queried, statement, dict(params)))
+            except self._sql.SQLAlchemyError as exc:
+                failure = self._unavailable(exc, params)
+            # Raised outside the `except` so no `__context__` links back to the DBAPIError whose
+            # str() embeds the token; `from None` clears `__cause__` as well (A1).
+            raise failure from None
+        finally:
+            params = {}  # as `fetch_session_by_token`; rebound, never cleared in place
 
     async def _queried(self, statement: Select[Any], params: dict[str, Any]) -> Rows:
-        connection = await self._engine.connect()
         try:
-            await self._bounded(connection)
-            return self._sql.rows(await connection.execute(statement, params))
+            connection = await self._engine.connect()
+            try:
+                await self._bounded(connection)
+                return self._sql.rows(await connection.execute(statement, params))
+            finally:
+                await _returned(connection)
         finally:
-            await _returned(connection)
+            params = {}  # as `fetch_session_by_token`
 
     async def _bounded(self, connection: AsyncConnection, *, confirm: bool = False) -> None:
         """Set the store's bound on the transaction just opened, when it has one; else send nothing.

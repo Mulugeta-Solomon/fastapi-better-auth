@@ -232,6 +232,7 @@ async def test_a_call_withdrawn_before_its_thread_starts_never_runs() -> None:
 
     assert limiter.borrowed_tokens == 0
     with pytest.raises(thread_handoff.AbandonedBeforeStartError):
-        slot.run(lambda: ran.append(True))
+        slot.hold(lambda: ran.append(True))
+        slot.start()
     assert ran == []
     assert limiter.borrowed_tokens == 0

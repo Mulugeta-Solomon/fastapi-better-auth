@@ -165,19 +165,21 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   `SyncStoreAdapter`, and guard those logs
   as you guard the `session` table. Other databases and drivers are not tested. See
   [Stores](docs/stores.md#a-statement-timeout).
-- **Traceback hygiene.** Every frame of the dispatcher, the built-in verifiers and the shipped
-  CSRF policies that holds a raw credential drops it before a refusal propagates. While an
-  exception that escaped a verifier is being logged, the ones on its traceback have dropped it as
-  well, the built-in `extract` frames included. So in these frames an error reporter that
-  captures the frame locals of a refusal, and a log handler that reads those of the logged
-  traceback, find no credential except inside the request. Five things are outside this. The
-  request carries the credential, and every frame that was handed it still holds it, the
-  framework's and this library's alike, on a traceback and on the call stack; the library cannot
-  scrub it. While that exception is being logged, a dispatcher frame further up the stack still
-  holds the credential, so a handler that walks the live call stack, rather than the logged
-  traceback, finds it there. A third-party library that this one hands the credential to, the
-  JWT library for example, holds it in its own frames while it runs; if it raises something this
-  library does not expect, those frames are on the traceback that is logged. The verified session
+- **Traceback hygiene.** Every frame of the dispatcher, the built-in verifiers, the shipped CSRF
+  policies and the shipped session stores that holds a raw credential drops it before a refusal
+  propagates. While an exception that escaped a verifier is being logged, the ones on its
+  traceback have dropped it as well, the built-in `extract` frames included. So in these frames
+  an error reporter that captures the frame locals of a refusal, and a log handler that reads
+  those of the logged traceback, find no credential except inside the request. Five things are
+  outside this. The request carries the credential, and every frame that was handed it still
+  holds it, the framework's and this library's alike, on a traceback and on the call stack; the
+  library cannot scrub it. While that exception is being logged, a dispatcher frame further up
+  the stack still holds the credential, so a handler that walks the live call stack, rather than
+  the logged traceback, finds it there. A third-party library that this one hands the credential
+  to (the JWT library, the database library, the Redis client) holds it in its own frames while
+  it runs. Those frames come with the traceback that is logged when it raises something this
+  library does not expect, with the cancellation when a request is cancelled while it runs, and
+  with its own errors when your code calls a session store directly. The verified session
   is not scrubbed anywhere: your routes, rules and membership lookups receive it, the frames that
   pass it to them hold it, and in cookie mode its `raw` mapping carries the stored row, token
   included; its `repr` masks the token. And if you write your own `Verifier`, `SessionStore` or

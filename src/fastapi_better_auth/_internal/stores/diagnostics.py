@@ -18,12 +18,17 @@ def unusable(kind: str, why: str, subject: str) -> None:
     into an operator's log - so it goes through `fingerprint` (D-018). `why` is written by this
     package, never by the data.
     """
-    logger.warning(
-        "stored %s is unusable (%s); answering a miss [%s]",
-        safe_label(kind),
-        why,
-        fingerprint(subject),
-    )
+    try:
+        logger.warning(
+            "stored %s is unusable (%s); answering a miss [%s]",
+            safe_label(kind),
+            why,
+            fingerprint(subject),
+        )
+    finally:
+        # A deployment's log filter that raises propagates out of `logger.warning`, through this
+        # frame and every caller's, and a reporter that captures frame locals reads them there.
+        subject = ""
 
 
 def lookup_failed(driver_error: str, sqlstate: str | None, marker: str) -> None:
