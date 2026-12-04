@@ -181,7 +181,12 @@ def _reject_content_encoding(response: _StreamedResponse) -> None:
     `Content-Encoding` is present the caller would eventually decompress it, so the honest
     answer is that this response cannot be trusted at all (D-079).
     """
-    encoding = response.headers.get("content-encoding")
+    try:
+        encoding = response.headers.get("content-encoding")
+    finally:
+        # D-094: `response.request` carries the forwarded `cookie:`, and a direct caller of
+        # the adapter receives the refusal below with this frame on it.
+        del response
     if encoding is not None:
         raise ContentEncodingRejected(encoding=encoding)
 
@@ -263,29 +268,32 @@ class _HttpxFamilyTransport:
         content: bytes,
         max_bytes: int,
     ) -> TransportResponse:
-        _validate_cap(max_bytes)
         timed_out = False
         failed = ""
         try:
-            with anyio.fail_after(self._timeout + DEADLINE_GRACE):
-                async with self._client.stream(
-                    method,
-                    url,
-                    headers=_request_headers(headers),
-                    content=content,
-                    follow_redirects=False,
-                ) as response:
-                    return TransportResponse(
-                        status_code=response.status_code,
-                        headers=response.headers,
-                        content=await _capped(response, max_bytes),
-                    )
-        except UntrustedResponse:
-            raise
-        except self._timeouts:
-            timed_out = True
-        except Exception as exc:  # noqa: BLE001 - translated below so no request rides it out
-            failed = type(exc).__name__
+            # Inside the outer `try` only: the cap's `ValueError` is the caller's mistake and
+            # must reach it as itself, not as the `TransportFailure` the inner `except` makes.
+            _validate_cap(max_bytes)
+            try:
+                with anyio.fail_after(self._timeout + DEADLINE_GRACE):
+                    async with self._client.stream(
+                        method,
+                        url,
+                        headers=_request_headers(headers),
+                        content=content,
+                        follow_redirects=False,
+                    ) as response:
+                        return TransportResponse(
+                            status_code=response.status_code,
+                            headers=response.headers,
+                            content=await _capped(response, max_bytes),
+                        )
+            except UntrustedResponse:
+                raise
+            except self._timeouts:
+                timed_out = True
+            except Exception as exc:  # noqa: BLE001 - translated below so no request rides it out
+                failed = type(exc).__name__
         finally:
             # D-094: this frame is the one a locals-capturing reporter would blame us for. The
             # response keeps the request it answered, forwarded headers and all, and a
