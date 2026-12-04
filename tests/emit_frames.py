@@ -139,6 +139,34 @@ def kept_exceptions(exc: BaseException, *, library_only: bool = True) -> list[st
 
 
 @dataclass(frozen=True)
+class Looking:
+    """What to look for, and what is out of scope: objects by identity, and objects by type.
+
+    By type is for the connection, which the walker's own rule puts out of scope (it *is* the
+    credential's carrier, held in frames this library cannot scrub) and which a row driving a real
+    application never holds a reference to. Its `scope` and `headers`, once bound to a local of
+    their own, are not connections and are still found.
+    """
+
+    needles: tuple[str, ...]
+    ignore: tuple[object, ...] = ()
+    ignore_types: tuple[type, ...] = ()
+
+    def ignored(self, exc: BaseException) -> list[object]:
+        typed = [
+            value
+            for current in chained(exc)
+            for frame in traceback_frames(current)
+            for value in list(frame.f_locals.values())
+            if self.ignore_types and isinstance(value, self.ignore_types)
+        ]
+        return [*self.ignore, *typed]
+
+
+NOTHING = Looking(())
+
+
+@dataclass(frozen=True)
 class Emitted:
     """One record of this library's logger, and what its traceback's frames held at `emit`."""
 
@@ -149,6 +177,7 @@ class Emitted:
     held_in_library: tuple[str, ...] = ()
     shown: Shown = field(default_factory=lambda: Shown((), (), ()))
     library_frames: tuple[str, ...] = ()
+    looking: Looking = field(default=NOTHING, repr=False)
 
     def kept(self, *, library_only: bool = True) -> list[str]:
         """Read when called, so after the request it says what the finished frames kept."""
@@ -156,59 +185,67 @@ class Emitted:
             [] if self.logged is None else kept_exceptions(self.logged, library_only=library_only)
         )
 
+    def again(self) -> Emitted:
+        """The same walk, read now: after the request, what the finished frames still hold."""
+        if self.logged is None:
+            return self
+        return walked(self.logged, self.looking, message=self.message, level=self.level)
 
-def observed(
-    record: logging.LogRecord, needles: Collection[str], ignore: Collection[object]
-) -> Emitted:
+
+def walked(exc: BaseException, looking: Looking, *, message: str = "", level: int = 0) -> Emitted:
+    """What the frames on `exc`'s traceback, and on what it chains to, hold and show now."""
+    ignored = looking.ignored(exc)
+    held = sorted(
+        {name for needle in looking.needles for name in holding(exc, needle, ignore=ignored)}
+    )
+    owned = library_locals(exc)
+    return Emitted(
+        message,
+        level,
+        exc,
+        held=tuple(held),
+        held_in_library=tuple(name for name in held if name in owned),
+        shown=shown(exc, looking.needles, ignored),
+        library_frames=library_frames(exc),
+        looking=looking,
+    )
+
+
+def observed(record: logging.LogRecord, looking: Looking) -> Emitted:
     message, level = record.getMessage(), record.levelno
     logged = record.exc_info[1] if record.exc_info else None
     if logged is None:
         return Emitted(message, level, None)
-    ignored = list(ignore)
-    held = sorted({name for needle in needles for name in holding(logged, needle, ignore=ignored)})
-    owned = library_locals(logged)
-    return Emitted(
-        message,
-        level,
-        logged,
-        held=tuple(held),
-        held_in_library=tuple(name for name in held if name in owned),
-        shown=shown(logged, needles, ignore),
-        library_frames=library_frames(logged),
-    )
+    return walked(logged, looking, message=message, level=level)
 
 
 class _AtEmit(logging.Handler):
-    def __init__(
-        self,
-        needles: Collection[str],
-        ignore: Collection[object],
-        into: list[Emitted],
-        broken: list[str],
-    ) -> None:
+    def __init__(self, looking: Looking, into: list[Emitted], broken: list[str]) -> None:
         super().__init__(logging.DEBUG)
-        self._needles = needles
-        self._ignore = ignore
+        self._looking = looking
         self._into = into
         self._broken = broken
 
     def emit(self, record: logging.LogRecord) -> None:
         # A raise here leaves `logger.exception` inside the dispatcher's handler: a 500, not a row.
         try:
-            self._into.append(observed(record, self._needles, self._ignore))
+            self._into.append(observed(record, self._looking))
         except Exception as exc:  # noqa: BLE001 - recorded by type and failed on at exit
             self._broken.append(type(exc).__name__)
 
 
 @contextlib.contextmanager
 def watching(
-    needles: Collection[str], *, ignore: Collection[object] = ()
+    needles: Collection[str],
+    *,
+    ignore: Collection[object] = (),
+    ignore_types: tuple[type, ...] = (),
 ) -> Generator[list[Emitted], None, None]:
     """Every record of this library's logger, observed at `emit`; the handler always comes off."""
     emitted: list[Emitted] = []
     broken: list[str] = []
     library = logging.getLogger(LIBRARY_LOGGER)
-    handler = _AtEmit(tuple(needles), tuple(ignore), emitted, broken)
+    handler = _AtEmit(Looking(tuple(needles), tuple(ignore), ignore_types), emitted, broken)
     library.addHandler(handler)
     try:
         yield emitted

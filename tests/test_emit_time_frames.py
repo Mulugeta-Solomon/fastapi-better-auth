@@ -10,6 +10,11 @@ here drives a real application and reads the frames at `emit` (`tests/emit_frame
 The stand-in verifiers drop their own parameter before they raise: their frames are their own to
 scrub, so every frame on the logged traceback can be held to "nothing", the library's included.
 
+The built-in `extract` methods read the operator's CSRF policy last, once a cookie matched, with
+the raw Cookie header and its pairs already bound. Those rows ignore the connection by type: it is
+the credential's carrier and out of scope by the walker's own rule, while its `scope` and
+`headers` bound to locals of their own are still found.
+
 Each row also pins the behaviour around it: the status, exactly one record, and its message, so
 a row cannot pass because nothing was logged. Assertions are bool-first and every helper returns
 names, never values.
@@ -24,16 +29,43 @@ from typing import Any, TypeVar
 
 import anyio
 import pytest
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, WebSocket
 from pydantic import model_validator
 from starlette.requests import HTTPConnection
+from starlette.testclient import WebSocketDenialResponse
 from typing_extensions import Self
 
-from fastapi_better_auth import BetterAuth, Session, User, Verifier
-from tests import cookies
-from tests.emit_frames import Emitted, watching
-from tests.fakes import GOOD_CREDENTIAL, RaisingExtractVerifier, client, session_app
-from tests.refusal_frames import KEY_SET, SIGNER, jwt_verifier
+from fastapi_better_auth import (
+    BetterAuth,
+    ConfigurationError,
+    CookieVerifier,
+    CsrfFacts,
+    Session,
+    User,
+    Verifier,
+)
+from tests import cookies, remote_fixtures
+from tests.emit_frames import Emitted, Looking, walked, watching
+from tests.fakes import (
+    GOOD_CREDENTIAL,
+    RaisingExtractVerifier,
+    client,
+    session_app,
+    websocket,
+)
+from tests.refusal_frames import (
+    COOKIE_NAME,
+    COOKIE_VALUE,
+    KEY_SET,
+    SECRET,
+    SIGNER,
+    TOKEN,
+    Store,
+    jwt_verifier,
+    refused_by,
+    request,
+    stored_session,
+)
 from tests.test_authz import HEADER, Member, guarded_app, one_verifier
 from tests.test_authz_membership import CALLED, membership_app
 from tests.test_refusal_clock_contained import BROKEN, COOKIE_SIGNED, NEEDLES, deployed
@@ -332,3 +364,163 @@ def test_a_lookup_s_accident_shows_no_cookie_material_in_a_library_frame_while_l
     assert (exchange.status, exchange.messages) == (403, ["the membership lookup raised"])
     assert "authz.py:granted" in exchange.only().library_frames
     assert exchange.only().shown.in_library == ()
+
+
+# ---------------------------------------------------------------- F68: the `extract` frames
+
+
+class BreaksAtRequestTime:
+    """An operator's own CSRF policy whose header reads at construction and breaks afterwards."""
+
+    def __init__(self) -> None:
+        self.failure: Exception | None = None
+
+    @property
+    def required_header(self) -> str | None:
+        if self.failure is not None:
+            raise self.failure
+        return None
+
+    def check(self, facts: CsrfFacts, session_token: str) -> None:
+        return None
+
+
+@dataclass
+class CsrfDeployment:
+    owner: str
+    app: FastAPI
+    held: list[object] = field(repr=False)
+    needles: list[str] = field(repr=False)
+    headers: dict[str, str] = field(repr=False)
+
+
+def csrf_deployed(mode: str, failure: Exception | None) -> CsrfDeployment:
+    policy = BreaksAtRequestTime()
+    if mode == "cookie":
+        store = cookies.FakeStore(
+            sessions={cookies.CAPTURED_TOKEN: cookies.stored_session(cookies.CAPTURED_TOKEN)}
+        )
+        verifier: Verifier = cookies.verifier(store=store, csrf=policy)
+        held: object = store
+        cookie = f"{cookies.COOKIE}={COOKIE_SIGNED}"
+        owner = "CookieVerifier"
+    else:
+        upstream = remote_fixtures.RecordingTransport(json_reply(remote_fixtures.document()))
+        verifier = remote_fixtures.verifier(upstream, csrf=policy)
+        held = upstream
+        cookie = f"{remote_fixtures.COOKIE_NAME}={remote_fixtures.COOKIE_VALUE}"
+        owner = "RemoteVerifier"
+    policy.failure = failure
+    app = session_app(BetterAuth(verifiers=[verifier]))
+    needles = list(NEEDLES[owner].values())
+    return CsrfDeployment(owner, app, [held], needles, {"cookie": cookie})
+
+
+@pytest.mark.parametrize("mode", ["cookie", "remote"])
+def test_a_policy_that_breaks_in_extract_leaves_no_cookie_on_the_logged_traceback(
+    mode: str, client_backend: str
+) -> None:
+    deployment = csrf_deployed(mode, RuntimeError("the operator's policy broke"))
+
+    with (
+        watching(
+            deployment.needles, ignore=deployment.held, ignore_types=(HTTPConnection,)
+        ) as emitted,
+        client(deployment.app, client_backend) as http,
+    ):
+        status = http.get(REQUIRED, headers=deployment.headers).status_code
+
+    exchange = Exchange(status, emitted)
+    assert (exchange.status, exchange.messages) == (401, [f"{deployment.owner}.extract raised"])
+    seen = exchange.only()
+    later = seen.again()
+    assert "core.py:_extracted" in seen.library_frames
+    assert {
+        "shown at emit": seen.shown.in_library,
+        "held at emit": seen.held,
+        "shown after": later.shown.in_library,
+        "held after": later.held,
+        "kept": tuple(seen.kept()),
+    } == dict.fromkeys(("shown at emit", "held at emit", "shown after", "held after", "kept"), ())
+
+
+def raising_policy_verifier(mode: str) -> tuple[Verifier, HTTPConnection, list[object], list[str]]:
+    policy = BreaksAtRequestTime()
+    if mode == "cookie":
+        store = Store(session=stored_session())
+        verifier: Verifier = CookieVerifier(
+            secret=SECRET, store=store, csrf=policy, secure_cookies=False
+        )
+        connection = request(cookies=[f"{COOKIE_NAME}={COOKIE_VALUE}"])
+        held: list[object] = [connection, store]
+        needles = [TOKEN, COOKIE_VALUE, COOKIE_VALUE.rpartition(".")[2]]
+    else:
+        upstream = remote_fixtures.RecordingTransport(json_reply(remote_fixtures.document()))
+        verifier = remote_fixtures.verifier(upstream, csrf=policy)
+        connection = remote_fixtures.with_cookie()
+        held = [connection, upstream]
+        needles = list(NEEDLES["RemoteVerifier"].values())
+    policy.failure = ConfigurationError("the operator's policy lost its configuration")
+    return verifier, connection, held, needles
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["cookie", "remote"])
+async def test_a_configuration_error_from_the_policy_carries_no_cookie_out_of_extract(
+    mode: str,
+) -> None:
+    """Re-raised as itself, so it propagates: driven through the resolver FastAPI awaits."""
+    verifier, connection, held, needles = raising_policy_verifier(mode)
+
+    with watching(needles) as emitted:
+        error = await refused_by([verifier], connection)
+
+    seen = walked(error, Looking(tuple(needles), tuple(held)))
+    assert (type(error), emitted) == (ConfigurationError, [])
+    assert f"{mode}_verifier.py:extract" in seen.library_frames
+    assert {"shown": seen.shown.in_library, "held": seen.held_in_library} == {
+        "shown": (),
+        "held": (),
+    }
+
+
+@pytest.mark.parametrize("mode", ["cookie", "remote"])
+def test_the_same_policy_working_serves_the_request_and_logs_nothing(
+    mode: str, client_backend: str
+) -> None:
+    deployment = csrf_deployed(mode, None)
+
+    exchange = exchanged(
+        deployment.app, client_backend, REQUIRED, deployment.headers, needles=deployment.needles
+    )
+
+    assert (exchange.status, exchange.messages) == (200, [])
+
+
+# ---------------------------------------------------------------- a WebSocket handshake
+
+
+def test_a_verify_accident_on_a_handshake_is_neither_shown_nor_held_while_logged(
+    client_backend: str,
+) -> None:
+    """The client is denied the handshake with the uniform 401, as an HTTP request is answered."""
+    required = BetterAuth(verifiers=[AsyncRaising()]).current_session(user_model=User)
+    app = FastAPI()
+
+    async def socket(socket: WebSocket, session: Session[User] = Depends(required)) -> None:
+        await socket.accept()
+
+    app.add_api_websocket_route("/ws", socket)
+    with (
+        watching([STAND_IN_CREDENTIAL]) as emitted,
+        client(app, client_backend) as http,
+        pytest.raises(WebSocketDenialResponse) as denied,
+        websocket(http, "/ws", headers={STAND_IN_HEADER: STAND_IN_CREDENTIAL}),
+    ):
+        pass
+
+    exchange = Exchange(denied.value.status_code, emitted)
+    assert (exchange.status, exchange.messages) == (401, ["AsyncRaising.verify raised"])
+    seen = exchange.only()
+    assert "core.py:_verified" in seen.library_frames
+    assert {"held": seen.held, "shown": seen.shown.everywhere} == {"held": (), "shown": ()}

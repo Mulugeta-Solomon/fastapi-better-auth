@@ -75,6 +75,20 @@ def carries(held: list[str]) -> None:
         library.exception(MESSAGE)
 
 
+class Carrier:
+    """Stands in for the connection: an object out of scope by type, not by identity."""
+
+    def __init__(self, value: str) -> None:
+        self.value = value
+
+
+def carries_both(held: Carrier, loose: str) -> None:
+    try:
+        raise RuntimeError("an accident")
+    except RuntimeError:
+        library.exception(MESSAGE)
+
+
 def logs_beside(broken: Unprintable) -> None:
     try:
         raise RuntimeError("an accident")
@@ -100,6 +114,27 @@ class TestAtEmit:
         assert logged is not None
         assert emitted[0].held == (f"{FILE}:logs_then_scrubs.session_token",)
         assert holding(logged, TOKEN) == []
+        assert emitted[0].again().held == ()
+
+    def test_read_again_a_frame_that_never_scrubs_still_holds_it(self) -> None:
+        with watching([TOKEN]) as emitted:
+            logs_holding(TOKEN)
+
+        later = emitted[0].again()
+        assert (later.message, later.held) == (MESSAGE, (f"{FILE}:logs_holding.session_token",))
+        assert later.shown.everywhere == (f"{FILE}:logs_holding.session_token",)
+
+    def test_an_object_of_an_ignored_type_is_not_a_hit_and_others_still_are(self) -> None:
+        carrier = Carrier(TOKEN)
+
+        with watching([TOKEN]) as emitted:
+            carries_both(carrier, TOKEN)
+        with watching([TOKEN], ignore_types=(Carrier,)) as ignoring:
+            carries_both(carrier, TOKEN)
+
+        both = (f"{FILE}:carries_both.held", f"{FILE}:carries_both.loose")
+        assert emitted[0].held == emitted[0].again().held == both
+        assert ignoring[0].held == ignoring[0].again().held == (f"{FILE}:carries_both.loose",)
 
     def test_the_same_frame_scrubbing_first_is_not_seen(self) -> None:
         with watching([TOKEN]) as emitted:
