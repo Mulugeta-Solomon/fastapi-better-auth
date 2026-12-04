@@ -291,7 +291,8 @@ class Hostile(Exception):
 class TestTheTextIsReadWhole:
     """`str(exc)` is read for every exception the walk checks: no comparison against the plain
     rendering of `args`, and no skip because an ignored object is a field. The depth limit and
-    `ignore` bound the walk through objects; they do not edit or bound a message."""
+    `ignore` bound the walk through objects; they do not cut or edit a message, which is read at
+    its exception's own depth."""
 
     def test_a_credential_in_a_deque_is_a_hit_through_the_text(self) -> None:
         """The value walk does not read inside a `deque`; a reporter writes its text."""

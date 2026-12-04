@@ -11,9 +11,10 @@ group's members at any nesting, and any exception a frame local holds, entered t
 traceback. Every local, and every exception it enters, is also checked as a value: a reporter
 writes the message of each exception in the chain, so an exception's `args`, attributes, the
 fields its type keeps outside `__dict__` (`OSError.filename`, `ImportError.name`, a base class's
-slot) and its own text are read, an exception that is also a mapping included. The text is
-`str(exc)`, read whole for every exception: the depth limit bounds the walk through objects and
-not the message, and `ignore` skips an object as a value without editing a message, so an
+slot) and its own text are read, an exception that is also a mapping included. The depth limit
+applies to an exception and to what it holds, read one level deeper than the exception. The text
+is `str(exc)`, read whole for every exception at the exception's own depth: the limit does not
+cut a message short, and `ignore` skips an object as a value without editing a message, so an
 ignored object whose `repr` shows the credential, held in an exception, is a hit through the
 text. A hit on a local is `file:function.local`; a hit on an exception entered is `(raised):`
 and the type's name, with nothing from its text. Each exception is walked once, so a cycle
@@ -148,8 +149,10 @@ def _holds(value: object, needle: str, excluded: frozenset[int], depth: int = 0)
     its `args`, its instance attributes, the fields its class and bases declare as slots or
     C-level members outside `__dict__` (`OSError.filename`, `ImportError.name`, a base class's
     slot), and its text, `str(exc)`, whole. Each object goes through this function, so `excluded`,
-    `SecretStr` and the depth limit apply to it. The text is a string: the depth limit does not
-    bound it, and `excluded` does not edit it, so an excluded object whose `repr` shows the
+    `SecretStr` and the depth limit apply to it. The limit applies to an exception itself and to
+    what it holds, which is read one level deeper than the exception. The text is read at the
+    exception's own depth and not one deeper, and it is a string: the limit does not cut it
+    short, and `excluded` does not edit it, so an excluded object whose `repr` shows the
     credential, held in an exception, is a hit through the text. A property is not a field, and
     is not read.
     """
@@ -159,6 +162,8 @@ def _holds(value: object, needle: str, excluded: frozenset[int], depth: int = 0)
         return needle in value
     if isinstance(value, (bytes, bytearray)):
         return needle.encode("utf-8", "replace") in value
+    if isinstance(value, BaseException) and any(needle in text for text in _text(value)):
+        return True
     contents = _contents(value)
     return contents is not None and any(
         _holds(item, needle, excluded, depth + 1) for item in contents
@@ -195,15 +200,15 @@ def _contents(value: object) -> list[object] | None:
 
 
 def _payload(exc: BaseException) -> list[object]:
-    """What a reporter writes of `exc`: its `args`, attributes, declared fields and its text.
+    """The objects `exc` holds: its `args`, attributes and declared fields, one level deeper.
 
-    The text is read whole, for every exception, beside the objects: `str(exc)` is the first thing
-    a reporter writes, so it is not compared with a rendering of `args` and not skipped because an
-    ignored object is a field. The depth limit and `ignore` bound the walk through objects, and
-    neither edits a message.
+    Its text is not among them. `_holds` reads `str(exc)` at the exception's own depth, for every
+    exception: it is not compared with a rendering of `args` and not skipped because an ignored
+    object is a field. The depth limit bounds the walk through these objects, and neither it nor
+    `ignore` edits a message.
     """
     declared = [_field(exc, name) for name in declared_fields(type(exc))]
-    return [*exc.args, *vars(exc).values(), *declared, *_text(exc)]
+    return [*exc.args, *vars(exc).values(), *declared]
 
 
 def _field(exc: BaseException, name: str) -> object:
@@ -299,8 +304,9 @@ def holding(exc: BaseException, needle: str, *, ignore: Sequence[object] = ()) -
     into that exception's own traceback, chain and members. A local is checked as a value as well
     as followed, and so is every exception entered, `exc` itself included. An exception is read
     as a value for its `args`, its attributes, the fields its type declares outside `__dict__`
-    (`OSError.filename`, `ImportError.name`, a slot on a base class) and its `str()`, whole: the
-    depth limit does not bound the message, and `ignore` does not edit it. A field whose read
+    (`OSError.filename`, `ImportError.name`, a slot on a base class) and its `str()`, whole, at the
+    exception's own depth: the depth limit does not cut the message short, and `ignore` does not
+    edit it. A field whose read
     raises, and a `__str__` that raises, are skipped and end nothing. A group's `.exceptions` is
     entered on a group only. A group is entered for its members, and is itself listed when its
     `args` or fields carry the member that holds the credential, which a real group's `args` do.
