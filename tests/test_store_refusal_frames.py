@@ -51,6 +51,7 @@ from fastapi_better_auth import (
     SqlAlchemySessionStore,
     SyncStoreAdapter,
 )
+from fastapi_better_auth._internal.stores import thread_handoff
 from fastapi_better_auth._internal.unavailable import AuthServiceUnavailable503
 from tests.deadlines import (
     DEADLINE,
@@ -421,6 +422,30 @@ class TestSyncAdapterQueue:
         seen = walked(caught.error, Looking((TOKEN,)))
         assert "thread_handoff.py:run_in_worker" in seen.library_frames
         assert in_library(seen) == CLEAN
+
+    @pytest.mark.anyio
+    async def test_a_call_withdrawn_before_its_worker_starts_is_dropped_by_the_slot(self) -> None:
+        """Held for the worker, then withdrawn by its caller before the worker began (`settle`
+        while pending): from then on nothing the slot, or the `start` the thread runner was
+        handed, reaches still reaches the token, and `start` refuses to run it."""
+        limiter = anyio.CapacityLimiter(1)
+        post = thread_handoff._post_to_this_loop()  # pyright: ignore[reportPrivateUsage]
+        slot = thread_handoff._Slot(limiter, post)  # pyright: ignore[reportPrivateUsage]
+        await limiter.acquire_on_behalf_of(slot)
+        ran: list[str] = []
+        slot.hold(functools.partial(ran.append, TOKEN))
+        assert reaches(slot, TOKEN, set()), "the walk does not see the call the slot holds"
+
+        slot.settle()
+
+        assert {
+            "slot": reaches(slot, TOKEN, set()),
+            "start": reaches(slot.start, TOKEN, set()),
+        } == {"slot": False, "start": False}
+        with pytest.raises(thread_handoff.AbandonedBeforeStartError):
+            slot.start()
+        assert ran == []
+        assert limiter.borrowed_tokens == 0
 
 
 @pytest.mark.anyio
