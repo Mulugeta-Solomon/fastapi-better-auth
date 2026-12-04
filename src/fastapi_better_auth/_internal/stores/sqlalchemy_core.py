@@ -492,40 +492,52 @@ def bound_user_id(plan: Plan, user_id: str) -> str | int | uuid.UUID | None:
 
 def session_from(rows: Sequence[Mapping[str, Any]], plan: Plan, token: str) -> StoredSession | None:
     """Build a record from the joined row, or answer a miss and say why in the log."""
-    row = _only(rows, "session", token)
-    if row is None:
-        return None
-    payload = _with_ids(_payload(row, plan.session_columns, SESSION_PREFIX), plan.session_ids)
-    user = user_from(rows, plan, token)
-    session_id = as_text(payload.get("id"))
-    expires_at = as_moment(payload.get("expiresAt"))
-    user_id = as_text(payload.get("userId"))
-    stored_token = as_text(payload.get("token"))
-    if (
-        session_id is None
-        or expires_at is None
-        or user_id is None
-        or stored_token is None
-        or user is None
-    ):
-        unusable("session", _why(session_id, expires_at, user_id, stored_token, user), token)
-        return None
-    # Equality was delegated to `WHERE token = :token`, i.e. to the DB collation. A
-    # case/accent/pad-insensitive collation (MySQL's `utf8mb4_0900_ai_ci` default) folds a
-    # different token onto this row, so the stored token is checked against the presented one -
-    # constant-time, the same guard the Redis store calls the one that matters (A2, D-160).
-    if not hmac.compare_digest(stored_token.encode("utf-8"), token.encode("utf-8")):
-        unusable("session", "it names a different session than the token it was found under", token)
-        return None
-    return StoredSession(
-        token=stored_token,
-        user_id=user_id,
-        expires_at=expires_at,
-        payload=payload,
-        user=user,
-        impersonated_by=as_text(payload.get("impersonatedBy")),
-        id=session_id,
-    )
+    try:
+        row = _only(rows, "session", token)
+        if row is None:
+            return None
+        payload = _with_ids(_payload(row, plan.session_columns, SESSION_PREFIX), plan.session_ids)
+        user = user_from(rows, plan, token)
+        session_id = as_text(payload.get("id"))
+        expires_at = as_moment(payload.get("expiresAt"))
+        user_id = as_text(payload.get("userId"))
+        stored_token = as_text(payload.get("token"))
+        if (
+            session_id is None
+            or expires_at is None
+            or user_id is None
+            or stored_token is None
+            or user is None
+        ):
+            unusable("session", _why(session_id, expires_at, user_id, stored_token, user), token)
+            return None
+        # Equality was delegated to `WHERE token = :token`, i.e. to the DB collation. A
+        # case/accent/pad-insensitive collation (MySQL's `utf8mb4_0900_ai_ci` default) folds a
+        # different token onto this row, so the stored token is checked against the presented
+        # one - constant-time, the same guard the Redis store calls the one that matters (A2,
+        # D-160).
+        if not hmac.compare_digest(stored_token.encode("utf-8"), token.encode("utf-8")):
+            unusable(
+                "session", "it names a different session than the token it was found under", token
+            )
+            return None
+        return StoredSession(
+            token=stored_token,
+            user_id=user_id,
+            expires_at=expires_at,
+            payload=payload,
+            user=user,
+            impersonated_by=as_text(payload.get("impersonatedBy")),
+            id=session_id,
+        )
+    finally:
+        # A warning a broken log filter raised propagates through here (`diagnostics.unusable`):
+        # the token, the rows and the session read from them all carry it.
+        rows = ()
+        row = None
+        payload = {}
+        token = ""
+        stored_token = None
 
 
 def user_from(
@@ -535,48 +547,62 @@ def user_from(
     *,
     check_identity: bool = False,
 ) -> StoredUser | None:
-    row = _only(rows, "user", subject)
-    if row is None:
-        return None
-    payload = _with_ids(_payload(row, plan.user_columns, USER_PREFIX), plan.user_ids)
-    identifier = as_text(payload.get("id"))
-    if identifier is None:
-        unusable("user", "its id is null or blank, or not an id its column's type holds", subject)
-        return None
-    # `check_identity` re-checks the returned id against `subject` (constant-time): a collation
-    # -folding `WHERE id = :subject` can return a different row. The session-join path leaves it
-    # off - there the user is FK-bound and `subject` is the token, not an id (D-191).
-    if check_identity and not hmac.compare_digest(
-        identifier.encode("utf-8"), subject.encode("utf-8")
-    ):
-        unusable("user", "it names a different user than the id it was found under", subject)
-        return None
-    raw_banned = payload.get("banned")
-    banned = as_db_flag(raw_banned)
-    if raw_banned is not None and banned is None:
-        # Present but not a readable boolean - the Redis store refuses this, so the SQL store
-        # must too, or the two answer the same session differently (A3, D-160).
-        unusable("user", "its banned field is not a boolean", subject)
-        return None
-    if "banned" in payload:
-        # Normalize the raw 0/1 a SQLite/MySQL column answers to a bool, so both stores put the
-        # same value on the payload they hand `parse_user`.
-        payload["banned"] = banned
-    return StoredUser(
-        id=identifier,
-        payload=payload,
-        banned=banned,
-        ban_expires=as_moment(payload.get("banExpires")),
-    )
+    try:
+        row = _only(rows, "user", subject)
+        if row is None:
+            return None
+        payload = _with_ids(_payload(row, plan.user_columns, USER_PREFIX), plan.user_ids)
+        identifier = as_text(payload.get("id"))
+        if identifier is None:
+            unusable(
+                "user", "its id is null or blank, or not an id its column's type holds", subject
+            )
+            return None
+        # `check_identity` re-checks the returned id against `subject` (constant-time): a
+        # collation-folding `WHERE id = :subject` can return a different row. The session-join
+        # path leaves it off - there the user is FK-bound and `subject` is the token, not an id
+        # (D-191).
+        if check_identity and not hmac.compare_digest(
+            identifier.encode("utf-8"), subject.encode("utf-8")
+        ):
+            unusable("user", "it names a different user than the id it was found under", subject)
+            return None
+        raw_banned = payload.get("banned")
+        banned = as_db_flag(raw_banned)
+        if raw_banned is not None and banned is None:
+            # Present but not a readable boolean - the Redis store refuses this, so the SQL store
+            # must too, or the two answer the same session differently (A3, D-160).
+            unusable("user", "its banned field is not a boolean", subject)
+            return None
+        if "banned" in payload:
+            # Normalize the raw 0/1 a SQLite/MySQL column answers to a bool, so both stores put
+            # the same value on the payload they hand `parse_user`.
+            payload["banned"] = banned
+        return StoredUser(
+            id=identifier,
+            payload=payload,
+            banned=banned,
+            ban_expires=as_moment(payload.get("banExpires")),
+        )
+    finally:
+        # As `session_from`: on the session path `subject` is the token, and the joined row
+        # carries it in the session's columns.
+        rows = ()
+        row = None
+        subject = ""
 
 
 def _only(rows: Sequence[Mapping[str, Any]], kind: str, subject: str) -> Mapping[str, Any] | None:
-    if not rows:
-        return None
-    if len(rows) > 1:
-        unusable(kind, "more than one row matched a value that is unique upstream", subject)
-        return None
-    return rows[0]
+    try:
+        if not rows:
+            return None
+        if len(rows) > 1:
+            unusable(kind, "more than one row matched a value that is unique upstream", subject)
+            return None
+        return rows[0]
+    finally:
+        rows = ()  # as `session_from`
+        subject = ""
 
 
 def _payload(row: Mapping[str, Any], columns: tuple[str, ...], prefix: str) -> dict[str, Any]:
@@ -650,7 +676,12 @@ def reflected(connection: Connection, names: Sequence[str], schema: str | None) 
 
 def rows(result: Any) -> list[Mapping[str, Any]]:
     """At most `ROW_LIMIT` rows, materialized before the connection closes."""
-    return [dict(row) for row in result.mappings().fetchmany(ROW_LIMIT)]
+    try:
+        return [dict(row) for row in result.mappings().fetchmany(ROW_LIMIT)]
+    finally:
+        # The result keeps the statement it ran, the bound token among its parameters, in a slot
+        # (`context`): an error while reading the rows propagates through here.
+        result = None
 
 
 def lookup_unavailable(params: Mapping[str, Any]) -> AuthServiceUnavailable:

@@ -154,9 +154,14 @@ class SyncStoreAdapter(CoreStore):
     async def _select(self, statement: Select[Any], params: Mapping[str, Any]) -> Rows:
         # A cancellation frees the async caller at once; the DBAPI call keeps running on its worker
         # thread, which keeps its limiter token (and so its connection) until it finishes.
-        return await run_in_worker(
-            self._get_limiter(), partial(self._queried, statement, dict(params))
-        )
+        try:
+            return await run_in_worker(
+                self._get_limiter(), partial(self._queried, statement, dict(params))
+            )
+        finally:
+            # As `CoreStore.fetch_session_by_token`. Rebound, never cleared in place: an abandoned
+            # worker thread still reads its own copy.
+            params = {}
 
     def _get_limiter(self) -> anyio.CapacityLimiter:
         # Created lazily on first use, INSIDE the running loop: unlike anyio.Lock, a
@@ -170,12 +175,15 @@ class SyncStoreAdapter(CoreStore):
 
     def _queried(self, statement: Select[Any], params: Mapping[str, Any]) -> Rows:
         try:
-            with self._engine.connect() as connection:
-                self._bounded(connection)
-                return self._sql.rows(connection.execute(statement, dict(params)))
-        except self._sql.SQLAlchemyError as exc:
-            failure = self._unavailable(exc, params)
-        raise failure from None
+            try:
+                with self._engine.connect() as connection:
+                    self._bounded(connection)
+                    return self._sql.rows(connection.execute(statement, dict(params)))
+            except self._sql.SQLAlchemyError as exc:
+                failure = self._unavailable(exc, params)
+            raise failure from None
+        finally:
+            params = {}  # as `_select`
 
     def _bounded(self, connection: Connection, *, confirm: bool = False) -> None:
         """Set the adapter's bound on the transaction just opened, when it has one; else send

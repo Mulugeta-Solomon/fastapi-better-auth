@@ -76,26 +76,32 @@ def judge(watermark: object, session: Mapping[str, Any], subject: str) -> Verdic
     revoked keeps accepting what it always accepted. Every `UNREADABLE` verdict warns through
     `unusable()`, naming `subject` by fingerprint; a revocation is not news, and warns nothing.
     """
-    if watermark is None:
-        return Verdict.STANDING
-    revoked_before = as_watermark(watermark)
-    if revoked_before is None:
-        unusable(
-            WATERMARK,
-            "the revocation watermark for this session's user is not a whole number of"
-            " milliseconds",
-            subject,
-        )
-        return Verdict.UNREADABLE
-    created = created_ms(session.get("createdAt"))
-    if created is None:
-        unusable(
-            SESSION_KEY,
-            "its user has a revocation watermark and its createdAt is missing or unreadable",
-            subject,
-        )
-        return Verdict.UNREADABLE
-    return Verdict.REVOKED if created < revoked_before else Verdict.STANDING
+    try:
+        if watermark is None:
+            return Verdict.STANDING
+        revoked_before = as_watermark(watermark)
+        if revoked_before is None:
+            unusable(
+                WATERMARK,
+                "the revocation watermark for this session's user is not a whole number of"
+                " milliseconds",
+                subject,
+            )
+            return Verdict.UNREADABLE
+        created = created_ms(session.get("createdAt"))
+        if created is None:
+            unusable(
+                SESSION_KEY,
+                "its user has a revocation watermark and its createdAt is missing or unreadable",
+                subject,
+            )
+            return Verdict.UNREADABLE
+        return Verdict.REVOKED if created < revoked_before else Verdict.STANDING
+    finally:
+        # A warning a broken log filter raised propagates through here (`unusable`): the stored
+        # session carries the token, and the store key `subject` is built from it.
+        session = {}
+        subject = ""
 
 
 def as_watermark(value: object) -> int | None:

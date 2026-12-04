@@ -22,7 +22,7 @@ import asyncio
 import enum
 import threading
 from collections.abc import Callable
-from typing import TypeVar
+from typing import Any, TypeVar
 
 import anyio
 from anyio.to_thread import run_sync
@@ -59,15 +59,24 @@ async def run_in_worker(limiter: anyio.CapacityLimiter, call: Callable[[], T]) -
     runs frees the caller at once (`abandon_on_cancel`); the token stays with the thread.
     """
     slot = _Slot(limiter, _post_to_this_loop())
-    await limiter.acquire_on_behalf_of(slot)
     try:
-        # A one-token limiter of its own, so this call is not also counted against (and queued
-        # behind) the process-wide default thread limiter: `limiter` is the bound.
-        return await run_sync(
-            slot.run, call, abandon_on_cancel=True, limiter=anyio.CapacityLimiter(1)
-        )
+        await limiter.acquire_on_behalf_of(slot)
+        try:
+            # The thread runner keeps what it is handed in its frames, which are on the traceback
+            # of whatever comes back; a store's call is a `partial` whose `repr` shows the session
+            # token. So it is handed `slot.start` alone, and the slot holds the call (`hold`).
+            slot.hold(call)
+            # A one-token limiter of its own, so this call is not also counted against (and
+            # queued behind) the process-wide default thread limiter: `limiter` is the bound.
+            return await run_sync(
+                slot.start, abandon_on_cancel=True, limiter=anyio.CapacityLimiter(1)
+            )
+        finally:
+            slot.settle()
     finally:
-        slot.settle()
+        # As above, for this frame: a cancellation - queued for the slot or waiting on the
+        # thread - leaves here.
+        del call
 
 
 def _post_to_this_loop() -> Post:
@@ -83,23 +92,33 @@ def _post_to_this_loop() -> Post:
 class _Slot:
     """One token's ownership, handed between the caller and its worker thread under a lock."""
 
-    __slots__ = ("_limiter", "_lock", "_post", "_state")
+    __slots__ = ("_call", "_limiter", "_lock", "_post", "_state")
 
     def __init__(self, limiter: anyio.CapacityLimiter, post: Post) -> None:
         self._limiter = limiter
         self._post = post
         self._lock = threading.Lock()
         self._state = _State.PENDING
+        self._call: Callable[[], Any] | None = None
 
-    def run(self, call: Callable[[], T]) -> T:
-        """The worker thread's side: run `call`, unless it was withdrawn before it began."""
+    def hold(self, call: Callable[[], Any]) -> None:
+        """Keep `call` for the worker thread, which takes it out when it starts (`start`)."""
         with self._lock:
-            if self._state is _State.WITHDRAWN:
+            self._call = call
+
+    def start(self) -> Any:
+        """The worker thread's side: take the held call out and run it, unless it was withdrawn
+        before it began. Taken under the lock, so once it has ended, raised or been withdrawn,
+        nothing the thread runner was handed (this bound method) still reaches it."""
+        with self._lock:
+            call, self._call = self._call, None
+            if self._state is _State.WITHDRAWN or call is None:
                 raise AbandonedBeforeStartError
             self._state = _State.RUNNING
         try:
             return call()
         finally:
+            del call  # this frame is on the call's exception too
             with self._lock:
                 # The caller may have left while `call` ran: read what it left behind.
                 abandoned = self._swap(_State.DONE) is _State.ABANDONED
@@ -114,6 +133,7 @@ class _Slot:
                 return
             if self._state is _State.PENDING:
                 self._state = _State.WITHDRAWN
+                self._call = None  # never to run: nothing keeps it
         self._release()
 
     def _swap(self, state: _State) -> _State:
