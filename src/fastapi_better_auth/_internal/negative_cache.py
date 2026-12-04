@@ -70,16 +70,21 @@ class NegativeCache:
 
     def holds(self, material: str) -> bool:
         """Whether this cookie value has a live `200 + null` verdict, expiring it lazily if not."""
-        if self._ttl <= MIN_NEGATIVE_TTL:
-            return False
-        key = _key(material)
-        remembered_at = self._entries.get(key)
-        if remembered_at is None:
-            return False
-        if self._clock() - remembered_at >= self._ttl:
-            del self._entries[key]
-            return False
-        return True
+        try:
+            if self._ttl <= MIN_NEGATIVE_TTL:
+                return False
+            key = _key(material)
+            remembered_at = self._entries.get(key)
+            if remembered_at is None:
+                return False
+            if self._clock() - remembered_at >= self._ttl:
+                del self._entries[key]
+                return False
+            return True
+        finally:
+            # D-094: the clock is the caller's (`RemoteVerifier(clock=...)`), and what it raises
+            # is logged with this frame on its traceback.
+            material = ""
 
     def remember(self, material: str) -> None:
         """Record that upstream answered `200 + null` for this cookie value.
@@ -88,12 +93,15 @@ class NegativeCache:
         imagination, so the bound is what makes remembering it safe. A disabled cache (`ttl <= 0`)
         remembers nothing.
         """
-        if self._ttl <= MIN_NEGATIVE_TTL:
-            return
-        key = _key(material)
-        while key not in self._entries and len(self._entries) >= self._max:
-            self._entries.pop(next(iter(self._entries)))
-        self._entries[key] = self._clock()
+        try:
+            if self._ttl <= MIN_NEGATIVE_TTL:
+                return
+            key = _key(material)
+            while key not in self._entries and len(self._entries) >= self._max:
+                self._entries.pop(next(iter(self._entries)))
+            self._entries[key] = self._clock()
+        finally:
+            material = ""  # as `holds`
 
 
 def _key(material: str) -> bytes:
