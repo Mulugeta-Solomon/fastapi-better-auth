@@ -166,7 +166,10 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   as you guard the `session` table. Other databases and drivers are not tested. See
   [Stores](docs/stores.md#a-statement-timeout).
 - **Traceback hygiene.** Every frame of this library that holds a raw credential drops it before a
-  refusal propagates, so an error reporter that captures frame locals finds nothing. If you write
+  refusal propagates, so an error reporter that captures frame locals finds nothing. The
+  dispatcher's frames have also dropped it while an exception that escaped a verifier is being
+  logged, so a log handler that reads the frame locals of the logged traceback finds nothing in
+  them either. If you write
   your own `Verifier`, `SessionStore` or `CsrfPolicy`, the frames you own are yours to scrub the
   same way — the library cannot reach into them.
 
