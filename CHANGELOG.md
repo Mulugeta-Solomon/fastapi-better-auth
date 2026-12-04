@@ -34,13 +34,16 @@ notes". The full release notes for each version are on the
 - **During a database outage, the refusal carried the raw session token in the SQL stores'
   frames.** When a lookup through `SqlAlchemySessionStore` or `SyncStoreAdapter` failed at the
   database, the `AuthServiceUnavailable` it raised still held the token in the store's frames,
-  where an error reporter that captures the frame locals of that exception could read it. With the
-  default answer that refusal is the one the application receives; under
-  `BetterAuth(unavailable_status=503)` the application receives a new refusal, which does not carry
-  those frames. The stores' frames no longer hold the token when a lookup fails at the database, is
-  cancelled, or raises a `ConfigurationError`. For code that calls a store directly, the same holds
-  for an unexpected error from the driver, and for a warning about an unusable stored record that a
-  deployment's log filter turns into an exception, in `RedisSessionStore` too.
+  and on `SyncStoreAdapter` in the thread runner's frames too, where an error reporter that
+  captures the frame locals of that exception could read it. With the default answer that refusal
+  is the one the application receives; under `BetterAuth(unavailable_status=503)` the application
+  receives a new refusal, which does not carry those frames. No frame of the stores holds the
+  token now when a lookup fails at the database, is cancelled, or raises a `ConfigurationError`,
+  and the thread runner is no longer handed it. For code that calls a store directly, the same
+  holds for an unexpected error from the driver, and for a warning about an unusable stored
+  record that a deployment's log filter turns into an exception, in `RedisSessionStore` too; the
+  database library's and the Redis client's own frames still hold what they were given. A lookup
+  that was cancelled and is still finishing in the background keeps its parameters until it ends.
 
 ### Project
 
