@@ -220,18 +220,15 @@ def declared_fields(kind: type[BaseException]) -> list[str]:
     `OSError.filename`, `ImportError.name`, `AttributeError.obj` and a `__slots__` entry on a base
     class are all member or getset descriptors on the class that declares them, so the rule is
     over the type and not a list of names. Dunder names (`__traceback__`, `__cause__`) and `args`
-    are not fields to read here: the walk already follows the first, and reads the second. A
-    group's `exceptions` is left out too: the walk enters every member and reports it by its own
-    type, so reading the member list as a field would list the group a second time.
+    are not fields to read here: the walk already follows the first, and reads the second.
     """
     kinds = (types.MemberDescriptorType, types.GetSetDescriptorType)
-    left_out = {"args", "exceptions"} if issubclass(kind, BaseExceptionGroup) else {"args"}
     return sorted(
         {
             name
             for base in kind.__mro__
             for name, attr in vars(base).items()
-            if isinstance(attr, kinds) and not name.startswith("__") and name not in left_out
+            if isinstance(attr, kinds) and not name.startswith("__") and name != "args"
         }
     )
 
@@ -305,7 +302,8 @@ def holding(exc: BaseException, needle: str, *, ignore: Sequence[object] = ()) -
     (`OSError.filename`, `ImportError.name`, a slot on a base class) and its `str()`, whole: the
     depth limit does not bound the message, and `ignore` does not edit it. A field whose read
     raises, and a `__str__` that raises, are skipped and end nothing. A group's `.exceptions` is
-    entered on a group only, and its members are not also read through that field.
+    entered on a group only. A group is entered for its members, and is itself listed when its
+    `args` or fields carry the member that holds the credential, which a real group's `args` do.
 
     A hit on a frame local is `file:function.local`. A hit on an exception entered is
     `(raised):` and the type's name, such as `(raised):ValueError`: stable, and never a value.

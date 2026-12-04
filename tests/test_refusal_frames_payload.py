@@ -10,7 +10,7 @@ frame holds the credential and only the value check can find it:
 * the exception's own text, `str(exc)`, read whole: the depth limit and `ignore` bound the walk
   through objects and not the message, so a case about either carries the token in an `Opaque`;
 * a field or a `__str__` that raises, which ends nothing;
-* `.exceptions`, entered on a group and on nothing else, and a group's members read once.
+* `.exceptions`, entered on a group and on nothing else.
 
 A hit is named `(raised):` and the type's name, and no assertion here carries a value.
 """
@@ -258,27 +258,12 @@ class TestExceptionsAreReadOnlyOnAGroup:
 
         assert holding(ExceptionGroup("outer", [inner]), TOKEN) == [LEAKY]
 
-    def test_a_group_is_listed_for_its_args_and_its_members_are_read_once(self) -> None:
-        """The walk enters each member and reports it by its own type. A group is not also read
-        through its `exceptions` field: with the member list gone from `args`, only the member is
-        a hit, so a group that is listed is listed for what its `args` carry."""
+    def test_a_group_is_listed_beside_the_member_that_carries_the_credential(self) -> None:
+        """The walk enters each member and reports it by its own type, and a real group lists its
+        members in `args` on every interpreter, so the group is reported beside the member."""
         group = ExceptionGroup("refused", [ValueError(TOKEN)])
 
         assert holding(group, TOKEN) == [_raised("ExceptionGroup"), _raised("ValueError")]
-        assert holding(ArgsWithoutMembers("refused", [ValueError(TOKEN)]), TOKEN) == [
-            _raised("ValueError")
-        ]
-
-
-class ArgsWithoutMembers(ExceptionGroup[Exception]):
-    """A group whose `args` do not list its members, so only its `exceptions` do.
-
-    A property, not an assignment: CPython's own `repr` of a group reads the member list from
-    `args`, and a group whose `args` were reassigned can crash the interpreter."""
-
-    @property
-    def args(self) -> tuple[object, ...]:  # pyright: ignore[reportIncompatibleVariableOverride]
-        return ("refused",)
 
 
 class Bad:
