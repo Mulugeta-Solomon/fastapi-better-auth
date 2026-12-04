@@ -74,8 +74,11 @@ NEEDLES = {
 WHOLE = json.dumps(remote_fixtures.document()).encode()
 """A real get-session answer for the presented cookie: it names the session token."""
 
-NESTING = 20000
-"""Arrays around the answer: past any recursion limit, inside the 64 KiB cap."""
+NESTING = 1_000_000
+"""Arrays around the answer. Deep enough that the decoder raises `RecursionError` whether the
+interpreter counts nesting (3.13 and older) or guards the C stack (3.14 and newer); its row
+raises the verifier's cap to `NESTED_CAP` so a real adapter would read that much."""
+NESTED_CAP = 4 * 1024 * 1024
 
 BROKEN = "a deployment's log filter is broken"
 """What `tests.log_hygiene`'s broken filter raises."""
@@ -168,6 +171,7 @@ class Answer:
     model: Callable[[], type[User]] = lambda: User
     broken_filter: bool = False
     bearer_rung: bool = False
+    max_bytes: int | None = None
 
     def answers(self) -> tuple[Reply, ...]:
         return (json_reply(None), self.reply()) if self.bearer_rung else (self.reply(),)
@@ -226,6 +230,7 @@ ANSWERS: dict[str, Answer] = {
         AuthServiceUnavailable,
         "it is not JSON",
         "remote_response.py:_decoded",
+        max_bytes=NESTED_CAP,
     ),
     # JSON, but not an object.
     "a JSON array around the answer": Answer(
@@ -459,6 +464,8 @@ def built(row: Answer, upstream: remote_fixtures.RecordingTransport) -> RemoteVe
         options["now"] = row.now()
     if row.bearer_rung:
         options["refuse_unsigned_bearer"] = True
+    if row.max_bytes is not None:
+        options["max_bytes"] = row.max_bytes
     if row.probed:
         return remote_fixtures.verifier(upstream, **options)
     return RemoteVerifier(
