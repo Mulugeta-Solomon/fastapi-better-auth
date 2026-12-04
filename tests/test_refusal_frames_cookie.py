@@ -34,7 +34,9 @@ from tests.refusal_frames import (
     SECRET,
     TOKEN,
     WEBSOCKET_ROWS,
+    Opaque,
     Store,
+    buried,
     cookie_row,
     holding,
     refused,
@@ -338,8 +340,10 @@ class TestTheOneWalk:
     def test_an_ignored_object_inside_an_exception_is_not_a_hit(self, shape: str) -> None:
         """The precondition is the exact list: this test's own `carrier` local is on the
         traceback and would make any non-empty check pass, so the entries for the exception
-        holding the carrier are named, and `ignore` has to clear all of them."""
-        carrier = [TOKEN]
+        holding the carrier are named, and `ignore` has to clear all of them. The carrier is an
+        `Opaque`: a list's `repr` would show the token in the exception's text, and `ignore` does
+        not edit a message."""
+        carrier = Opaque(TOKEN)
 
         with pytest.raises(RuntimeError) as caught:
             _refuse(HOLDING_SHAPES[shape](carrier))
@@ -362,11 +366,13 @@ class TestTheOneWalk:
     @pytest.mark.parametrize("where", ["args", "attribute"])
     def test_it_reads_args_no_deeper_than_it_reads_an_attribute(self, where: str) -> None:
         """An exception is a container like any object: the credential `MAX_DEPTH` levels down
-        counts the exception as one of them, whichever way the exception holds it."""
+        counts the exception as one of them, whichever way the exception holds it. The token sits
+        in an `Opaque`, so the exception's text, which the depth limit does not bound, cannot
+        show it."""
 
         def held(depth: int) -> object:
-            buried = _nested(TOKEN, depth)
-            return ValueError("refused", buried) if where == "args" else _carrying(buried)
+            deep = buried(TOKEN, depth)
+            return ValueError("refused", deep) if where == "args" else _carrying(deep)
 
         entered = RAISED_VALUE_ERROR if where == "args" else RAISED_CARRYING
         with pytest.raises(RuntimeError) as caught:
@@ -419,7 +425,6 @@ class TestAnEnteredExceptionIsCheckedAsAValue:
         found = holding(kind(TOKEN), TOKEN)
 
         assert found == [f"(raised):{kind.__name__}"]
-        assert TOKEN not in " ".join(found)
 
     def test_its_cause_is_checked(self) -> None:
         assert holding(_refusal(cause=ValueError(TOKEN)), TOKEN) == [RAISED_VALUE_ERROR]
@@ -465,7 +470,7 @@ class TestAnEnteredExceptionIsCheckedAsAValue:
         assert holding(_refusal(cause=ValueError(SecretStr(TOKEN))), TOKEN) == []
 
     def test_an_ignored_object_in_the_args_is_not_a_hit(self) -> None:
-        carrier = [TOKEN]
+        carrier = Opaque(TOKEN)
 
         assert holding(ValueError(carrier), TOKEN) == [RAISED_VALUE_ERROR]
         assert holding(ValueError(carrier), TOKEN, ignore=[carrier]) == []
@@ -477,9 +482,10 @@ class TestAnEnteredExceptionIsCheckedAsAValue:
         assert holding(leaked, TOKEN, ignore=[leaked]) == [LEAKY]
 
     def test_an_entered_exception_is_read_no_deeper_than_a_local_is(self) -> None:
-        """The exception is one level, as it is when a frame local holds it."""
-        within = ValueError("refused", _nested(TOKEN, MAX_DEPTH - 1))
-        beyond = ValueError("refused", _nested(TOKEN, MAX_DEPTH))
+        """The exception is one level, as it is when a frame local holds it. The token is in an
+        `Opaque` because the depth limit does not bound the text of a list."""
+        within = ValueError("refused", buried(TOKEN, MAX_DEPTH - 1))
+        beyond = ValueError("refused", buried(TOKEN, MAX_DEPTH))
 
         assert holding(within, TOKEN) == [RAISED_VALUE_ERROR]
         assert holding(beyond, TOKEN) == []

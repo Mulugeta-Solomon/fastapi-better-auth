@@ -107,6 +107,26 @@ def signed(token: str) -> str:
 COOKIE_VALUE = signed(TOKEN)
 
 
+class Opaque:
+    """An object whose `repr` does not show what it holds, so only a walk through it finds it.
+
+    The tests of the instrument use it wherever a case is about the walk through objects (the
+    depth limit, `ignore`): an exception's text renders a list's contents, and would find the
+    value without the walk.
+    """
+
+    def __init__(self, held: str) -> None:
+        self.held = held
+
+
+def buried(token: str, depth: int) -> object:
+    """`token` in an `Opaque`, in `depth - 1` lists: `depth` containers between it and the walk."""
+    held: object = Opaque(token)
+    for _ in range(depth - 1):
+        held = [held]
+    return held
+
+
 # ---------------------------------------------------------------- the walker
 
 
@@ -176,14 +196,14 @@ def _payload(exc: BaseException, excluded: frozenset[int]) -> list[object]:
     left unread when an excluded object is itself one of the fields. One nested inside a field
     still reaches the text.
     """
-    declared: list[object] = [getattr(exc, name, None) for name in _declared_fields(type(exc))]
+    declared: list[object] = [getattr(exc, name, None) for name in declared_fields(type(exc))]
     fields: list[object] = [*exc.args, *vars(exc).values(), *declared]
     if any(id(field) in excluded for field in fields):
         return fields
     return [*fields, *_text(exc)]
 
 
-def _declared_fields(kind: type[BaseException]) -> list[str]:
+def declared_fields(kind: type[BaseException]) -> list[str]:
     """The data fields `kind` and its bases keep outside `__dict__`, named by their descriptors.
 
     `OSError.filename`, `ImportError.name`, `AttributeError.obj` and a `__slots__` entry on a base

@@ -7,8 +7,10 @@ frame holds the credential and only the value check can find it:
 * the payload of an exception that is also a `Mapping`, beside its entries;
 * the fields the built-in exceptions keep outside `args` and `__dict__` (`OSError.filename`,
   `ImportError.name`, `AttributeError.obj`) and a slot a base class declares;
-* the exception's own text, when it is more than the rendering of its `args`;
-* `.exceptions`, entered on a group and on nothing else.
+* the exception's own text, `str(exc)`, read whole: the depth limit and `ignore` bound the walk
+  through objects and not the message, so a case about either carries the token in an `Opaque`;
+* a field or a `__str__` that raises, which ends nothing;
+* `.exceptions`, entered on a group and on nothing else, and a group's members read once.
 
 A hit is named `(raised):` and the type's name, and no assertion here carries a value.
 """
@@ -17,14 +19,16 @@ from __future__ import annotations
 
 import builtins
 import sys
+from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any, TypeVar, cast
+from urllib.error import HTTPError
 
 import pytest
 from exceptiongroup import BaseExceptionGroup, ExceptionGroup
 from pydantic import SecretStr
 
-from tests.refusal_frames import MAX_DEPTH, TOKEN, holding
+from tests.refusal_frames import MAX_DEPTH, TOKEN, Opaque, buried, declared_fields, holding
 from tests.skips import platform_lacks_if
 
 Raised = TypeVar("Raised", bound=BaseException)
@@ -164,13 +168,10 @@ FIELDS: dict[str, Callable[[Any], BaseException]] = {
 class TestWhatAnExceptionKeepsOutsideItsArgs:
     @pytest.mark.parametrize("label", FIELDS)
     def test_the_field_is_read(self, label: str) -> None:
-        """Named by type, and the credential is not in the entry."""
+        """Named by the exception's type."""
         error = FIELDS[label](TOKEN)
 
-        found = holding(error, TOKEN)
-
-        assert found == [_raised(type(error).__name__)]
-        assert TOKEN not in " ".join(found)
+        assert holding(error, TOKEN) == [_raised(type(error).__name__)]
 
     @pytest.mark.parametrize("label", FIELDS)
     def test_a_secret_str_in_the_field_is_not_a_hit(self, label: str) -> None:
@@ -178,10 +179,13 @@ class TestWhatAnExceptionKeepsOutsideItsArgs:
 
     @pytest.mark.parametrize("label", FIELDS)
     def test_an_ignored_object_in_the_field_is_not_a_hit(self, label: str) -> None:
-        carrier = [TOKEN]
+        """An `Opaque`, because `ignore` skips an object as a value and does not edit a message:
+        a list in `OSError.filename` is rendered into the text, which is read whole."""
+        carrier = Opaque(TOKEN)
+        error = FIELDS[label](carrier)
 
-        assert holding(FIELDS[label](carrier), TOKEN) != []
-        assert holding(FIELDS[label](carrier), TOKEN, ignore=[carrier]) == []
+        assert holding(error, TOKEN) == [_raised(type(error).__name__)]
+        assert holding(error, TOKEN, ignore=[carrier]) == []
 
     @pytest.mark.parametrize("label", FIELDS)
     def test_a_clean_field_is_not_a_hit(self, label: str) -> None:
@@ -253,3 +257,154 @@ class TestExceptionsAreReadOnlyOnAGroup:
         inner = ExceptionGroup("inner", [_leaked(ValueError("clean"))])
 
         assert holding(ExceptionGroup("outer", [inner]), TOKEN) == [LEAKY]
+
+    def test_a_group_is_listed_for_its_args_and_its_members_are_read_once(self) -> None:
+        """The walk enters each member and reports it by its own type. A group is not also read
+        through its `exceptions` field: with the member list gone from `args`, only the member is
+        a hit, so a group that is listed is listed for what its `args` carry."""
+        group = ExceptionGroup("refused", [ValueError(TOKEN)])
+
+        assert holding(group, TOKEN) == [_raised("ExceptionGroup"), _raised("ValueError")]
+        assert holding(ArgsWithoutMembers("refused", [ValueError(TOKEN)]), TOKEN) == [
+            _raised("ValueError")
+        ]
+
+
+class ArgsWithoutMembers(ExceptionGroup[Exception]):
+    """A group whose `args` do not list its members, so only its `exceptions` do.
+
+    A property, not an assignment: CPython's own `repr` of a group reads the member list from
+    `args`, and a group whose `args` were reassigned can crash the interpreter."""
+
+    @property
+    def args(self) -> tuple[object, ...]:  # pyright: ignore[reportIncompatibleVariableOverride]
+        return ("refused",)
+
+
+class Bad:
+    """An object whose own text raises."""
+
+    def __str__(self) -> str:
+        raise RuntimeError("this object has no text")
+
+
+class Tagged(ValueError):
+    token: str = ""
+
+
+class Hostile(Exception):
+    """A slot that cannot be read, and one that can: a field read must not end the walk."""
+
+    __slots__ = ("readable", "unreadable")
+
+    def __getattribute__(self, name: str) -> object:
+        if name == "unreadable":
+            raise KeyError(name)
+        return super().__getattribute__(name)
+
+
+class TestTheTextIsReadWhole:
+    """`str(exc)` is read for every exception the walk checks: no comparison against the plain
+    rendering of `args`, and no skip because an ignored object is a field. The depth limit and
+    `ignore` bound the walk through objects; they do not edit or bound a message."""
+
+    def test_a_credential_in_a_deque_is_a_hit_through_the_text(self) -> None:
+        """The value walk does not read inside a `deque`; a reporter writes its text."""
+        error = RuntimeError(deque([TOKEN]))
+
+        assert TOKEN in str(error)
+        assert holding(error, TOKEN) == [_raised("RuntimeError")]
+
+    def test_a_text_is_read_when_the_plain_rendering_of_args_raises(self) -> None:
+        assert holding(Spoken(Bad()), TOKEN) == [_raised("Spoken")]
+
+    def test_a_value_past_the_depth_limit_is_a_hit_when_the_message_renders_it(self) -> None:
+        error = ValueError("refused", _nested(TOKEN, MAX_DEPTH))
+
+        assert holding(error, TOKEN) == [_raised("ValueError")]
+
+    def test_the_same_value_in_an_opaque_object_past_the_limit_is_not(self) -> None:
+        error = ValueError("refused", buried(TOKEN, MAX_DEPTH))
+
+        assert holding(error, TOKEN) == []
+
+    def test_an_ignored_list_holding_the_credential_is_a_hit_through_the_text(self) -> None:
+        carrier = [TOKEN]
+
+        assert holding(ValueError("refused", carrier), TOKEN, ignore=[carrier]) == [
+            _raised("ValueError")
+        ]
+
+    def test_an_ignored_opaque_object_holding_the_credential_is_not(self) -> None:
+        carrier = Opaque(TOKEN)
+
+        assert holding(ValueError("refused", carrier), TOKEN, ignore=[carrier]) == []
+
+    def test_a_text_that_carries_the_credential_beside_an_ignored_field_is_a_hit(self) -> None:
+        carrier = Opaque("clean")
+
+        assert holding(Spoken(carrier), TOKEN, ignore=[carrier]) == [_raised("Spoken")]
+
+    def test_an_exception_passed_in_ignore_is_skipped_whole_text_included(self) -> None:
+        spoken = Spoken("refused")
+
+        assert holding(spoken, TOKEN) == [_raised("Spoken")]
+        assert holding(spoken, TOKEN, ignore=[spoken]) == []
+        assert holding(RuntimeError("clean"), TOKEN, ignore=[spoken]) == []
+
+    def test_an_exception_passed_in_ignore_is_skipped_when_it_is_a_cause(self) -> None:
+        spoken = Spoken("refused")
+        refusal = RuntimeError("refused")
+        refusal.__cause__ = spoken
+
+        assert holding(refusal, TOKEN, ignore=[spoken]) == []
+
+    def test_a_text_that_raises_ends_nothing_and_an_attribute_is_still_read(self) -> None:
+        error = Tagged(Bad())
+        with pytest.raises(RuntimeError):
+            str(error)
+
+        assert holding(error, TOKEN) == []
+
+        error.token = TOKEN
+
+        assert holding(error, TOKEN) == [_raised("Tagged")]
+
+
+class TestWhatTheFieldsHoldThatTheTextDoesNot:
+    @pytest.mark.parametrize("name", ["filename", "filename2"])
+    def test_a_field_whose_value_is_not_in_the_text_is_read(self, name: str) -> None:
+        held = Opaque(TOKEN)
+        error = (
+            FileNotFoundError(2, "refused", held)
+            if name == "filename"
+            else OSError(2, "refused", "a", None, held)
+        )
+
+        assert TOKEN not in str(error)
+        assert holding(error, TOKEN) == [_raised(type(error).__name__)]
+
+    def test_the_rule_covers_getset_descriptors_as_well_as_members(self) -> None:
+        """No built-in exception keeps an object in a getset field: `characters_written` is the
+        one there is, and it holds an int. The rule over the type is what is pinned, so a
+        change that read members only would show here."""
+        fields = declared_fields(OSError)
+
+        assert "filename" in fields
+        assert "characters_written" in fields
+        assert "args" not in fields
+        assert not any(name.startswith("__") for name in fields)
+
+    def test_a_field_that_raises_when_read_ends_nothing_and_the_others_are_read(self) -> None:
+        error = Hostile("refused")
+        error.readable = TOKEN
+
+        assert holding(error, TOKEN) == [_raised("Hostile")]
+
+    def test_an_uninitialised_http_error_is_walked(self) -> None:
+        """`HTTPError.characters_written` raises `KeyError` on an instance never initialised, on
+        Python 3.13 and 3.14: the real case that a guard on `AttributeError` alone does not
+        cover. Where it does not raise, the walk finishes all the same."""
+        error = HTTPError.__new__(HTTPError)
+
+        assert holding(error, TOKEN) == []
