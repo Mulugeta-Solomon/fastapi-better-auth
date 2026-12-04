@@ -642,7 +642,8 @@ class RemoteVerifier:
         Only a `200 + null` is remembered, and only when that is what this response actually is -
         `is_cacheable_null` re-confirms it, so a token mismatch or an unreadable document (also an
         `InvalidCredential`/`SessionRevoked` family, but not 200-null) is never cached. `material`
-        is scrubbed in `finally`: this frame holds it, and the null refusal unwinds through it.
+        and `response` are dropped in `finally`: this frame holds the cookie and upstream's answer,
+        which names the session token, and every refusal of that answer unwinds through it.
         """
         try:
             if is_cacheable_null(response):
@@ -652,6 +653,7 @@ class RemoteVerifier:
             )
         finally:
             material = ""
+            del response
 
     def _session(
         self,
