@@ -7,8 +7,10 @@ frame locals reads each of those frames. `ANSWERS` is every way the verifier ref
 upstream has answered, read off `session_document_from`, `_decoded`, `_status_failure`,
 `_document`, `_session` and what they call, and off the lazy readiness probe, whose bare GET is
 answered too. Each answer names the session token wherever its shape allows a body (a
-mismatched one names another session's token, which is a needle as well), and
-`test_every_answer_names_a_token_or_says_why_it_cannot` keeps that true.
+mismatched one names another session's token, which is a needle as well). Each one also carries a
+`set-cookie` naming the presented cookie whole, on every reply the row scripts, because a header
+is possible on every shape, `200 + null` included: a frame that keeps only the headers is found
+too. `test_every_answer_names_a_token_or_says_why_it_cannot` keeps both true.
 
 Each row drives the dispatcher through the resolver FastAPI awaits, on both backends, with the
 default configuration and with `unavailable_status=503`. The exception the application receives
@@ -19,9 +21,9 @@ is the credential's carrier, so both are ignored, as in `tests/refusal_frames.py
 
 Covered elsewhere, not here: an injected monotonic clock that raises in `observe`, `latched` or
 the negative cache (`tests/test_monotonic_clock_frames.py`), and a `now=` that answers the wrong
-type (`tests/test_refusal_clock_contained.py`). Not covered: the two branches of the probe's
-bearer rung that a `set-cookie` header decides, which `tests.transports.Reply` cannot carry; its
-cookie-free transient refusal has rows.
+type (`tests/test_refusal_clock_contained.py`). The probe's bearer rung has a row for each branch:
+its `set-cookie` refused under `refuse_unsigned_bearer`, its advisory warning without it, and its
+cookie-free transient refusal, whose answer is the one that cannot carry the header.
 
 Rows are parametrized by label and build their answer inside the test, and the helpers return
 names, never values, so a failure here cannot print the credential.
@@ -33,7 +35,7 @@ import contextlib
 import json
 import logging
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
 
@@ -50,6 +52,8 @@ from fastapi_better_auth import (
     SessionRevoked,
     User,
 )
+from fastapi_better_auth._internal import remote_probe
+from fastapi_better_auth._internal.once import Once
 from fastapi_better_auth._internal.remote_verifier import RemoteVerifier
 from fastapi_better_auth._internal.unavailable import AuthServiceUnavailable503
 from tests import remote_fixtures
@@ -153,9 +157,11 @@ class Answer:
 
     `refusal` is what the application receives with the default configuration, `says` a part of
     its reason (or its text), and `site` a library frame the first exception was raised through.
-    `logged` is the type logged with a traceback, if any. `names` are the needles the answer
-    carries; `cannot_name` says why an answer's shape carries none. `bearer_rung` makes the probe's
-    bare GET answer `200 + null`, so the answer under test is the bearer rung's, refused.
+    `logged` is the type logged with a traceback, if any. `names` are the needles the answer's body
+    carries; `cannot_name` says why an answer's body carries none. Every reply the row scripts also
+    carries `remote_fixtures.SET_COOKIE`; `no_set_cookie` says why the row's own answer cannot.
+    `bearer_rung` makes the probe's bare GET answer `200 + null`, so the answer under test is the
+    bearer rung's, refused under `refuse_unsigned_bearer`; `advisory` leaves that flag off.
     """
 
     reply: Callable[[], Reply]
@@ -164,6 +170,7 @@ class Answer:
     site: str
     names: tuple[str, ...] = ("token",)
     cannot_name: str = ""
+    no_set_cookie: str = ""
     logged: type[BaseException] | None = None
     probed: bool = True
     secret: bool = False
@@ -171,16 +178,36 @@ class Answer:
     model: Callable[[], type[User]] = lambda: User
     broken_filter: bool = False
     bearer_rung: bool = False
+    advisory: bool = False
     max_bytes: int | None = None
 
+    def own(self) -> Reply:
+        """The answer under test, with the `set-cookie` unless the row says why it cannot."""
+        reply = self.reply()
+        return reply if self.no_set_cookie else cookied(reply)
+
     def answers(self) -> tuple[Reply, ...]:
-        return (json_reply(None), self.reply()) if self.bearer_rung else (self.reply(),)
+        return (cookied(json_reply(None)), self.own()) if self.bearer_rung else (self.own(),)
+
+
+def cookied(reply: Reply) -> Reply:
+    return replace(reply, headers=(*reply.headers, *remote_fixtures.SET_COOKIE_HEADER))
+
+
+def sets_the_cookie(reply: Reply) -> bool:
+    """Whether a reply's `set-cookie` names the presented cookie, its name and its whole value."""
+    whole = f"{remote_fixtures.COOKIE_NAME}={remote_fixtures.COOKIE_VALUE}"
+    return whole in reply.response().headers.get("set-cookie", "")
 
 
 DOCUMENT_FROM = "remote_response.py:session_document_from"
 UNREADABLE = "answered a document this bridge cannot read"
 NOT_AN_OBJECT = "it is not a JSON object"
 PROBE_CONTRACT = "remote_probe.py:_assert_null_contract"
+NO_BEARER_COOKIE = (
+    "a set-cookie on the bearer rung's answer is the permissive posture's evidence, judged before"
+    " its status (remote_probe.py:_advise), so this cookie-free branch cannot carry one"
+)
 
 ANSWERS: dict[str, Answer] = {
     # `_status_failure`, one row per branch.
@@ -425,13 +452,14 @@ ANSWERS: dict[str, Answer] = {
         probed=False,
         broken_filter=True,
     ),
-    # The probe's bearer rung under `refuse_unsigned_bearer=True`: a cookie-free transient status
-    # is refused there. Its `set-cookie` branches are not rowed: `Reply` carries no such header.
+    # The probe's bearer rung. A `set-cookie` on its answer decides its branch, so its two
+    # cookie-free rows are the ones whose answer cannot carry one; the bare GET before still does.
     "the bearer rung answered a 503 carrying the answer": Answer(
         _whole(status=503),
         AuthServiceUnavailable,
         "readiness probe answered 503",
         "remote_probe.py:_advise",
+        no_set_cookie=NO_BEARER_COOKIE,
         probed=False,
         bearer_rung=True,
     ),
@@ -440,9 +468,28 @@ ANSWERS: dict[str, Answer] = {
         RuntimeError,
         BROKEN,
         "remote_probe.py:_advise",
+        no_set_cookie=NO_BEARER_COOKIE,
         probed=False,
         broken_filter=True,
         bearer_rung=True,
+    ),
+    "the bearer rung answered a set-cookie, refused": Answer(
+        _whole(),
+        ConfigurationError,
+        "accepted a manufactured bearer token",
+        "remote_probe.py:_advise",
+        probed=False,
+        bearer_rung=True,
+    ),
+    "a broken log filter at the bearer rung's advisory warning": Answer(
+        _whole(),
+        RuntimeError,
+        BROKEN,
+        "remote_probe.py:_advise",
+        probed=False,
+        broken_filter=True,
+        bearer_rung=True,
+        advisory=True,
     ),
 }
 
@@ -462,7 +509,7 @@ def built(row: Answer, upstream: remote_fixtures.RecordingTransport) -> RemoteVe
         options["secret"] = remote_fixtures.SECRET
     if row.now is not None:
         options["now"] = row.now()
-    if row.bearer_rung:
+    if row.bearer_rung and not row.advisory:
         options["refuse_unsigned_bearer"] = True
     if row.max_bytes is not None:
         options["max_bytes"] = row.max_bytes
@@ -524,7 +571,8 @@ def first_raised(row: Answer, exc: BaseException, logged: list[BaseException]) -
 
 def test_every_answer_names_a_token_or_says_why_it_cannot() -> None:
     """The existing rows' blind spot, closed: an answer that names no token gives a walk nothing
-    to find, so each one names what it can, and one that cannot says why."""
+    to find, so each one names what it can, and one that cannot says why. The same for the
+    `set-cookie`: every reply a row scripts carries one, but an answer that says why it cannot."""
     silent = [label for label, row in ANSWERS.items() if not row.names and not row.cannot_name]
     both = [label for label, row in ANSWERS.items() if row.names and row.cannot_name]
     missing = [
@@ -539,19 +587,32 @@ def test_every_answer_names_a_token_or_says_why_it_cannot() -> None:
         and any(needle.encode() in row.reply().content for needle in NEEDLES.values())
     ]
 
+    unset = [
+        label
+        for label, row in ANSWERS.items()
+        if sum(map(sets_the_cookie, row.answers())) != len(row.answers()) - bool(row.no_set_cookie)
+    ]
+    set_anyway = [
+        label for label, row in ANSWERS.items() if row.no_set_cookie and sets_the_cookie(row.own())
+    ]
+
     assert silent == [], "an answer names no token and does not say why"
     assert both == [], "an answer both names a token and says it cannot"
     assert missing == [], "an answer does not carry the token it claims to"
     assert named_anyway == [], "an answer said to name nothing names a needle"
+    assert unset == [], "a reply carries no set-cookie naming the cookie and does not say why"
+    assert set_anyway == [], "an answer said to carry no set-cookie carries one"
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("config", list(CONFIGS))
 @pytest.mark.parametrize("label", list(ANSWERS))
 async def test_upstreams_answer_is_in_no_frame_of_what_the_application_receives(
-    label: str, config: str, records: list[logging.LogRecord]
+    label: str, config: str, records: list[logging.LogRecord], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     row = ANSWERS[label]
+    # The bearer rung's advisory warning fires once per process; each run needs its own.
+    monkeypatch.setattr(remote_probe, "_advised", Once())
     upstream = remote_fixtures.RecordingTransport(*row.answers())
     connection = remote_fixtures.with_cookie()
     auth = BetterAuth(verifiers=[built(row, upstream)], **CONFIGS[config])

@@ -53,6 +53,9 @@ FIRST_CHUNK = json.dumps(remote_fixtures.document()).encode()[:-1]
 
 ADAPTER_FRAMES = ("httpx_transports.py:_fetch", "httpx_transports.py:_capped")
 
+ANSWERED_HEADERS = {"content-type": "application/json", "set-cookie": remote_fixtures.SET_COOKIE}
+"""What upstream answers before the body: a `set-cookie` naming the session cookie whole too."""
+
 
 class Stall:
     """The body upstream is part way through: one chunk, then a wait on `release`.
@@ -91,18 +94,14 @@ class Httpx2Stalled(httpx2.AsyncByteStream):
 
 def httpx_client(stall: Stall) -> httpx.AsyncClient:
     def answer(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200, headers={"content-type": "application/json"}, stream=HttpxStalled(stall)
-        )
+        return httpx.Response(200, headers=ANSWERED_HEADERS, stream=HttpxStalled(stall))
 
     return httpx.AsyncClient(transport=httpx.MockTransport(answer))
 
 
 def httpx2_client(stall: Stall) -> httpx2.AsyncClient:
     def answer(request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(
-            200, headers={"content-type": "application/json"}, stream=Httpx2Stalled(stall)
-        )
+        return httpx2.Response(200, headers=ANSWERED_HEADERS, stream=Httpx2Stalled(stall))
 
     return httpx2.AsyncClient(transport=httpx2.MockTransport(answer))
 

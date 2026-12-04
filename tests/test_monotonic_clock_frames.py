@@ -170,12 +170,15 @@ class Scenario:
     probed: bool = True
 
 
-NULL = json_reply(None)
-RATE_LIMITED = json_reply(remote_fixtures.document(), status=429)
-UNAVAILABLE = json_reply(remote_fixtures.document(), status=503)
+COOKIE_SET = remote_fixtures.SET_COOKIE_HEADER
+NULL = json_reply(None, headers=COOKIE_SET)
+RATE_LIMITED = json_reply(remote_fixtures.document(), status=429, headers=COOKIE_SET)
+UNAVAILABLE = json_reply(remote_fixtures.document(), status=503, headers=COOKIE_SET)
 """A 429 and a 503 may carry any body, so each carries a get-session answer naming the token: an
-answer that names nothing gives the walk nothing to find. Only `NULL` cannot name it, because
-`200 + null` is the one shape the negative cache remembers."""
+answer that names nothing gives the walk nothing to find. Only `NULL`'s body cannot name it,
+because `200 + null` is the one shape the negative cache remembers. Every one carries a
+`set-cookie` naming the cookie whole, which any shape can, so a frame keeping only the headers is
+found too."""
 
 SCENARIOS = {
     # Upstream answers 200 + null and the verdict is remembered; the second request reads it.

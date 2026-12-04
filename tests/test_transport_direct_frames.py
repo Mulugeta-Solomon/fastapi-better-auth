@@ -43,6 +43,8 @@ POSTED = json.dumps({"token": remote_fixtures.TOKEN}).encode()
 """A body a caller posts that names the session token."""
 WHOLE = json.dumps(remote_fixtures.document()).encode()
 JSON = "application/json"
+SET_COOKIE = remote_fixtures.SET_COOKIE
+"""Where upstream answers, it also sets the session cookie, whole, in a header."""
 SMALL_CAP = 16
 """Well under the answer's length, so the capped read aborts."""
 
@@ -72,12 +74,13 @@ class Httpx2Body(httpx2.AsyncByteStream):
 
 
 def encoded(library: Library, request: Any) -> Any:
-    headers = {"content-type": JSON, "content-encoding": "gzip"}
+    headers = {"content-type": JSON, "content-encoding": "gzip", "set-cookie": SET_COOKIE}
     return library.module.Response(200, headers=headers, stream=library.body())
 
 
 def whole(library: Library, request: Any) -> Any:
-    return library.module.Response(200, headers={"content-type": JSON}, stream=library.body())
+    headers = {"content-type": JSON, "set-cookie": SET_COOKIE}
+    return library.module.Response(200, headers=headers, stream=library.body())
 
 
 def timed_out(library: Library, request: Any) -> Any:

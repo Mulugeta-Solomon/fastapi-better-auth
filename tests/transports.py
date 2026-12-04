@@ -27,20 +27,35 @@ JSON = "application/json"
 
 @dataclass(frozen=True)
 class Reply:
-    """One scripted answer. `content_type=None` sends no `Content-Type` header at all."""
+    """One scripted answer. `content_type=None` sends no `Content-Type` header at all.
+
+    `headers` are extra response headers as `(name, value)` pairs, after the content type: pairs
+    rather than a mapping so a frozen `Reply` stays hashable.
+    """
 
     content: bytes
     status: int = 200
     content_type: str | None = JSON
+    headers: tuple[tuple[str, str], ...] = ()
 
     def response(self) -> TransportResponse:
         headers = {} if self.content_type is None else {"Content-Type": self.content_type}
+        headers.update(self.headers)
         return TransportResponse(status_code=self.status, headers=headers, content=self.content)
 
 
-def json_reply(document: Any, *, status: int = 200, content_type: str | None = JSON) -> Reply:
+def json_reply(
+    document: Any,
+    *,
+    status: int = 200,
+    content_type: str | None = JSON,
+    headers: tuple[tuple[str, str], ...] = (),
+) -> Reply:
     return Reply(
-        content=json.dumps(document).encode("utf-8"), status=status, content_type=content_type
+        content=json.dumps(document).encode("utf-8"),
+        status=status,
+        content_type=content_type,
+        headers=headers,
     )
 
 
