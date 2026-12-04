@@ -217,11 +217,18 @@ async def _advise(
     finally:
         headers.clear()
         token = ""
-    if SET_COOKIE not in response.headers:
+    try:
+        cookie_set = SET_COOKIE in response.headers
+        status = response.status_code
+    finally:
+        # D-094: what upstream answered can name a session token, and every refusal and
+        # warning below can raise with this frame on the traceback.
+        del response
+    if not cookie_set:
         # Only a cookie-free answer can be an outage: a `set-cookie` is the posture's evidence
         # whatever status sits beside it, so it is judged below and never retried away.
         if refuse:
-            _refuse_transient(response.status_code, uri, outage)
+            _refuse_transient(status, uri, outage)
         return
     if refuse:
         raise ConfigurationError(_unsigned_bearer_message(uri))
