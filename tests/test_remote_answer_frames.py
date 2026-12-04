@@ -19,8 +19,9 @@ is the credential's carrier, so both are ignored, as in `tests/refusal_frames.py
 
 Covered elsewhere, not here: an injected monotonic clock that raises in `observe`, `latched` or
 the negative cache (`tests/test_monotonic_clock_frames.py`), and a `now=` that answers the wrong
-type (`tests/test_refusal_clock_contained.py`). Not covered: the probe's bearer rung, whose answer
-is judged by a `set-cookie` header that `tests.transports.Reply` cannot carry.
+type (`tests/test_refusal_clock_contained.py`). Not covered: the two branches of the probe's
+bearer rung that a `set-cookie` header decides, which `tests.transports.Reply` cannot carry; its
+cookie-free transient refusal has rows.
 
 Rows are parametrized by label and build their answer inside the test, and the helpers return
 names, never values, so a failure here cannot print the credential.
@@ -150,7 +151,8 @@ class Answer:
     `refusal` is what the application receives with the default configuration, `says` a part of
     its reason (or its text), and `site` a library frame the first exception was raised through.
     `logged` is the type logged with a traceback, if any. `names` are the needles the answer
-    carries; `cannot_name` says why an answer's shape carries none.
+    carries; `cannot_name` says why an answer's shape carries none. `bearer_rung` makes the probe's
+    bare GET answer `200 + null`, so the answer under test is the bearer rung's, refused.
     """
 
     reply: Callable[[], Reply]
@@ -165,6 +167,10 @@ class Answer:
     now: Callable[[], Callable[[], datetime]] | None = None
     model: Callable[[], type[User]] = lambda: User
     broken_filter: bool = False
+    bearer_rung: bool = False
+
+    def answers(self) -> tuple[Reply, ...]:
+        return (json_reply(None), self.reply()) if self.bearer_rung else (self.reply(),)
 
 
 DOCUMENT_FROM = "remote_response.py:session_document_from"
@@ -414,6 +420,25 @@ ANSWERS: dict[str, Answer] = {
         probed=False,
         broken_filter=True,
     ),
+    # The probe's bearer rung under `refuse_unsigned_bearer=True`: a cookie-free transient status
+    # is refused there. Its `set-cookie` branches are not rowed: `Reply` carries no such header.
+    "the bearer rung answered a 503 carrying the answer": Answer(
+        _whole(status=503),
+        AuthServiceUnavailable,
+        "readiness probe answered 503",
+        "remote_probe.py:_advise",
+        probed=False,
+        bearer_rung=True,
+    ),
+    "a broken log filter at the bearer rung's transient warning": Answer(
+        _whole(status=503),
+        RuntimeError,
+        BROKEN,
+        "remote_probe.py:_advise",
+        probed=False,
+        broken_filter=True,
+        bearer_rung=True,
+    ),
 }
 
 
@@ -432,6 +457,8 @@ def built(row: Answer, upstream: remote_fixtures.RecordingTransport) -> RemoteVe
         options["secret"] = remote_fixtures.SECRET
     if row.now is not None:
         options["now"] = row.now()
+    if row.bearer_rung:
+        options["refuse_unsigned_bearer"] = True
     if row.probed:
         return remote_fixtures.verifier(upstream, **options)
     return RemoteVerifier(
@@ -518,7 +545,7 @@ async def test_upstreams_answer_is_in_no_frame_of_what_the_application_receives(
     label: str, config: str, records: list[logging.LogRecord]
 ) -> None:
     row = ANSWERS[label]
-    upstream = remote_fixtures.RecordingTransport(row.reply())
+    upstream = remote_fixtures.RecordingTransport(*row.answers())
     connection = remote_fixtures.with_cookie()
     auth = BetterAuth(verifiers=[built(row, upstream)], **CONFIGS[config])
     resolve = resolver_of(auth.current_session(user_model=row.model()))
