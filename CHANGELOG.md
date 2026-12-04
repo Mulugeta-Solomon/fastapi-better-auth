@@ -44,6 +44,17 @@ notes". The full release notes for each version are on the
   record that a deployment's log filter turns into an exception, in `RedisSessionStore` too; the
   database library's and the Redis client's own frames still hold what they were given. A lookup
   that was cancelled and is still finishing in the background keeps its parameters until it ends.
+- **`RemoteVerifier` left the session cookie in a frame when a fetch was cancelled or an injected
+  clock raised.** When a request was cancelled while `HttpxTransport` or `Httpx2Transport` was
+  reading upstream's answer, the cancellation left through the adapter's frames, which still held
+  the client's response, and with it the request and its forwarded `cookie` header, and the part
+  of the answer already read, which names the session token; an error reporter that captures the
+  frame locals of a cancellation could read both. And when a clock passed as
+  `RemoteVerifier(clock=...)` raised while the verifier's negative cache read it, the exception
+  was logged with the cache's frame still holding the whole cookie value; the default clock does
+  not raise, so a deployment that passes no `clock` was not affected by this one. These frames now
+  drop what they held before any exit. The HTTP client's own frames still hold what they were
+  given.
 
 ### Project
 

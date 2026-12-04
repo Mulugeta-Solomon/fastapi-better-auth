@@ -176,15 +176,15 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   library cannot scrub it. While that exception is being logged, a dispatcher frame further up
   the stack still holds the credential, so a handler that walks the live call stack, rather than
   the logged traceback, finds it there. A third-party library that this one hands the credential
-  to (the JWT library, the database library, the Redis client) holds it in its own frames while
-  it runs. Those frames come with the traceback that is logged when it raises something this
-  library does not expect, with the cancellation when a request is cancelled while it runs, and
-  with its own errors when your code calls a session store directly. The verified session
-  is not scrubbed anywhere: your routes, rules and membership lookups receive it, the frames that
-  pass it to them hold it, and in cookie mode its `raw` mapping carries the stored row, token
-  included; its `repr` masks the token. And if you write your own `Verifier`, `SessionStore` or
-  `CsrfPolicy`, the frames you own are yours to scrub the same way — the library cannot reach
-  into them.
+  to (the JWT library, the database library, the Redis client, the HTTP client) holds it in its
+  own frames while it runs. Those frames come with the traceback that is logged when it raises
+  something this library does not expect, with the cancellation when a request is cancelled
+  while it runs, and with its own errors when your code calls a session store directly. The
+  verified session is not scrubbed anywhere: your routes, rules and membership lookups receive
+  it, the frames that pass it to them hold it, and in cookie mode its `raw` mapping carries the
+  stored row, token included; its `repr` masks the token. And if you write your own `Verifier`,
+  `SessionStore` or `CsrfPolicy`, the frames you own are yours to scrub the same way — the
+  library cannot reach into them.
 
 ## Deployment hazards this library cannot fix
 
