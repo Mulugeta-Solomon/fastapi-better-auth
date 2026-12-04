@@ -55,17 +55,16 @@ class BackoffLatch:
         does not extend an existing window; only a 429 seen while unlatched sets a fresh one.
         """
         try:
-            status = response.status_code
-            headers = response.headers
+            if response.status_code != RATE_LIMITED:
+                return
+            backoff = retry_after_seconds(response.headers)
         finally:
-            # D-094: the body names the session token, and the clock (`latched` reads it too)
-            # and the warning below can each raise with this frame on the traceback.
+            # D-094: the body names the session token and a `set-cookie` the whole cookie, and
+            # the clock (`latched` reads it too) and the warning below can each raise with this
+            # frame on the traceback, so only the back-off, a number, outlives the answer.
             del response
-        if status != RATE_LIMITED:
-            return
         if self.latched():
             return
-        backoff = retry_after_seconds(headers)
         self._blocked_until = self._clock() + backoff
         logger.warning(
             "get-session is rate-limited upstream (429); backing off %ss before the next call",
