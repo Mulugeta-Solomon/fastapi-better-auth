@@ -48,12 +48,19 @@ from tests.skips import platform_lacks_if
 FILE = "test_refusal_frames_cookie.py"
 
 
-def _nested(value: str, depth: int) -> object:
+def _nested(value: object, depth: int) -> object:
     """`value` wrapped in `depth` containers - one list per level the walk has to descend."""
     held: object = value
     for _ in range(depth):
         held = [held]
     return held
+
+
+class _Spoken(Exception):
+    """Only its text carries the token: no `args`, no attributes, no fields."""
+
+    def __str__(self) -> str:
+        return TOKEN
 
 
 # ---------------------------------------------------------------- the instrument itself
@@ -132,6 +139,56 @@ class TestTheWalker:
             buried(_nested(TOKEN, MAX_DEPTH + 1))
 
         assert holding(caught.value, TOKEN) == []
+
+    def test_the_text_of_an_exception_at_the_depth_limit_is_read(self) -> None:
+        """The limit bounds the walk through objects and not an exception's message: an exception
+        in `MAX_DEPTH` lists is read, and its text with it, which is all it carries."""
+
+        def buried(held: object) -> None:
+            raise ValueError("refused")
+
+        with pytest.raises(ValueError) as caught:
+            buried(_nested(_Spoken(), MAX_DEPTH))
+
+        assert holding(caught.value, TOKEN) == [f"{FILE}:buried.held"]
+
+    def test_an_exception_past_the_depth_limit_is_not_read_at_all(self) -> None:
+        def buried(held: object) -> None:
+            raise ValueError("refused")
+
+        with pytest.raises(ValueError) as caught:
+            buried(_nested(_Spoken(), MAX_DEPTH + 1))
+
+        assert holding(caught.value, TOKEN) == []
+
+    @pytest.mark.parametrize("lists", [MAX_DEPTH - 2, MAX_DEPTH])
+    def test_what_an_exception_at_the_depth_limit_holds_is_one_level_deeper(
+        self, lists: int
+    ) -> None:
+        """An `Opaque` in its `args`, so no message shows the token: the object walk reaches the
+        token from an exception `MAX_DEPTH - 2` lists down and not from one `MAX_DEPTH` down."""
+
+        def buried(held: object) -> None:
+            raise ValueError("refused")
+
+        with pytest.raises(ValueError) as caught:
+            buried(_nested(ValueError("refused", Opaque(TOKEN)), lists))
+
+        found = holding(caught.value, TOKEN)
+
+        assert found == ([f"{FILE}:buried.held"] if lists < MAX_DEPTH else [])
+
+    def test_an_excluded_exception_at_the_depth_limit_gives_no_text(self) -> None:
+        spoken = _Spoken()
+
+        def buried(held: object) -> None:
+            raise ValueError("refused")
+
+        with pytest.raises(ValueError) as caught:
+            buried(_nested(spoken, MAX_DEPTH))
+
+        assert f"{FILE}:buried.held" in holding(caught.value, TOKEN)
+        assert holding(caught.value, TOKEN, ignore=[spoken]) == []
 
 
 # ---------------------------------------------------------------- the one walk
