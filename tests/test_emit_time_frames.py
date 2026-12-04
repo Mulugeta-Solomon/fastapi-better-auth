@@ -39,20 +39,23 @@ from fastapi_better_auth import (
     BetterAuth,
     ConfigurationError,
     CookieVerifier,
+    CsrfDisabled,
     CsrfFacts,
     Session,
     User,
     Verifier,
 )
 from tests import cookies, remote_fixtures
-from tests.emit_frames import Emitted, Looking, walked, watching
+from tests.emit_frames import Emitted, Looking, library_locals, walked, watching
 from tests.fakes import (
     GOOD_CREDENTIAL,
     RaisingExtractVerifier,
     client,
+    resolver_of,
     session_app,
     websocket,
 )
+from tests.log_hygiene import broken_log_filter
 from tests.refusal_frames import (
     COOKIE_NAME,
     COOKIE_VALUE,
@@ -191,12 +194,12 @@ class Refusing(User):
         raise RuntimeError("the operator's validator broke")
 
 
-def bearer(backend: str) -> Exchange:
+def bearer(backend: str, *, user_model: type[User] = Refusing) -> Exchange:
     issued = datetime.now(timezone.utc) - timedelta(minutes=1)
     token = SIGNER.sign(claims(issued_at=int(issued.timestamp())))
     auth = BetterAuth(verifiers=[jwt_verifier(json_reply(KEY_SET))])
     return exchanged(
-        session_app(auth, user_model=Refusing),
+        session_app(auth, user_model=user_model),
         backend,
         REQUIRED,
         {"authorization": f"Bearer {token}"},
@@ -524,3 +527,68 @@ def test_a_verify_accident_on_a_handshake_is_neither_shown_nor_held_while_logged
     seen = exchange.only()
     assert "core.py:_verified" in seen.library_frames
     assert {"held": seen.held, "shown": seen.shown.everywhere} == {"held": (), "shown": ()}
+
+
+# ---------------------------------------------------------------- the JWT library raising
+
+
+def _jwt_breaks(*args: object, **kwargs: object) -> object:
+    raise RuntimeError("the JWT library broke")
+
+
+@pytest.mark.parametrize(
+    ("patched", "helper"),
+    [("get_unverified_header", "_unverified_header"), ("decode", "_decoded")],
+    ids=["header-read", "decode"],
+)
+def test_an_uncaught_jwt_library_error_leaves_no_token_in_a_library_frame(
+    patched: str, helper: str, client_backend: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An exception neither helper catches still reaches the log; the token must not ride it."""
+    monkeypatch.setattr(f"jwt.{patched}", _jwt_breaks)
+
+    exchange = bearer(client_backend, user_model=User)
+
+    assert (exchange.status, exchange.messages) == (401, ["JwtVerifier.verify raised"])
+    seen = exchange.only()
+    later = seen.again()
+    assert f"jwt_verifier.py:{helper}" in seen.library_frames
+    assert {
+        "shown at emit": seen.shown.in_library,
+        "held at emit": seen.held_in_library,
+        "shown after": later.shown.in_library,
+        "held after": later.held_in_library,
+    } == dict.fromkeys(("shown at emit", "held at emit", "shown after", "held after"), ())
+
+
+# ---------------------------------------------------------------- a log filter that raises
+
+SESSION_DATA_VALUE = "session-data-cookie-value-0123456789abcdef"
+
+
+@pytest.mark.anyio
+async def test_a_raising_log_filter_on_the_session_data_warning_carries_no_cookie_value() -> None:
+    """The filter's raise escapes `extract` and then the containment's own log call, as today."""
+    store = Store(session=stored_session())
+    verifier = CookieVerifier(
+        secret=SECRET,
+        store=store,
+        csrf=CsrfDisabled(reason="this row is not about cross-site request forgery"),
+        secure_cookies=False,
+    )
+    connection = request(
+        cookies=[f"{COOKIE_NAME}={COOKIE_VALUE}; better-auth.session_data={SESSION_DATA_VALUE}"]
+    )
+    resolve = resolver_of(BetterAuth(verifiers=[verifier]).current_session())
+
+    with broken_log_filter(), pytest.raises(RuntimeError) as escaped:
+        await resolve(connection)
+
+    needles = (TOKEN, COOKIE_VALUE, COOKIE_VALUE.rpartition(".")[2], SESSION_DATA_VALUE)
+    seen = walked(escaped.value, Looking(needles, (connection, store)))
+    observer = "cookie_verifier.py:_observe_session_data."
+    assert any(name.startswith(observer) for name in library_locals(escaped.value))
+    assert {"shown": seen.shown.in_library, "held": seen.held_in_library} == {
+        "shown": (),
+        "held": (),
+    }
