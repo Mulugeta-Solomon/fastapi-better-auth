@@ -59,15 +59,20 @@ async def run_in_worker(limiter: anyio.CapacityLimiter, call: Callable[[], T]) -
     runs frees the caller at once (`abandon_on_cancel`); the token stays with the thread.
     """
     slot = _Slot(limiter, _post_to_this_loop())
-    await limiter.acquire_on_behalf_of(slot)
     try:
-        # A one-token limiter of its own, so this call is not also counted against (and queued
-        # behind) the process-wide default thread limiter: `limiter` is the bound.
-        return await run_sync(
-            slot.run, call, abandon_on_cancel=True, limiter=anyio.CapacityLimiter(1)
-        )
+        await limiter.acquire_on_behalf_of(slot)
+        try:
+            # A one-token limiter of its own, so this call is not also counted against (and
+            # queued behind) the process-wide default thread limiter: `limiter` is the bound.
+            return await run_sync(
+                slot.run, call, abandon_on_cancel=True, limiter=anyio.CapacityLimiter(1)
+            )
+        finally:
+            slot.settle()
     finally:
-        slot.settle()
+        # A store's call is a `partial` whose `repr` shows its parameters, the session token among
+        # them, and a cancellation - queued for the slot or waiting on the thread - leaves here.
+        del call
 
 
 def _post_to_this_loop() -> Post:
@@ -100,6 +105,7 @@ class _Slot:
         try:
             return call()
         finally:
+            del call  # as `run_in_worker`: this frame is on the call's exception too
             with self._lock:
                 # The caller may have left while `call` ran: read what it left behind.
                 abandoned = self._swap(_State.DONE) is _State.ABANDONED

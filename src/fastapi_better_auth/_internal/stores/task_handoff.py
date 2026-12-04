@@ -66,6 +66,10 @@ async def _captured(call: Callable[[], Awaitable[T]]) -> _Outcome[T]:
         return _Returned(await call())
     except Exception as exc:  # noqa: BLE001 - handed to the caller's task, which raises it
         return _Raised(exc)
+    finally:
+        # A store's call is a `partial` whose `repr` shows its parameters, the session token among
+        # them, and this frame is on the traceback of the exception the caller raises again.
+        del call
 
 
 class TaskHandoff:
@@ -98,15 +102,18 @@ class TaskHandoff:
 
         Its result is returned and its exception raised here, as if it had been awaited directly.
         """
-        task = asyncio.get_running_loop().create_task(_captured(call), name=TASK_NAME)
         try:
-            outcome = await asyncio.shield(task)
-        except asyncio.CancelledError:
-            self._abandon(task)
-            raise
-        if isinstance(outcome, _Raised):
-            raise outcome.error
-        return outcome.value
+            task = asyncio.get_running_loop().create_task(_captured(call), name=TASK_NAME)
+            try:
+                outcome = await asyncio.shield(task)
+            except asyncio.CancelledError:
+                self._abandon(task)
+                raise
+            if isinstance(outcome, _Raised):
+                raise outcome.error
+            return outcome.value
+        finally:
+            del call  # as `_captured`
 
     async def settled(self) -> None:
         """Wait until every abandoned call has ended.

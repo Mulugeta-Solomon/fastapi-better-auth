@@ -385,39 +385,52 @@ class RedisSessionStore:
             key = ""
 
     def _document(self, value: object, key: str) -> Mapping[str, Any] | None:
-        if not isinstance(value, (bytes, bytearray, str)):
-            # `safe_label` the type name (D2): it is the only interpolated part of any `unusable`
-            # reason, and a crafted `__name__` with a newline would forge a second log line.
-            unusable(SESSION_KEY, f"redis answered a {safe_label(type(value).__name__)}", key)
-            return None
-        # Count bytes, not characters (D1): a `decode_responses=True` client answers `str`, and a
-        # multibyte character is more than one byte on the wire the cap is about.
-        size = len(value.encode("utf-8")) if isinstance(value, str) else len(value)
-        if size > self._max_bytes:
-            unusable(SESSION_KEY, f"it is over the {self._max_bytes}-byte cap", key)
-            return None
         try:
-            parsed: object = json.loads(value)
-        except (json.JSONDecodeError, UnicodeDecodeError, ValueError, RecursionError):
-            # A few kilobytes of nesting exhausts json's recursive scanner well under the byte
-            # cap; a stack limit reached is a value this reader cannot read (D-183).
-            unusable(SESSION_KEY, "it is not JSON", key)
-            return None
-        if not isinstance(parsed, dict):
-            unusable(SESSION_KEY, "it is not a JSON object", key)
-            return None
-        return cast("Mapping[str, Any]", parsed)
+            if not isinstance(value, (bytes, bytearray, str)):
+                # `safe_label` the type name (D2): it is the only interpolated part of any
+                # `unusable` reason, and a crafted `__name__` with a newline would forge a second
+                # log line.
+                unusable(SESSION_KEY, f"redis answered a {safe_label(type(value).__name__)}", key)
+                return None
+            # Count bytes, not characters (D1): a `decode_responses=True` client answers `str`,
+            # and a multibyte character is more than one byte on the wire the cap is about.
+            size = len(value.encode("utf-8")) if isinstance(value, str) else len(value)
+            if size > self._max_bytes:
+                unusable(SESSION_KEY, f"it is over the {self._max_bytes}-byte cap", key)
+                return None
+            try:
+                parsed: object = json.loads(value)
+            except (json.JSONDecodeError, UnicodeDecodeError, ValueError, RecursionError):
+                # A few kilobytes of nesting exhausts json's recursive scanner well under the byte
+                # cap; a stack limit reached is a value this reader cannot read (D-183).
+                unusable(SESSION_KEY, "it is not JSON", key)
+                return None
+            if not isinstance(parsed, dict):
+                unusable(SESSION_KEY, "it is not a JSON object", key)
+                return None
+            return cast("Mapping[str, Any]", parsed)
+        finally:
+            # A warning a broken log filter raised propagates through here and through
+            # `fetch_session_by_token` (D-094): the key, the value and what it parsed to.
+            value = parsed = None
+            key = ""
 
     def _record(self, document: Mapping[str, Any], token: str, key: str) -> StoredSession | None:
         # The `{session, user}` promotion is the shared seam (session_document); the one check
         # that stays here is the store's own: does the value name the key it was found under.
         # Honouring a mismatch would authenticate whoever wrote that key.
-        record = parse_session_document(document, key)
-        if record is None:
-            return None
-        if not hmac.compare_digest(record.token.encode("utf-8"), token.encode("utf-8")):
-            unusable(
-                SESSION_KEY, "it names a different session than the key it was found under", key
-            )
-            return None
-        return record
+        try:
+            record = parse_session_document(document, key)
+            if record is None:
+                return None
+            if not hmac.compare_digest(record.token.encode("utf-8"), token.encode("utf-8")):
+                unusable(
+                    SESSION_KEY, "it names a different session than the key it was found under", key
+                )
+                return None
+            return record
+        finally:
+            # As `_document`.
+            document = {}
+            record = None
+            token = key = ""
