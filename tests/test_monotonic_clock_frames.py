@@ -29,16 +29,23 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
+import anyio
 import pytest
 from fastapi import HTTPException
 from starlette.requests import HTTPConnection
 
 import fastapi_better_auth
-from fastapi_better_auth import BetterAuth, CsrfDisabled, InvalidCredential, JwtVerifier
+from fastapi_better_auth import (
+    BetterAuth,
+    CsrfDisabled,
+    InvalidCredential,
+    JwtVerifier,
+    SessionError,
+)
 from fastapi_better_auth._internal.remote_verifier import RemoteVerifier
 from tests import remote_fixtures
 from tests.emit_frames import Looking, function_of, is_library, library_frames, walked, watching
-from tests.fakes import client, session_app
+from tests.fakes import client, resolver_of, session_app
 from tests.log_hygiene import capturing
 from tests.refusal_frames import holding
 from tests.test_refusal_clock_contained import (
@@ -164,8 +171,11 @@ class Scenario:
 
 
 NULL = json_reply(None)
-RATE_LIMITED = json_reply(None, status=429)
-UNAVAILABLE = json_reply(None, status=503)
+RATE_LIMITED = json_reply(remote_fixtures.document(), status=429)
+UNAVAILABLE = json_reply(remote_fixtures.document(), status=503)
+"""A 429 and a 503 may carry any body, so each carries a get-session answer naming the token: an
+answer that names nothing gives the walk nothing to find. Only `NULL` cannot name it, because
+`200 + null` is the one shape the negative cache remembers."""
 
 SCENARIOS = {
     # Upstream answers 200 + null and the verdict is remembered; the second request reads it.
@@ -178,7 +188,8 @@ SCENARIOS = {
     "remote_backoff.py:observe": Scenario((RATE_LIMITED,), requests=1),
     # The lazy probe met a 503 and stamped its attempt; the second request asks the window.
     "remote_verifier.py:_may_probe": Scenario((UNAVAILABLE,), requests=2, probed=False),
-    # The first request runs the lazy probe, which stamps its attempt first.
+    # The first request runs the lazy probe, which stamps its attempt before it sends anything,
+    # so upstream never answers and what it would have said cannot matter.
     "remote_verifier.py:_attempt_probe": Scenario((NULL,), requests=1, probed=False),
 }
 
@@ -414,5 +425,52 @@ def test_a_clock_that_raises_at_this_read_is_contained_and_leaves_nothing(
     assert not chained(logged), "the escaped exception carries a chain"
     assert held_in_frames(logged, [upstream]) == []
     assert walked(refusal, looking).held_in_library == ()
+    [at_emit] = [each for each in seen if each.message == LOGGED]
+    assert at_emit.held_in_library == ()
+
+
+LATCHED = "remote_backoff.py:latched"
+
+
+@pytest.mark.anyio
+async def test_a_clock_that_raises_in_latched_under_observe_leaves_the_429_in_no_frame(
+    records: list[logging.LogRecord],
+) -> None:
+    """The same read reached from `observe`: a 429 that raced past the gate meets the window
+    another 429 set, and `latched` reads the clock with `observe`'s frame below it.
+
+    Two requests pass the gate before either is answered, held at the transport until both are
+    there. The first 429 sets the window; the second asks `latched` from inside `observe`, and the
+    clock raises there. Driven through the resolver FastAPI awaits, so the two run at once.
+    """
+    clock = BreakingClock(LATCHED)
+    gate = anyio.Event()
+    upstream = remote_fixtures.RecordingTransport(RATE_LIMITED, gate=gate)
+    resolve = resolver_of(BetterAuth(verifiers=[built(upstream, clock, True)]).current_session())
+    connections = [remote_fixtures.with_cookie(), remote_fixtures.with_cookie()]
+    ignore: list[object] = [upstream, *connections]
+    refused: list[str] = []
+
+    async def request(connection: HTTPConnection) -> None:
+        try:
+            await resolve(connection)
+        except SessionError as exc:
+            refused.append(type(exc).__name__)
+
+    with watching(tuple(NEEDLES.values()), ignore=ignore) as seen:
+        async with anyio.create_task_group() as group:
+            for connection in connections:
+                group.start_soon(request, connection)
+            await anyio.wait_all_tasks_blocked()
+            gate.set()
+
+    assert upstream.calls == 2, "both requests were not past the gate before either was answered"
+    assert sorted(refused) == ["AuthServiceUnavailable", "InvalidCredential"]
+    assert clock.broke == [LATCHED]
+    assert escapes(records) == [(LOGGED, ClockBroke.__name__)]
+    logged = escaped(records)
+    assert library_frames(logged)[-2:] == ("remote_backoff.py:observe", LATCHED)
+    assert leaked_into(rendered(records), NEEDLES) == []
+    assert held_in_frames(logged, ignore) == []
     [at_emit] = [each for each in seen if each.message == LOGGED]
     assert at_emit.held_in_library == ()
