@@ -10,7 +10,15 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
-Nothing yet.
+### Documentation
+
+- `SECURITY.md` and [HTTP clients](docs/http-clients.md#proxies-and-the-environment) now say
+  exactly what the default HTTP client takes from its surroundings. It reads `ALL_PROXY` beside the
+  proxy variables already listed. On Windows and macOS, when no proxy variable is set, it uses the
+  system's proxy setting. A proxy from either source is used for a loopback `base_url` too, unless
+  `NO_PROXY` names that host, and an `http` call then reaches the proxy in clear text. `~/.netrc`
+  is off the list: no supported `httpx` or `httpx2` version reads it for the default client.
+  Nothing in the library changed.
 
 ## [0.8.1] - 2026-12-04
 

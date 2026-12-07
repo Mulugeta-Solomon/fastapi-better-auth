@@ -40,13 +40,25 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   allowlist are trusted as given. Nothing is ever read from the incoming request to decide who
   the auth server is (no `Host`, no `X-Forwarded-*`, no `request.url`).
 - **The process environment, through the HTTP client it builds.** When you do not inject a
-  client, the default `httpx`/`httpx2` client honours the standard environment: `HTTP_PROXY`,
-  `HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`/`SSL_CERT_DIR` and `~/.netrc`. Whoever can set those
-  can route or re-trust the JWKS fetch and Mode C's `get-session` call — the same party who can set
-  `BETTER_AUTH_URL`. If your process must not honour them, inject your own client:
+  client, the default `httpx`/`httpx2` client honours the standard environment: the proxy variables
+  (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and `SSL_CERT_FILE`/`SSL_CERT_DIR`. Whoever
+  can set those can route or re-trust the JWKS fetch and Mode C's `get-session` call — the same
+  party who can set `BETTER_AUTH_URL`. If your process must not honour them, inject your own client:
   `JwtVerifier(..., transport=HttpxTransport(client=httpx.AsyncClient(trust_env=False)))`, and the
   same for `RemoteVerifier`. An injected client with TLS verification disabled is likewise your
   explicit choice; the library does not inspect it.
+- **On Windows and macOS, the system's proxy setting, through the same client.** When no proxy
+  variable is set, the default client takes its proxy from the operating system's own setting, and
+  that setting's list of exceptions is not applied. On Windows the setting is per user, so any
+  program running as that user can change it. On other systems only the variables are read.
+- **A proxy is used for a loopback auth server too.** `http` is accepted only for a loopback
+  `base_url`, because that traffic is expected to stay on the machine. With a proxy it does not:
+  unless `NO_PROXY` names the host in your `base_url`, the default client sends the JWKS fetch and
+  Mode C's `get-session` call, which carries the caller's session credential, to the proxy in clear
+  text. The proxy can read the credential, and it can answer in the auth server's place. An
+  `https` origin is tunnelled: the proxy relays the encrypted connection, and the client still
+  checks the server's certificate. The injected client above (`trust_env=False`) takes a proxy
+  from neither the variables nor the system setting.
 - **An upstream `Set-Cookie` is never stored or replayed** (the client's cookie jar is disabled on
   construction, for owned and injected clients alike). It matters most in Mode C, whose transport
   talks to a server that sets session cookies: a jar that kept one would replay it on a later

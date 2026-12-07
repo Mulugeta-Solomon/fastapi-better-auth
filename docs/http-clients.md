@@ -36,9 +36,16 @@ own per-phase timeouts. The whole-exchange `timeout` deadline still applies.
 
 ## Proxies and the environment
 
-The default client honours the process environment the way `httpx` does — `HTTP_PROXY`,
-`HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`/`SSL_CERT_DIR` and `~/.netrc`. That is usually what a
-deployment behind an egress proxy or a private CA wants; if it is not, pass your own
+The default client honours the process environment the way `httpx` does: the proxy variables
+(`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and `SSL_CERT_FILE`/`SSL_CERT_DIR`. On
+Windows and macOS, when no proxy variable is set, it also takes the proxy from the operating
+system's own setting, without that setting's list of exceptions. That is usually what a deployment
+behind an egress proxy or a private CA wants; if it is not, pass your own
 `HttpxTransport(client=httpx.AsyncClient(trust_env=False))`. Either way the client never follows a
-redirect and never keeps a cookie. [SECURITY.md](../SECURITY.md) spells out what the library
-trusts.
+redirect and never keeps a cookie.
+
+A proxy is used for a loopback `base_url` too. If your auth server is on `http://localhost` or
+`http://127.0.0.1` and a proxy applies, name that host in `NO_PROXY`. Otherwise the key-set fetch
+and the `get-session` call go to the proxy in clear text. A proxy on another machine usually cannot
+reach your loopback address, so the calls fail; a proxy on the same machine relays them and can
+read them. [SECURITY.md](../SECURITY.md) spells out what the library trusts.
