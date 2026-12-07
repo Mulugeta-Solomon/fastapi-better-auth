@@ -26,6 +26,9 @@ import pytest
 from pydantic import field_validator
 
 from fastapi_better_auth import AmbiguousCredentials, InvalidCredential, User
+from fastapi_better_auth._internal.jwt_verifier import (
+    _session,  # pyright: ignore[reportPrivateUsage]
+)
 from tests.emit_frames import library_frames, watching
 from tests.log_hygiene import capturing
 from tests.refusal_frames import (
@@ -229,3 +232,61 @@ async def test_the_logged_traceback_holds_the_claims_only_in_pydantic_s_frame() 
         [PYDANTIC_VALIDATING]
     ]
     assert [each.held for each in seen if each.logged is not None] == [(PYDANTIC_VALIDATING,)]
+
+
+# ---------------------------------------------------------------- `_session`, called directly
+
+UNDATEABLE_EXP = 1e20
+"""A finite number no `datetime` holds. The verifier's lifetime ceiling keeps it out of a verified
+token, so only a direct call reaches `_expiry` with it."""
+
+OUT_OF_RANGE = (OSError, OverflowError, ValueError)
+"""What `datetime.fromtimestamp` raises for it: `OverflowError` on this Windows machine at 1e20,
+`OSError` nearer the edge, and the platform decides elsewhere."""
+
+
+def undateable_claims() -> dict[str, Any]:
+    return {**claims(exp=UNDATEABLE_EXP), **USER_FIELDS}
+
+
+class UnreadableId(dict[str, Any]):
+    """Claims whose read of `id` raises: the one way `_identified` can fail, called directly."""
+
+    def get(self, key: str, default: Any = None) -> Any:
+        if key == "id":
+            raise LookupError("the claims could not be read")
+        return super().get(key, default)
+
+
+class TestTheSessionBuild:
+    """`_session` turns verified claims into the session: `parse_user` first, as on `main`, then
+    `_expiry`. Whatever either raises, no library frame keeps the claims."""
+
+    def test_the_claims_carry_the_user(self) -> None:
+        assert carries_the_user(undateable_claims())
+        assert carries_the_user(UnreadableId(undateable_claims()))
+
+    def test_a_refused_payload_wins_over_an_expiry_no_date_holds(self) -> None:
+        with pytest.raises(InvalidCredential) as caught:
+            _session(undateable_claims(), Unparsable)
+
+        assert "payload rejected" in caught.value.reason
+        assert library_holders(caught.value) == []
+
+    def test_an_expiry_that_raises_leaves_the_user_in_no_frame(self) -> None:
+        with pytest.raises(OUT_OF_RANGE) as caught:
+            _session(undateable_claims(), User)
+
+        assert "jwt_verifier.py:_expiry" in library_frames(caught.value)
+        assert (library_holders(caught.value), outside_holders(caught.value)) == ([], [])
+
+    def test_claims_whose_read_raises_leave_the_user_in_no_frame(self) -> None:
+        """The fake's own `get` holds itself: the test's frame, outside, named."""
+        with pytest.raises(LookupError) as caught:
+            _session(UnreadableId(undateable_claims()), User)
+
+        assert "jwt_verifier.py:_identified" in library_frames(caught.value)
+        assert (library_holders(caught.value), outside_holders(caught.value)) == (
+            [],
+            ["test_refusal_frames_bearer.py:get.self"],
+        )
