@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import collections
 import functools
+import types
 import weakref
 from collections.abc import Callable, Generator, Iterator, Mapping
 from dataclasses import dataclass
@@ -552,6 +553,48 @@ class TestADictPropertyIsNeverRun:
         made.attribute = TOKEN
 
         assert reaches(made, TOKEN) is True
+
+
+class TestAnInstanceDictInAnyCLevelDescriptor:
+    """An instance dict is read whether its class stores it in a getset descriptor (a plain class,
+    a function) or in a member descriptor (`SimpleNamespace`), and a bound method gives up the
+    attributes of the function it wraps, as it did when `hasattr` forwarded to them."""
+
+    def test_a_simple_namespace_attribute_is_found(self) -> None:
+        made = types.SimpleNamespace(other="beside")
+        assert reaches(made, TOKEN) is False
+
+        made.kept = TOKEN
+
+        assert reaches(made, TOKEN) is True
+
+    def test_a_function_attribute_is_found(self) -> None:
+        """Already green before: a function's `__dict__` is a getset descriptor."""
+
+        def plain() -> None:
+            return None
+
+        assert reaches(plain, TOKEN) is False
+
+        plain.kept = TOKEN  # pyright: ignore[reportFunctionMemberAccess]
+
+        assert reaches(plain, TOKEN) is True
+
+    def test_a_bound_method_s_function_attribute_is_found(self) -> None:
+        class Plain:
+            def method(self) -> None:
+                return None
+
+        made = Plain()
+        assert reaches(made.method, TOKEN) is False
+
+        Plain.method.kept = TOKEN  # pyright: ignore[reportFunctionMemberAccess]
+
+        assert reaches(made.method, TOKEN) is True
+
+    def test_a_builtin_bound_method_gives_up_only_its_object(self) -> None:
+        assert reaches([TOKEN].append, TOKEN) is True
+        assert reaches([EMAIL].append, TOKEN) is False
 
 
 def _fixed_text(self: object) -> str:
