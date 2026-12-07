@@ -10,7 +10,10 @@ planted tree or planted text, so a green result means clean rather than blind:
   `newest` is no older than the default (a Dependabot bump there stays green);
 - `test.yml` runs exactly one leg per line, each handing Compose its own line's files;
 - the required check `e2e conformance + combined coverage` is a gate that fails unless every
-  leg passed, and every other required check name is still a job.
+  leg passed, and every other required check name is still a job;
+- the `e2e-floors` job runs the live tests once on the default line with the declared floors
+  installed (`uv lock --resolution lowest-direct`, then `uv sync --frozen`, never `--locked`),
+  and checks its backend line like a leg does.
 
 `test_backend_lines_dependabot.py` holds Dependabot to the same lines.
 """
@@ -524,6 +527,231 @@ def test_a_planted_leg_that_could_pass_without_its_check_or_tests_is_named(edit:
     assert edited != job, "the planted edit did not apply"
 
     assert leg_job_problems(edited) != []
+
+
+# --- the live tests at the declared floors ------------------------------------------------------
+
+
+FLOORS_JOB = "e2e-floors"
+FLOORS_LOCK = "uv lock --resolution lowest-direct"
+FLOORS_SYNC = "uv sync --frozen"
+FLOORS_TEST_STEP = "      - name: Conformance lane (declared floors, no coverage gate)\n"
+LOCK_STEP = (
+    "      - name: Resolve every direct dependency to its declared floor\n"
+    f"        run: {FLOORS_LOCK}\n"
+)
+SYNC_STEP = f"      - name: Sync (dev group)\n        run: {FLOORS_SYNC}\n"
+LIVE_MARKER = re.compile(r"(?<!\S)-m e2e(?!\S)")
+
+
+def floors_job(path: pathlib.Path = TEST) -> str:
+    found = jobs(path).get(FLOORS_JOB)
+    assert found is not None, f"{path.name} has no job {FLOORS_JOB!r}"
+    return found
+
+
+def floors_line_problems(script: Script, job: str) -> list[str]:
+    """Every way the job could run on another line, or as a leg of the matrix."""
+    default = script.DEFAULT_LINE.name
+    files = script.COMPOSE_PATH_SEPARATOR.join(script.discover_lines(ROOT)[default])
+    problems: list[str] = []
+    name = re.search(r"^    name: (.*)$", job, re.MULTILINE)
+    if name is None or name.group(1).strip() != f"e2e (declared floors, {default})":
+        problems.append(f"its name is not 'e2e (declared floors, {default})'")
+    if f"    env:\n      COMPOSE_FILE: {files}\n      BACKEND_LINE: {default}\n" not in job:
+        problems.append(f"does not run on the default line {default} with {files}")
+    if "strategy:" in job or "matrix." in job:
+        problems.append("is a matrix leg, not a job of its own")
+    return problems
+
+
+def floors_install_problems(job: str) -> list[str]:
+    """Every way the job could install the lockfile's versions, or run something but the live tests."""
+    blocks = [[block.strip() for block in run_blocks(step)] for step in steps(job)]
+    shell = [block for step in blocks for block in step]
+    problems: list[str] = []
+    if shell.count(FLOORS_LOCK) != 1:
+        problems.append(f"does not run {FLOORS_LOCK!r} exactly once")
+    if shell.count(FLOORS_SYNC) != 1:
+        problems.append(f"does not run {FLOORS_SYNC!r} exactly once")
+    locked = first_step(blocks, lambda block: block == FLOORS_LOCK)
+    synced = first_step(blocks, lambda block: block == FLOORS_SYNC)
+    tested = first_step(blocks, lambda block: "pytest" in block)
+    if not 0 <= locked < synced < tested:
+        problems.append("does not lock, then sync, then test")
+    problems += [
+        f"installs the lockfile's versions: {block!r}"
+        for block in shell
+        if re.search(r"(?<![\w-])--locked(?![\w-])", block)
+        or ("uv sync" in block and block != FLOORS_SYNC)
+    ]
+    runs = [block for block in shell if "pytest" in block]
+    if len(runs) != 1:
+        problems.append(f"expected one pytest run, found {runs}")
+    for run in runs:
+        if not run.startswith("uv run --frozen pytest"):
+            problems.append(f"the pytest run may re-lock: {run!r}")
+        if not LIVE_MARKER.search(run):
+            problems.append(f"the pytest run does not select the live marker: {run!r}")
+        if "--cov" in run:
+            problems.append(f"the pytest run gates coverage: {run!r}")
+    return problems
+
+
+def test_the_floors_job_is_a_job_of_its_own_on_the_default_line(script: Script) -> None:
+    job = floors_job()
+
+    assert floors_line_problems(script, job) == []
+    assert rendered_names(job) == [f"e2e (declared floors, {script.DEFAULT_LINE.name})"]
+    assert set(rendered_names(job)).isdisjoint(REQUIRED_CHECKS)
+    assert "    timeout-minutes: 25\n" in job
+    assert legs(job) == {}, "the floors job is not a leg of the matrix"
+    assert set(legs(e2e_job())) == set(script.discover_lines(ROOT)), "the matrix kept its legs"
+
+
+FLOORS_LINE_EDITS: list[tuple[Edit, str]] = [
+    (lambda job: job.replace("BACKEND_LINE: postgres-18", "BACKEND_LINE: postgres-17"), "default"),
+    (
+        lambda job: job.replace(
+            "COMPOSE_FILE: harness/docker-compose.yml\n",
+            "COMPOSE_FILE: harness/docker-compose.yml:harness/backends/newest/docker-compose.yml\n",
+        ),
+        "default",
+    ),
+    (lambda job: job.replace("(declared floors,", "(floors,"), "its name"),
+    (
+        insert_after(
+            "    timeout-minutes: 25\n", "    strategy:\n      matrix:\n        line: [a]\n"
+        ),
+        "matrix leg",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("edit", "expected"),
+    FLOORS_LINE_EDITS,
+    ids=["other-line", "other-files", "renamed", "matrix"],
+)
+def test_a_planted_floors_job_on_another_line_is_named(
+    script: Script, edit: Edit, expected: str
+) -> None:
+    job = floors_job()
+    edited = edit(job)
+    assert edited != job, "the planted edit did not apply"
+
+    assert any(expected in problem for problem in floors_line_problems(script, edited))
+
+
+def test_the_floors_job_checks_its_backend_line_like_a_leg_does() -> None:
+    assert leg_job_problems(floors_job()) == []
+
+
+FLOORS_LEG_EDITS: list[Edit] = [
+    *(LEG_EDITS[index] for index in (0, 1, 2, 3, 6, 8)),
+    insert_after(FLOORS_TEST_STEP, "        continue-on-error: true\n"),
+    insert_after(FLOORS_TEST_STEP, "        if: false\n"),
+    lambda job: job.replace("-q -rs\n", "-q -rs || true\n"),
+]
+
+
+@pytest.mark.parametrize(
+    "edit",
+    FLOORS_LEG_EDITS,
+    ids=[
+        "check-or-true",
+        "check-commented-out",
+        "check-if-false",
+        "check-may-fail",
+        "job-may-fail",
+        "up-with-f",
+        "tests-may-fail",
+        "tests-if-false",
+        "tests-or-true",
+    ],
+)
+def test_a_planted_floors_job_that_could_pass_without_its_check_or_tests_is_named(
+    edit: Edit,
+) -> None:
+    job = floors_job()
+    edited = edit(job)
+    assert edited != job, "the planted edit did not apply"
+
+    assert leg_job_problems(edited) != []
+
+
+def test_the_floors_job_installs_the_declared_floors_and_runs_the_live_tests() -> None:
+    assert floors_install_problems(floors_job()) == []
+
+
+def swap_lock_and_sync(job: str) -> str:
+    return job.replace(LOCK_STEP + SYNC_STEP, SYNC_STEP + LOCK_STEP)
+
+
+FLOORS_INSTALL_EDITS: list[tuple[Edit, str]] = [
+    (lambda job: job.replace(FLOORS_LOCK, "uv lock"), "exactly once"),
+    (lambda job: job.replace(LOCK_STEP, ""), "exactly once"),
+    (lambda job: job.replace(FLOORS_SYNC, "uv sync --locked"), "--locked"),
+    (lambda job: job.replace(FLOORS_SYNC, "uv sync"), "exactly once"),
+    (swap_lock_and_sync, "lock, then sync"),
+    (lambda job: job.replace("uv run --frozen pytest", "uv run pytest"), "re-lock"),
+    (lambda job: job.replace("uv run --frozen pytest", "uv run --locked pytest"), "--locked"),
+    (lambda job: job.replace("pytest -m e2e", "pytest"), "live marker"),
+    (lambda job: job.replace("pytest -m e2e", "pytest -m 'not e2e'"), "live marker"),
+    (lambda job: job.replace("-q -rs\n", "-q -rs --cov-fail-under=80\n"), "gates coverage"),
+    (
+        insert_after("    steps:\n", "      - name: Lock\n        run: uv sync --locked\n"),
+        "installs the lockfile",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("edit", "expected"),
+    FLOORS_INSTALL_EDITS,
+    ids=[
+        "lock-without-floors",
+        "lock-dropped",
+        "sync-locked",
+        "sync-unfrozen",
+        "lock-after-sync",
+        "test-without-frozen",
+        "test-locked",
+        "marker-dropped",
+        "marker-inverted",
+        "coverage-gate",
+        "extra-locked-sync",
+    ],
+)
+def test_a_planted_floors_job_that_installs_the_lockfile_or_skips_the_live_tests_is_named(
+    edit: Edit, expected: str
+) -> None:
+    job = floors_job()
+    edited = edit(job)
+    assert edited != job, "the planted edit did not apply"
+
+    problems = floors_install_problems(edited)
+    assert any(expected in problem for problem in problems), problems
+
+
+@pytest.mark.parametrize(
+    "rename",
+    [
+        lambda text: re.sub(r"^  e2e-floors:\n", "  e2e-floor:\n", text, flags=re.MULTILINE),
+        lambda text: re.sub(
+            r"^  e2e-floors:\n.*?(?=^  e2e-gate:\n)", "", text, flags=re.MULTILINE | re.DOTALL
+        ),
+    ],
+    ids=["renamed", "removed"],
+)
+def test_a_workflow_that_lost_the_floors_job_is_named(tmp_path: pathlib.Path, rename: Edit) -> None:
+    text = TEST.read_text(encoding="utf-8")
+    planted = tmp_path / "test.yml"
+    planted.write_text(rename(text), encoding="utf-8")
+    assert planted.read_text(encoding="utf-8") != text, "the planted edit did not apply"
+
+    with pytest.raises(AssertionError, match="has no job 'e2e-floors'"):
+        floors_job(planted)
 
 
 # --- the required check is a gate ---------------------------------------------------------------
