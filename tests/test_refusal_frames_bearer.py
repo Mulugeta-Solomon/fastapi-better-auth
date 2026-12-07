@@ -159,10 +159,36 @@ CLAIMED: dict[str, Claimed] = {
 
 NO_USER = {"malformed": "two segments are not a token, so there are no claims to carry a user"}
 
+_AT_THE_DECODE = (
+    "refused at or before the decode, so no library frame has bound the claims: a guard against"
+    " a change that would decode or read them earlier, not a proof of any drop"
+)
+
+GUARDS = {
+    "malformed": _AT_THE_DECODE,
+    "unknown kid, unreachable key set": _AT_THE_DECODE,
+    "bad signature": _AT_THE_DECODE,
+    "expired": _AT_THE_DECODE,
+}
+"""The rows kept as guards and counted in no tally of rows that prove a drop. Nothing short of
+reordering the verifier gives one a reason to fail: PyJWT decodes an expired token's claims in
+its own frames, which are outside."""
+
+PROOFS = {
+    "sub identifies nobody": "`_check_subject` and `verify` drop the claims",
+    "nbf is not a number": "`_check_not_before` and `verify` drop the claims",
+    "a lifetime over the ceiling": "`_check_lifetime` and `verify` drop the claims",
+    "a user the model cannot parse": "`parse_user`, `_session` and `verify` drop the claims",
+}
+"""The rows that refuse once the claims are bound in this library's frames."""
+
 
 class TestBearerRefusalsHoldNoUser:
     """In bearer mode the claims are the user half: inside the token they are the credential's,
     which its own scrub removes; decoded, they are this library's to drop."""
+
+    def test_every_row_is_a_guard_or_a_proof(self) -> None:
+        assert sorted([*GUARDS, *PROOFS]) == sorted(CLAIMED)
 
     @pytest.mark.parametrize("label", list(CLAIMED))
     def test_every_row_carries_the_user_or_says_why_not(self, label: str) -> None:
