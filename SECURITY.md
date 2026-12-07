@@ -47,18 +47,30 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   `JwtVerifier(..., transport=HttpxTransport(client=httpx.AsyncClient(trust_env=False)))`, and the
   same for `RemoteVerifier`. An injected client with TLS verification disabled is likewise your
   explicit choice; the library does not inspect it.
+- **`SSLKEYLOGFILE`, which `trust_env=False` does not always stop.** The variable makes a TLS
+  client write its session keys to the named file; with them, a recording of the connection can be
+  read. Which switch stops the client reading it depends on the client: `trust_env=False` does on
+  `httpx` 0.27 and on `httpx2`, and starting Python with `-E` or `-I` does on `httpx` 0.29, where
+  Python's own `ssl` module reads it. If the file must never be written, keep the variable out of
+  the process's environment.
+- **The certificate store the client checks against.** `httpx` checks the auth server's
+  certificate against the `certifi` bundle installed beside it. `httpx2` checks it against the
+  operating system's certificate store, so a certificate authority added to that store is trusted
+  too. `trust_env=False` changes neither: pass a client built with your own `verify=` to choose.
 - **On Windows and macOS, the system's proxy setting, through the same client.** When no proxy
-  variable is set, the default client takes its proxy from the operating system's own setting, and
-  that setting's list of exceptions is not applied. On Windows the setting is per user, so any
-  program running as that user can change it. On other systems only the variables are read.
+  variable at all is set (any `*_PROXY`, `NO_PROXY` included), the default client takes its proxy
+  from the operating system's own setting. Do not rely on that setting's list of exceptions: on
+  Windows it is not applied. On Windows the setting is per user, so any program running as that
+  user can change it. On other systems only the variables are read.
 - **A proxy is used for a loopback auth server too.** `http` is accepted only for a loopback
   `base_url`, because that traffic is expected to stay on the machine. With a proxy it does not:
-  unless `NO_PROXY` names the host in your `base_url`, the default client sends the JWKS fetch and
-  Mode C's `get-session` call, which carries the caller's session credential, to the proxy in clear
-  text. The proxy can read the credential, and it can answer in the auth server's place. An
-  `https` origin is tunnelled: the proxy relays the encrypted connection, and the client still
-  checks the server's certificate. The injected client above (`trust_env=False`) takes a proxy
-  from neither the variables nor the system setting.
+  unless `NO_PROXY` names the host exactly as your `base_url` writes it (`localhost` does not cover
+  `127.0.0.1`, and `httpx` does not match a range such as `127.0.0.0/8`), the default client sends
+  the JWKS fetch and Mode C's `get-session` call, which carries the caller's session credential,
+  to the proxy in clear text. The proxy can read the credential, and it can answer in the auth
+  server's place. An `https` origin is tunnelled: the proxy relays the encrypted connection, and
+  the client still checks the server's certificate. The injected client above
+  (`trust_env=False`) takes a proxy from neither the variables nor the system setting.
 - **An upstream `Set-Cookie` is never stored or replayed** (the client's cookie jar is disabled on
   construction, for owned and injected clients alike). It matters most in Mode C, whose transport
   talks to a server that sets session cookies: a jar that kept one would replay it on a later

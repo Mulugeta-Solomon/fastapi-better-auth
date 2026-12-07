@@ -240,7 +240,7 @@ Every parameter is keyword-only. An unusable value is a `ConfigurationError` at 
 
 | Name | Default | Meaning |
 |---|---|---|
-| `base_url` | required | The Better Auth server's origin. `http` is accepted only for a loopback host. |
+| `base_url` | required | The Better Auth server's origin. `http` is accepted only for a loopback host; a proxy applies to it too, see [Proxies and the environment](http-clients.md#proxies-and-the-environment). |
 | `csrf` | required | The CSRF policy. There is no default. See [CSRF](csrf.md). |
 | `transport` | `None` | The HTTP client. `None` builds an `HttpxTransport` at construction, which needs the `[httpx]` extra. See [HTTP clients](http-clients.md). |
 | `secret` | `None` | A `SharedSecret` for the local signature check. Recommended; see [Configure the secret](#configure-the-secret). |

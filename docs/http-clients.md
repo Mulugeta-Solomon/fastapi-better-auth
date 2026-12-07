@@ -38,14 +38,19 @@ own per-phase timeouts. The whole-exchange `timeout` deadline still applies.
 
 The default client honours the process environment the way `httpx` does: the proxy variables
 (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and `SSL_CERT_FILE`/`SSL_CERT_DIR`. On
-Windows and macOS, when no proxy variable is set, it also takes the proxy from the operating
-system's own setting, without that setting's list of exceptions. That is usually what a deployment
-behind an egress proxy or a private CA wants; if it is not, pass your own
+Windows and macOS, when no proxy variable at all is set, it also takes the proxy from the operating
+system's own setting; do not rely on that setting's list of exceptions. That is usually what a
+deployment behind an egress proxy or a private CA wants; if it is not, pass your own
 `HttpxTransport(client=httpx.AsyncClient(trust_env=False))`. Either way the client never follows a
 redirect and never keeps a cookie.
 
+`trust_env=False` does not cover everything. `httpx2` checks certificates against the operating
+system's certificate store, where `httpx` uses the `certifi` bundle, and on `httpx` 0.29 Python
+itself honours `SSLKEYLOGFILE`. [SECURITY.md](../SECURITY.md) spells out both.
+
 A proxy is used for a loopback `base_url` too. If your auth server is on `http://localhost` or
-`http://127.0.0.1` and a proxy applies, name that host in `NO_PROXY`. Otherwise the key-set fetch
-and the `get-session` call go to the proxy in clear text. A proxy on another machine usually cannot
-reach your loopback address, so the calls fail; a proxy on the same machine relays them and can
-read them. [SECURITY.md](../SECURITY.md) spells out what the library trusts.
+`http://127.0.0.1` and a proxy applies, name that host in `NO_PROXY` exactly as `base_url` writes
+it: `localhost` does not cover `127.0.0.1`, and `httpx` does not match a range such as
+`127.0.0.0/8`. Otherwise the key-set fetch and the `get-session` call go to the proxy in clear
+text. A proxy on another machine sends them to its own loopback address, where they fail or reach
+whatever listens there; a proxy on the same machine relays them and can read them.
