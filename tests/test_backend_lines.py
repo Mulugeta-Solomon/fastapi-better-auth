@@ -10,7 +10,10 @@ planted tree or planted text, so a green result means clean rather than blind:
   `newest` is no older than the default (a Dependabot bump there stays green);
 - `test.yml` runs exactly one leg per line, each handing Compose its own line's files;
 - the required check `e2e conformance + combined coverage` is a gate that fails unless every
-  leg passed, and every other required check name is still a job.
+  leg and the `e2e-floors` job passed, and every other required check name is still a job;
+- the `e2e-floors` job runs the live tests once on the default line with the declared floors
+  installed (`uv lock --resolution lowest-direct`, then `uv sync --frozen`, never `--locked`),
+  and checks its backend line like a leg does.
 
 `test_backend_lines_dependabot.py` holds Dependabot to the same lines.
 """
@@ -51,7 +54,6 @@ REQUIRED_CHECKS = (
     GATE_NAME,
 )
 """The names the ruleset on `main` requires, exactly. The ruleset will not change with this file."""
-GATE_CONDITION = 'if [ "$E2E_RESULT" != "success" ]; then'
 
 
 class LineLike(Protocol):
@@ -526,6 +528,384 @@ def test_a_planted_leg_that_could_pass_without_its_check_or_tests_is_named(edit:
     assert leg_job_problems(edited) != []
 
 
+# --- the live tests at the declared floors ------------------------------------------------------
+
+
+FLOORS_JOB = "e2e-floors"
+FLOORS_LOCK = "uv lock --resolution lowest-direct"
+FLOORS_SYNC = "uv sync --frozen"
+FLOORS_TEST_STEP = "      - name: Conformance lane (declared floors, no coverage gate)\n"
+LOCK_STEP = (
+    "      - name: Resolve every direct dependency to its declared floor\n"
+    f"        run: {FLOORS_LOCK}\n"
+)
+SYNC_STEP = f"      - name: Sync (dev group)\n        run: {FLOORS_SYNC}\n"
+LIVE_MARKER = re.compile(r"(?<!\S)-m e2e(?!\S)")
+
+
+def floors_job(path: pathlib.Path = TEST) -> str:
+    found = jobs(path).get(FLOORS_JOB)
+    assert found is not None, f"{path.name} has no job {FLOORS_JOB!r}"
+    return found
+
+
+def floors_line_problems(script: Script, job: str) -> list[str]:
+    """Every way the job could run on another line, or as a leg of the matrix."""
+    default = script.DEFAULT_LINE.name
+    files = script.COMPOSE_PATH_SEPARATOR.join(script.discover_lines(ROOT)[default])
+    problems: list[str] = []
+    name = re.search(r"^    name: (.*)$", job, re.MULTILINE)
+    if name is None or name.group(1).strip() != f"e2e (declared floors, {default})":
+        problems.append(f"its name is not 'e2e (declared floors, {default})'")
+    if f"    env:\n      COMPOSE_FILE: {files}\n      BACKEND_LINE: {default}\n" not in job:
+        problems.append(f"does not run on the default line {default} with {files}")
+    if "strategy:" in job or "matrix." in job:
+        problems.append("is a matrix leg, not a job of its own")
+    if re.search(r"^    if: ", job, re.MULTILINE):
+        problems.append("has a job-level if: a skipped job is not a floors run")
+    return problems
+
+
+def floors_install_problems(job: str) -> list[str]:
+    """Every way the job could install the lockfile's versions, or run something but the live tests."""
+    blocks = [[block.strip() for block in run_blocks(step)] for step in steps(job)]
+    shell = [block for step in blocks for block in step]
+    problems: list[str] = []
+    if shell.count(FLOORS_LOCK) != 1:
+        problems.append(f"does not run {FLOORS_LOCK!r} exactly once")
+    if shell.count(FLOORS_SYNC) != 1:
+        problems.append(f"does not run {FLOORS_SYNC!r} exactly once")
+    locked = first_step(blocks, lambda block: block == FLOORS_LOCK)
+    synced = first_step(blocks, lambda block: block == FLOORS_SYNC)
+    tested = first_step(blocks, lambda block: "pytest" in block)
+    if not 0 <= locked < synced < tested:
+        problems.append("does not lock, then sync, then test")
+    problems += [
+        f"installs the lockfile's versions: {block!r}"
+        for block in shell
+        if re.search(r"(?<![\w-])--locked(?![\w-])", block)
+        or ("uv sync" in block and block != FLOORS_SYNC)
+    ]
+    runs = [block for block in shell if "pytest" in block]
+    if len(runs) != 1:
+        problems.append(f"expected one pytest run, found {runs}")
+    for run in runs:
+        if not run.startswith("uv run --frozen pytest"):
+            problems.append(f"the pytest run may re-lock: {run!r}")
+        if not LIVE_MARKER.search(run):
+            problems.append(f"the pytest run does not select the live marker: {run!r}")
+        if "--cov" in run:
+            problems.append(f"the pytest run gates coverage: {run!r}")
+    return problems
+
+
+def test_the_floors_job_is_a_job_of_its_own_on_the_default_line(script: Script) -> None:
+    job = floors_job()
+
+    assert floors_line_problems(script, job) == []
+    assert rendered_names(job) == [f"e2e (declared floors, {script.DEFAULT_LINE.name})"]
+    assert set(rendered_names(job)).isdisjoint(REQUIRED_CHECKS)
+    assert "    timeout-minutes: 25\n" in job
+    assert legs(job) == {}, "the floors job is not a leg of the matrix"
+    assert set(legs(e2e_job())) == set(script.discover_lines(ROOT)), "the matrix kept its legs"
+
+
+FLOORS_LINE_EDITS: list[tuple[Edit, str]] = [
+    (lambda job: job.replace("BACKEND_LINE: postgres-18", "BACKEND_LINE: postgres-17"), "default"),
+    (
+        lambda job: job.replace(
+            "COMPOSE_FILE: harness/docker-compose.yml\n",
+            "COMPOSE_FILE: harness/docker-compose.yml:harness/backends/newest/docker-compose.yml\n",
+        ),
+        "default",
+    ),
+    (lambda job: job.replace("(declared floors,", "(floors,"), "its name"),
+    (
+        insert_after("    timeout-minutes: 25\n", "    if: github.event_name == 'push'\n"),
+        "job-level if",
+    ),
+    (
+        insert_after(
+            "    timeout-minutes: 25\n", "    strategy:\n      matrix:\n        line: [a]\n"
+        ),
+        "matrix leg",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("edit", "expected"),
+    FLOORS_LINE_EDITS,
+    ids=["other-line", "other-files", "renamed", "job-level-if", "matrix"],
+)
+def test_a_planted_floors_job_on_another_line_is_named(
+    script: Script, edit: Edit, expected: str
+) -> None:
+    job = floors_job()
+    edited = edit(job)
+    assert edited != job, "the planted edit did not apply"
+
+    assert any(expected in problem for problem in floors_line_problems(script, edited))
+
+
+def test_the_floors_job_checks_its_backend_line_like_a_leg_does() -> None:
+    assert leg_job_problems(floors_job()) == []
+
+
+FLOORS_LEG_EDITS: list[Edit] = [
+    *(LEG_EDITS[index] for index in (0, 1, 2, 3, 6, 8)),
+    insert_after(FLOORS_TEST_STEP, "        continue-on-error: true\n"),
+    insert_after(FLOORS_TEST_STEP, "        if: false\n"),
+    lambda job: job.replace("-q -rs\n", "-q -rs || true\n"),
+]
+
+
+@pytest.mark.parametrize(
+    "edit",
+    FLOORS_LEG_EDITS,
+    ids=[
+        "check-or-true",
+        "check-commented-out",
+        "check-if-false",
+        "check-may-fail",
+        "job-may-fail",
+        "up-with-f",
+        "tests-may-fail",
+        "tests-if-false",
+        "tests-or-true",
+    ],
+)
+def test_a_planted_floors_job_that_could_pass_without_its_check_or_tests_is_named(
+    edit: Edit,
+) -> None:
+    job = floors_job()
+    edited = edit(job)
+    assert edited != job, "the planted edit did not apply"
+
+    assert leg_job_problems(edited) != []
+
+
+def test_the_floors_job_installs_the_declared_floors_and_runs_the_live_tests() -> None:
+    assert floors_install_problems(floors_job()) == []
+
+
+def swap_lock_and_sync(job: str) -> str:
+    return job.replace(LOCK_STEP + SYNC_STEP, SYNC_STEP + LOCK_STEP)
+
+
+FLOORS_INSTALL_EDITS: list[tuple[Edit, str]] = [
+    (lambda job: job.replace(FLOORS_LOCK, "uv lock"), "exactly once"),
+    (lambda job: job.replace(LOCK_STEP, ""), "exactly once"),
+    (lambda job: job.replace(FLOORS_SYNC, "uv sync --locked"), "--locked"),
+    (lambda job: job.replace(FLOORS_SYNC, "uv sync"), "exactly once"),
+    (swap_lock_and_sync, "lock, then sync"),
+    (lambda job: job.replace("uv run --frozen pytest", "uv run pytest"), "re-lock"),
+    (lambda job: job.replace("uv run --frozen pytest", "uv run --locked pytest"), "--locked"),
+    (lambda job: job.replace("pytest -m e2e", "pytest"), "live marker"),
+    (lambda job: job.replace("pytest -m e2e", "pytest -m 'not e2e'"), "live marker"),
+    (lambda job: job.replace("-q -rs\n", "-q -rs --cov-fail-under=80\n"), "gates coverage"),
+    (
+        insert_after("    steps:\n", "      - name: Lock\n        run: uv sync --locked\n"),
+        "installs the lockfile",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("edit", "expected"),
+    FLOORS_INSTALL_EDITS,
+    ids=[
+        "lock-without-floors",
+        "lock-dropped",
+        "sync-locked",
+        "sync-unfrozen",
+        "lock-after-sync",
+        "test-without-frozen",
+        "test-locked",
+        "marker-dropped",
+        "marker-inverted",
+        "coverage-gate",
+        "extra-locked-sync",
+    ],
+)
+def test_a_planted_floors_job_that_installs_the_lockfile_or_skips_the_live_tests_is_named(
+    edit: Edit, expected: str
+) -> None:
+    job = floors_job()
+    edited = edit(job)
+    assert edited != job, "the planted edit did not apply"
+
+    problems = floors_install_problems(edited)
+    assert any(expected in problem for problem in problems), problems
+
+
+FLOORS_JOB_EDITS: list[Edit] = [
+    lambda text: re.sub(r"^  e2e-floors:\n", "  e2e-floor:\n", text, flags=re.MULTILINE),
+    lambda text: re.sub(
+        r"^  e2e-floors:\n.*?(?=^  e2e-gate:\n)", "", text, flags=re.MULTILINE | re.DOTALL
+    ),
+]
+
+
+@pytest.mark.parametrize("rename", FLOORS_JOB_EDITS, ids=["renamed", "removed"])
+def test_a_workflow_that_lost_the_floors_job_is_named(tmp_path: pathlib.Path, rename: Edit) -> None:
+    text = TEST.read_text(encoding="utf-8")
+    planted = tmp_path / "test.yml"
+    planted.write_text(rename(text), encoding="utf-8")
+    assert planted.read_text(encoding="utf-8") != text, "the planted edit did not apply"
+
+    with pytest.raises(AssertionError, match="has no job 'e2e-floors'"):
+        floors_job(planted)
+
+
+FLOORS_JOBS = ("floors", FLOORS_JOB)
+"""Both lanes that install the declared floors: the unit lane and the live one."""
+FLOORS_CHECK_COMMAND = "uv run --frozen python .github/scripts/declared_floors.py"
+FLOORS_CHECK_STEP = (
+    f"      - name: Check the declared floors were installed\n        run: {FLOORS_CHECK_COMMAND}\n"
+)
+"""The step whole: a condition, an `env:` or a `|| true` on it changes this text."""
+FLOORS_PYTHON = '"3.10"'
+
+
+def floors_jobs() -> dict[str, str]:
+    return {name: jobs(TEST)[name] for name in FLOORS_JOBS}
+
+
+def floors_check_problems(job: str) -> list[str]:
+    """Every way a floors job could run its tests on versions nobody compared with the floors."""
+    blocks = [[block.strip() for block in run_blocks(step)] for step in steps(job)]
+    problems: list[str] = []
+    if steps(job).count(FLOORS_CHECK_STEP) != 1:
+        problems.append(f"does not run {FLOORS_CHECK_COMMAND!r} as one step, word for word")
+    synced = first_step(blocks, lambda block: block == FLOORS_SYNC)
+    checked = first_step(blocks, lambda block: block == FLOORS_CHECK_COMMAND)
+    tested = first_step(blocks, lambda block: "pytest" in block)
+    if not 0 <= synced < checked < tested:
+        problems.append("does not check the floors after the sync and before the tests")
+    if "continue-on-error" in job:
+        problems.append("the job or a step may fail without failing the lane")
+    return problems
+
+
+def floors_python_problems(job: str) -> list[str]:
+    found = re.findall(r"^          python-version: (.*)$", job, re.MULTILINE)
+    if found != [FLOORS_PYTHON]:
+        return [f"python-version is {found}, expected [{FLOORS_PYTHON}]"]
+    return []
+
+
+@pytest.mark.parametrize("name", FLOORS_JOBS)
+def test_each_floors_job_checks_what_was_installed_and_runs_on_python_3_10(name: str) -> None:
+    job = floors_jobs()[name]
+
+    assert floors_check_problems(job) == []
+    assert floors_python_problems(job) == []
+
+
+def drop_check(job: str) -> str:
+    return job.replace(FLOORS_CHECK_STEP, "")
+
+
+def check_after_the_tests(job: str) -> str:
+    without = drop_check(job)
+    tests = next(step for step in steps(without) if "pytest" in step)
+    return without.replace(tests, tests + FLOORS_CHECK_STEP, 1)
+
+
+def check_before_the_sync(job: str) -> str:
+    return drop_check(job).replace(SYNC_STEP, FLOORS_CHECK_STEP + SYNC_STEP, 1)
+
+
+FLOORS_CHECK_EDITS: list[tuple[Edit, str]] = [
+    (drop_check, "word for word"),
+    (check_after_the_tests, "after the sync and before the tests"),
+    (check_before_the_sync, "after the sync and before the tests"),
+    (
+        lambda job: job.replace(FLOORS_CHECK_COMMAND, f"{FLOORS_CHECK_COMMAND} || true"),
+        "word for word",
+    ),
+    (
+        lambda job: job.replace(FLOORS_CHECK_COMMAND, f"true\n        # {FLOORS_CHECK_COMMAND}"),
+        "word for word",
+    ),
+    (
+        insert_after(FLOORS_CHECK_STEP, "        continue-on-error: true\n"),
+        "word for word",
+    ),
+    (
+        insert_after(
+            "      - name: Check the declared floors were installed\n", "        if: false\n"
+        ),
+        "word for word",
+    ),
+    (
+        insert_after(
+            FLOORS_CHECK_STEP.splitlines(keepends=True)[1], "        env:\n          X: y\n"
+        ),
+        "word for word",
+    ),
+    (
+        lambda job: job.replace(FLOORS_CHECK_COMMAND, "python3 .github/scripts/declared_floors.py"),
+        "word for word",
+    ),
+    (
+        lambda job: job.replace(
+            "    timeout-minutes:", "    continue-on-error: true\n    timeout-minutes:", 1
+        ),
+        "fail without failing",
+    ),
+]
+
+
+@pytest.mark.parametrize("name", FLOORS_JOBS)
+@pytest.mark.parametrize(
+    ("edit", "expected"),
+    FLOORS_CHECK_EDITS,
+    ids=[
+        "dropped",
+        "after-the-tests",
+        "before-the-sync",
+        "or-true",
+        "commented-out",
+        "step-may-fail",
+        "step-if-false",
+        "step-env",
+        "unlocked-interpreter",
+        "job-may-fail",
+    ],
+)
+def test_a_planted_floors_job_that_skips_the_floors_check_is_named(
+    name: str, edit: Edit, expected: str
+) -> None:
+    job = floors_jobs()[name]
+    edited = edit(job)
+    assert edited != job, "the planted edit did not apply"
+
+    problems = floors_check_problems(edited)
+    assert any(expected in problem for problem in problems), problems
+
+
+FLOORS_PYTHON_EDITS: list[Edit] = [
+    lambda job: job.replace('python-version: "3.10"', 'python-version: "3.13"'),
+    lambda job: job.replace('python-version: "3.10"', "python-version: 3.10"),
+    lambda job: job.replace('          python-version: "3.10"\n', ""),
+    lambda job: job.replace('python-version: "3.10"', "python-version: ${{ matrix.python }}"),
+]
+
+
+@pytest.mark.parametrize("name", FLOORS_JOBS)
+@pytest.mark.parametrize(
+    "edit", FLOORS_PYTHON_EDITS, ids=["python-3.13", "unquoted", "no-python", "from-a-matrix"]
+)
+def test_a_planted_floors_job_on_another_python_is_named(name: str, edit: Edit) -> None:
+    job = floors_jobs()[name]
+    edited = edit(job)
+    assert edited != job, "the planted edit did not apply"
+
+    assert floors_python_problems(edited) != []
+
+
 # --- the required check is a gate ---------------------------------------------------------------
 
 
@@ -574,25 +954,39 @@ def gate() -> str:
     return found[0]
 
 
-def gate_problems(job: str) -> list[str]:
-    """Every way the gate could report success while a leg did not pass."""
+GATE_RESULTS = (("E2E_RESULT", MATRIX_JOB), ("E2E_FLOORS_RESULT", FLOORS_JOB))
+"""Each result the gate reads: the variable it lands in, and the job it comes from."""
+
+
+def result_problems(variable: str, needed: str, job: str, script: Sequence[str]) -> list[str]:
+    """Every way the gate could ignore, or pass on, the result of one job it needs."""
     problems: list[str] = []
-    if not re.search(rf"^    needs: \[?{MATRIX_JOB}\]?$", job, re.MULTILINE):
-        problems.append(f"does not need {MATRIX_JOB}")
+    if f"{variable}: ${{{{ needs.{needed}.result }}}}\n" not in job:
+        problems.append(f"does not read needs.{needed}.result")
+    condition = f'if [ "${variable}" != "success" ]; then'
+    if condition not in script:
+        return [*problems, f"does not test {variable} against success"]
+    after = script[script.index(condition) + 1 :]
+    if "exit 1" not in after or "fi" not in after or after.index("exit 1") > after.index("fi"):
+        problems.append(f"does not exit 1 when {variable} is not success")
+    return problems
+
+
+def gate_problems(job: str) -> list[str]:
+    """Every way the gate could report success while a leg, or the floors job, did not pass."""
+    problems: list[str] = []
+    needs = re.search(r"^    needs: \[(.*)\]$", job, re.MULTILINE)
+    listed: set[str] = {part.strip() for part in needs.group(1).split(",")} if needs else set()
+    if listed != {MATRIX_JOB, FLOORS_JOB}:
+        problems.append(f"does not need exactly {MATRIX_JOB} and {FLOORS_JOB}: {sorted(listed)}")
     if not re.search(r"^    if: always\(\)$", job, re.MULTILINE):
         problems.append("does not run with if: always()")
     if "continue-on-error" in job:
         problems.append("may fail without failing")
-    if f"E2E_RESULT: ${{{{ needs.{MATRIX_JOB}.result }}}}\n" not in job:
-        problems.append(f"does not read needs.{MATRIX_JOB}.result")
     blocks = [block for step in steps(job) for block in run_blocks(step)]
     script = [line.strip() for block in blocks for line in block.splitlines() if line.strip()]
-    if GATE_CONDITION not in script:
-        problems.append("does not test the result against success")
-    else:
-        after = script[script.index(GATE_CONDITION) + 1 :]
-        if "exit 1" not in after or after.index("exit 1") > after.index("fi"):
-            problems.append("does not exit 1 when the result is not success")
+    for variable, needed in GATE_RESULTS:
+        problems += result_problems(variable, needed, job, script)
     if [line for line in script if "exit" in line and line != "exit 1"]:
         problems.append("exits some other way")
     if "".join(steps(job)).rstrip("\n") != GATE_STEPS:
@@ -600,16 +994,27 @@ def gate_problems(job: str) -> list[str]:
     return problems
 
 
-GATE_STEPS = """      - name: Every backend line passed
+GATE_STEP_NAME = "      - name: Every backend line and the floors job passed\n"
+GATE_STEPS = """      - name: Every backend line and the floors job passed
         env:
           E2E_RESULT: ${{ needs.e2e.result }}
+          E2E_FLOORS_RESULT: ${{ needs.e2e-floors.result }}
         run: |
           echo "the e2e matrix job's result: $E2E_RESULT"
+          echo "the e2e-floors job's result: $E2E_FLOORS_RESULT"
           if [ "$E2E_RESULT" != "success" ]; then
             echo "::error::an e2e leg did not pass (result: $E2E_RESULT)"
             exit 1
+          fi
+          if [ "$E2E_FLOORS_RESULT" != "success" ]; then
+            echo "::error::the e2e-floors job did not pass (result: $E2E_FLOORS_RESULT)"
+            exit 1
           fi"""
 """The gate's one step, whole: any condition, overwrite or extra step changes this text."""
+FLOORS_CHECK = """          if [ "$E2E_FLOORS_RESULT" != "success" ]; then
+            echo "::error::the e2e-floors job did not pass (result: $E2E_FLOORS_RESULT)"
+            exit 1
+          fi"""
 
 
 def test_the_required_check_fails_unless_every_leg_passed() -> None:
@@ -625,21 +1030,61 @@ def test_the_required_check_fails_unless_every_leg_passed() -> None:
 GATE_EDITS: list[tuple[Edit, str]] = [
     (lambda job: job.replace("    if: always()\n", ""), "does not run with if: always()"),
     (lambda job: job.replace("    if: always()\n", "    if: success()\n"), "always()"),
-    (lambda job: job.replace(f"    needs: {MATRIX_JOB}\n", "    needs: unit\n"), "need"),
+    (
+        lambda job: job.replace(f"    needs: [{MATRIX_JOB}, {FLOORS_JOB}]\n", "    needs: unit\n"),
+        "need",
+    ),
+    (
+        lambda job: job.replace(
+            f"    needs: [{MATRIX_JOB}, {FLOORS_JOB}]\n", f"    needs: {MATRIX_JOB}\n"
+        ),
+        "does not need exactly",
+    ),
+    (
+        lambda job: job.replace(
+            f"    needs: [{MATRIX_JOB}, {FLOORS_JOB}]\n", f"    needs: [{FLOORS_JOB}]\n"
+        ),
+        "does not need exactly",
+    ),
     (lambda job: job.replace('!= "success"', '= "failure"'), "against success"),
+    (
+        lambda job: job.replace(
+            '"$E2E_FLOORS_RESULT" != "success"', '"$E2E_FLOORS_RESULT" = "failure"'
+        ),
+        "E2E_FLOORS_RESULT against success",
+    ),
+    (lambda job: job.replace(FLOORS_CHECK, ""), "E2E_FLOORS_RESULT against success"),
+    (
+        lambda job: job.replace(
+            'floors job did not pass (result: $E2E_FLOORS_RESULT)"\n            exit 1',
+            'floors job did not pass (result: $E2E_FLOORS_RESULT)"\n            exit 0',
+        ),
+        "does not exit 1 when E2E_FLOORS_RESULT",
+    ),
     (lambda job: job.replace("exit 1", "exit 0"), "exit"),
     (lambda job: job.replace("needs.e2e.result", "needs.unit.result"), "result"),
+    (
+        lambda job: job.replace("needs.e2e-floors.result", "needs.e2e.result"),
+        "does not read needs.e2e-floors.result",
+    ),
     (
         lambda job: job.replace(
             "    if: always()\n", "    if: always()\n    continue-on-error: true\n"
         ),
         "may fail without failing",
     ),
-    (insert_after("      - name: Every backend line passed\n", "        if: false\n"), "steps"),
+    (insert_after(GATE_STEP_NAME, "        if: false\n"), "steps"),
     (
         insert_after(
             '          echo "the e2e matrix job\'s result: $E2E_RESULT"\n',
             "          E2E_RESULT=success\n",
+        ),
+        "steps",
+    ),
+    (
+        insert_after(
+            '          echo "the e2e-floors job\'s result: $E2E_FLOORS_RESULT"\n',
+            "          E2E_FLOORS_RESULT=success\n",
         ),
         "steps",
     ),
@@ -653,12 +1098,19 @@ GATE_EDITS: list[tuple[Edit, str]] = [
         "no-always",
         "success-only",
         "wrong-needs",
+        "needs-only-the-matrix",
+        "needs-only-the-floors-job",
         "inverted",
+        "floors-inverted",
+        "floors-check-dropped",
+        "floors-exit-0",
         "exit-0",
         "wrong-result",
+        "floors-result-from-the-matrix",
         "coe",
         "step-if-false",
         "result-overwritten",
+        "floors-result-overwritten",
     ],
 )
 def test_a_planted_gate_that_could_pass_a_red_leg_is_named(
