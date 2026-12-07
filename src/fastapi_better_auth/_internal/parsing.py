@@ -61,7 +61,8 @@ def parse_user(user_model: type[UserModelT], payload: Any) -> UserModelT:
     and pydantic's error *type* alone; and the original is not chained onto the raise,
     because `__cause__` is rendered by `logger.exception` and walked by error reporters,
     which would put it all back. The upstream payload is also dropped from this function's
-    locals before the raise, since reporters capture those too.
+    locals before anything leaves it, an exception the model's own validator raised included,
+    since reporters capture those too.
 
     One thing the payload *can* influence, stated plainly because the alternative is a
     guarantee this cannot keep: the field **path**. For a model with `extra="forbid"`, or
@@ -92,11 +93,16 @@ def parse_user(user_model: type[UserModelT], payload: Any) -> UserModelT:
         InvalidCredential: If the payload does not validate. Renders the uniform 401.
     """
     try:
-        return user_model.model_validate(payload)
+        try:
+            return user_model.model_validate(payload)
+        finally:
+            # Whatever leaves here - this refusal, or an exception the model's own validator
+            # raised - this frame no longer holds the user's data. The return value is already
+            # computed; this is not it.
+            payload = None
     except ValidationError as exc:
         summary = _summarize(user_model, exc)
         absent = _missing_paths(exc)
-    payload = None
     _advise(user_model, absent)
     raise InvalidCredential(reason=summary) from None
 
