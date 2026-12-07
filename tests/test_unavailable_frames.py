@@ -28,6 +28,7 @@ from fastapi_better_auth import (
     User,
 )
 from fastapi_better_auth._internal.unavailable import AuthServiceUnavailable503
+from tests.emit_frames import library_frames
 from tests.fakes import resolver_of
 from tests.refusal_frames import (
     COOKIE_NAME,
@@ -195,17 +196,23 @@ class _LateUserStore:
         return needled_user()
 
 
-@pytest.mark.anyio
-async def test_the_mode_a_503_over_a_late_user_answer_holds_no_user() -> None:
-    """A new object raised `from None`: whatever the by-id lookup's frame held, it is not on it."""
-    store = _LateUserStore()
-    verifier = CookieVerifier(
+def _late_user_verifier(store: _LateUserStore) -> CookieVerifier:
+    return CookieVerifier(
         secret=SECRET,
         store=store,
         csrf=CsrfDisabled(reason="this row is not about cross-site request forgery"),
         secure_cookies=False,
         lookup_timeout=LATE / 3,
     )
+
+
+@pytest.mark.anyio
+async def test_the_mode_a_503_over_a_late_user_answer_holds_no_user() -> None:
+    """A new object raised `from None`, with no frame of the by-id lookup on it: this row cannot
+    see what that frame holds, and pins only that the 503 carries none of it. The frame's own
+    drop is the next row's."""
+    store = _LateUserStore()
+    verifier = _late_user_verifier(store)
     connection = request(cookies=[f"{COOKIE_NAME}={COOKIE_VALUE}"])
 
     error = await refused_with(verifier, connection, **OPT_IN)
@@ -213,6 +220,26 @@ async def test_the_mode_a_503_over_a_late_user_answer_holds_no_user() -> None:
     assert isinstance(error, AuthServiceUnavailable503)
     assert library_holders(error, [connection, store]) == []
     assert outside_holders(error, [connection, store]) == []
+
+
+@pytest.mark.anyio
+async def test_the_verifier_s_overrun_refusal_over_a_late_user_answer_holds_no_user() -> None:
+    """The refusal the 503 replaces, as the verifier raises it: `_looked_up_user` is on its
+    traceback, having been answered the user after its deadline, and keeps none of it."""
+    store = _LateUserStore()
+    verifier = _late_user_verifier(store)
+    connection = request(cookies=[f"{COOKIE_NAME}={COOKIE_VALUE}"])
+    credential = verifier.extract(connection)
+    assert credential is not None
+
+    with pytest.raises(AuthServiceUnavailable) as caught:
+        await verifier.verify(credential, User)
+
+    ignore: list[object] = [connection, credential, store]
+    assert "did not answer within" in caught.value.reason
+    assert "cookie_verifier.py:_looked_up_user" in library_frames(caught.value)
+    assert library_holders(caught.value, ignore) == []
+    assert outside_holders(caught.value, ignore) == []
 
 
 GROUPED_CREDENTIAL = "regrouped-credential-0123456789"
