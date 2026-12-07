@@ -25,18 +25,20 @@ What the value check reads, named, because a carrier it cannot see makes every a
 on it pass while the promise is broken: a `str`, `bytes`, a `bytearray` and a `memoryview` (as the
 bytes it shows); a mapping's keys and values; a list, tuple, set, frozenset, `collections.deque`
 and a `dict`'s keys, values and items views; a `functools.partial`'s function, positional and
-keyword arguments; a bound method's object; and an exception as above. Every object that is not
-an exception, a class or a module also gives up its `__dict__` and every slot its class and
-bases declare, whether or not it is one of those containers: a `dict`, `list`, `tuple`, `set`,
-`frozenset`, `deque` or `Mapping` subclass is read through its entries, its `__dict__` and its
-slots, all three. The `__dict__` is read through the descriptor that stores it, and a `__dict__`
-property a class declares is never run. A class's own attributes and a module's globals are not
-read: an instance's attributes are, a class-level default is not. Nothing else is iterated: not
-a `range`, a file, a generator, a view over any other mapping or any other iterable, which may
-be unbounded or lazy. A `collections.abc` view keeps its mapping in a slot (`_mapping`), so that
-mapping is still read, through the slot. A property is not read, and neither is a C-level member
-or getset of an object that is not an exception: only an exception's are fields here. `reaches`
-is the same check on one object, for a row that holds no traceback.
+keyword arguments; a bound method's object and its function's attributes; and an exception as
+above. Every object that is not an exception, a class or a module also gives up its `__dict__`
+and every slot its class and bases declare, whether or not it is one of those containers: a
+`dict`, `list`, `tuple`, `set`, `frozenset`, `deque` or `Mapping` subclass is read through its
+entries, its `__dict__` and its slots, all three. The `__dict__` is read through the C-level
+descriptor that stores it, getset or member (a `SimpleNamespace`'s is a member), never through a
+property: a `__dict__` property a class declares is never run. A class's own attributes and a
+module's globals are not read: an instance's attributes are, a class-level default is not.
+Nothing else is iterated: not a `range`, a file, a generator, a view over any other mapping or
+any other iterable, which may be unbounded or lazy. A `collections.abc` view keeps its mapping in
+a slot (`_mapping`), so that mapping is still read, through the slot. A property is not read, and
+neither is any other C-level member or getset of an object that is not an exception: only an
+exception's are fields here. `reaches` is the same check on one object, for a row that holds no
+traceback.
 
 Known limits, left out on purpose: a `weakref.ref`'s referent, which the frame does not keep
 alive and whose `repr` names only its type (a `weakref.proxy` is the same: its referent's
@@ -297,23 +299,28 @@ def _contents(value: object) -> list[object] | None:
     return [*(held or []), *_parts(value), *_attributes(value), *_slots(value)]
 
 
+_DICT_DESCRIPTORS = (types.GetSetDescriptorType, types.MemberDescriptorType)
+_DictDescriptor = types.GetSetDescriptorType | types.MemberDescriptorType
+
+
 def _attributes(value: object) -> list[object]:
     """The values in `value`'s instance dict, read through the descriptor that stores it.
 
-    The first class in the MRO whose own `__dict__` is a getset descriptor is the one that gave
-    instances their dict, so a `__dict__` property a subclass declares is never run: it may raise,
-    or answer another dict, and the real attributes are still read. An object whose class has no
-    such descriptor keeps no attributes here, a proxy included, and so does one whose class body
-    declares the property where the dict first comes in (the module docstring names that limit).
+    The first class in the MRO whose own `__dict__` is a C-level descriptor, getset (a plain class,
+    a function) or member (`SimpleNamespace`), is the one that gave instances their dict, so a
+    `__dict__` property a subclass declares is never run: it may raise, or answer another dict,
+    and the real attributes are still read. An object whose class has no such descriptor keeps no
+    attributes here, a proxy included, and so does one whose class body declares the property
+    where the dict first comes in (the module docstring names that limit).
     """
     for kind in type(value).__mro__:
         storage = vars(kind).get("__dict__")
-        if isinstance(storage, types.GetSetDescriptorType):
+        if isinstance(storage, _DICT_DESCRIPTORS):
             return _stored(value, storage)
     return []
 
 
-def _stored(value: object, storage: types.GetSetDescriptorType) -> list[object]:
+def _stored(value: object, storage: _DictDescriptor) -> list[object]:
     try:
         held = storage.__get__(value, type(value))
     except (AttributeError, TypeError):  # the descriptor does not apply to this object
@@ -325,12 +332,15 @@ def _parts(value: object) -> list[object]:
     """What a `partial` and a bound method keep outside `__dict__` and slots.
 
     A `partial`'s function, positional arguments and keyword arguments (names and values), as its
-    `repr` shows them; a bound method's object, Python's or a builtin's (`[].append`).
+    `repr` shows them; a bound method's object, Python's or a builtin's (`[].append`), and a
+    Python method's function's own attributes, which the method forwards to.
     """
     if isinstance(value, functools.partial):
         bound = cast("functools.partial[object]", value)
         return [bound.func, *bound.args, *bound.keywords.keys(), *bound.keywords.values()]
-    if isinstance(value, (types.MethodType, types.BuiltinMethodType)):
+    if isinstance(value, types.MethodType):
+        return [value.__self__, *_attributes(value.__func__)]
+    if isinstance(value, types.BuiltinMethodType):
         return [value.__self__]
     return []
 
@@ -488,10 +498,10 @@ def holding(exc: BaseException, needle: str, *, ignore: Sequence[object] = ()) -
     `(raised):` and the type's name, such as `(raised):ValueError`: stable, and never a value.
 
     Not covered: an exception inside a list or a dict in a local is read as a value but its
-    traceback is not entered; a `weakref.ref`'s or `weakref.proxy`'s referent attributes, an
-    instance dict behind a `__dict__` property in the class that first stores it, a closure cell
-    and a suspended generator's or coroutine's locals are not read (the module docstring has
-    the numbers).
+    traceback is not entered; a `weakref.ref`'s referent and a `weakref.proxy`'s are not read at
+    all (a proxy over a container still gives up its entries); nor is an instance dict behind a
+    `__dict__` property in the class that first stores it, a closure cell or a suspended
+    generator's or coroutine's locals (the module docstring has the numbers).
     `ignore` skips an object as a value at every depth, an exception included, text and all; it
     does not stop the walk entering that exception's frames.
     """
