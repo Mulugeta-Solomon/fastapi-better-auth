@@ -290,8 +290,31 @@ def _contents(value: object) -> list[object] | None:
         return [*(held or []), *_payload(value)]
     if inspect.isclass(value) or inspect.ismodule(value):
         return held
-    attributes = list(vars(value).values()) if hasattr(value, "__dict__") else []
-    return [*(held or []), *_parts(value), *attributes, *_slots(value)]
+    return [*(held or []), *_parts(value), *_attributes(value), *_slots(value)]
+
+
+def _attributes(value: object) -> list[object]:
+    """The values in `value`'s instance dict, read through the descriptor that stores it.
+
+    The first class in the MRO whose own `__dict__` is a getset descriptor is the one that gave
+    instances their dict, so a `__dict__` property a subclass declares is never run: it may raise,
+    or answer another dict, and the real attributes are still read. An object whose class has no
+    such descriptor keeps no attributes here, a proxy included, and so does one whose class body
+    declares the property where the dict first comes in (the module docstring names that limit).
+    """
+    for kind in type(value).__mro__:
+        storage = vars(kind).get("__dict__")
+        if isinstance(storage, types.GetSetDescriptorType):
+            return _stored(value, storage)
+    return []
+
+
+def _stored(value: object, storage: types.GetSetDescriptorType) -> list[object]:
+    try:
+        held = storage.__get__(value, type(value))
+    except (AttributeError, TypeError):  # the descriptor does not apply to this object
+        return []
+    return list(cast("dict[str, object]", held).values()) if isinstance(held, dict) else []
 
 
 def _parts(value: object) -> list[object]:
@@ -353,7 +376,7 @@ def _payload(exc: BaseException) -> list[object]:
     `ignore` edits a message.
     """
     declared = [_field(exc, name) for name in declared_fields(type(exc))]
-    return [*exc.args, *vars(exc).values(), *declared]
+    return [*exc.args, *_attributes(exc), *declared]
 
 
 def _field(exc: BaseException, name: str) -> object:
