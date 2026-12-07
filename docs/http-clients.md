@@ -36,9 +36,23 @@ own per-phase timeouts. The whole-exchange `timeout` deadline still applies.
 
 ## Proxies and the environment
 
-The default client honours the process environment the way `httpx` does — `HTTP_PROXY`,
-`HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`/`SSL_CERT_DIR` and `~/.netrc`. That is usually what a
+The default client honours the process environment the way `httpx` does: the proxy variables
+(`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and `SSL_CERT_FILE`/`SSL_CERT_DIR`. On
+Windows and macOS, when no proxy variable at all is set, it also takes the proxy from the operating
+system's own setting; do not rely on that setting's list of exceptions. That is usually what a
 deployment behind an egress proxy or a private CA wants; if it is not, pass your own
 `HttpxTransport(client=httpx.AsyncClient(trust_env=False))`. Either way the client never follows a
-redirect and never keeps a cookie. [SECURITY.md](../SECURITY.md) spells out what the library
-trusts.
+redirect and never keeps a cookie.
+
+`trust_env=False` does not cover everything. `httpx2` checks certificates against the ones the
+operating system provides, where `httpx` uses the `certifi` bundle, and on `httpx` 0.28 and 0.29
+Python itself honours `SSLKEYLOGFILE`. [SECURITY.md](../SECURITY.md) spells out both.
+
+A proxy is used for a loopback `base_url` too. If your auth server is on `http://localhost` or
+`http://127.0.0.1` and a proxy applies, name that host in `NO_PROXY` exactly as `base_url` writes
+it: `localhost` does not cover `127.0.0.1`, and `httpx` does not match a range such as
+`127.0.0.0/8`. The one exception is `http://[::1]`: its entry is `::1`, without the brackets,
+because `httpx` refuses to build its client when `NO_PROXY` holds `[::1]`. Otherwise the key-set
+fetch and the `get-session` call go to the proxy in clear text. A proxy on another machine sends
+them to its own loopback address, where they fail or reach whatever listens there; a proxy on the
+same machine relays them and can read them.

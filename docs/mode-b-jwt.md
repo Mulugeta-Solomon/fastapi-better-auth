@@ -67,7 +67,7 @@ Every parameter is keyword-only. An unusable value is a `ConfigurationError` at 
 
 | Name | Default | Meaning |
 |---|---|---|
-| `base_url` | required | The Better Auth server's origin, exactly as its own `baseURL` is set. `http` is accepted only for a loopback host. |
+| `base_url` | required | The Better Auth server's origin, exactly as its own `baseURL` is set. `http` is accepted only for a loopback host; a proxy applies to it too, see [Proxies and the environment](http-clients.md#proxies-and-the-environment). |
 | `transport` | `None` | The HTTP client for the key set. `None` builds an `HttpxTransport` at construction, which needs the `[httpx]` extra. See [HTTP clients](http-clients.md). |
 | `algorithms` | `("EdDSA",)` | The signature algorithms accepted. Each must be one of `EdDSA`, `ES256`, `ES512`, `PS256`, `RS256`. No symmetric (`HS*`) algorithm can be configured. |
 | `leeway` | `0.0` | Seconds of clock skew allowed on `exp` and `nbf`. At most 60. |

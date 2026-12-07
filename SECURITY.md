@@ -40,13 +40,41 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   allowlist are trusted as given. Nothing is ever read from the incoming request to decide who
   the auth server is (no `Host`, no `X-Forwarded-*`, no `request.url`).
 - **The process environment, through the HTTP client it builds.** When you do not inject a
-  client, the default `httpx`/`httpx2` client honours the standard environment: `HTTP_PROXY`,
-  `HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`/`SSL_CERT_DIR` and `~/.netrc`. Whoever can set those
-  can route or re-trust the JWKS fetch and Mode C's `get-session` call — the same party who can set
-  `BETTER_AUTH_URL`. If your process must not honour them, inject your own client:
+  client, the default `httpx`/`httpx2` client honours the standard environment: the proxy variables
+  (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and `SSL_CERT_FILE`/`SSL_CERT_DIR`. Whoever
+  can set those can route or re-trust the JWKS fetch and Mode C's `get-session` call — the same
+  party who can set `BETTER_AUTH_URL`. If your process must not honour them, inject your own client:
   `JwtVerifier(..., transport=HttpxTransport(client=httpx.AsyncClient(trust_env=False)))`, and the
   same for `RemoteVerifier`. An injected client with TLS verification disabled is likewise your
   explicit choice; the library does not inspect it.
+- **`SSLKEYLOGFILE`, which `trust_env=False` does not always stop.** The variable makes a TLS
+  client write its session keys to the named file; with them, a recording of the connection can be
+  read. Which switch stops the client reading it depends on the client: `trust_env=False` does on
+  `httpx` 0.27 and on `httpx2`; on `httpx` 0.28 and 0.29, where Python's own `ssl` module reads it,
+  only starting Python with `-E` or `-I` does. If the file must never be written, keep the variable
+  out of the process's environment.
+- **The certificates the client checks against.** `httpx` checks the auth server's certificate
+  against the `certifi` bundle installed beside it. `httpx2` checks it against the certificates
+  the operating system provides (the system store on Windows and macOS, the system's CA bundle
+  elsewhere), so a certificate authority added there is trusted too. `trust_env=False` stops
+  `SSL_CERT_FILE` and `SSL_CERT_DIR` replacing that choice and changes nothing else about it: pass
+  a client built with your own `verify=` to choose.
+- **On Windows and macOS, the system's proxy setting, through the same client.** When no proxy
+  variable at all is set (any `*_PROXY`, `NO_PROXY` included), the default client takes its proxy
+  from the operating system's own setting. Do not rely on that setting's list of exceptions: on
+  Windows it is not applied. On Windows the setting is per user, so any program running as that
+  user can change it. On other systems only the variables are read.
+- **A proxy is used for a loopback auth server too.** `http` is accepted only for a loopback
+  `base_url`, because that traffic is expected to stay on the machine. With a proxy it does not:
+  unless `NO_PROXY` names the host exactly as your `base_url` writes it (`localhost` does not cover
+  `127.0.0.1`; `httpx` does not match a range such as `127.0.0.0/8`; and the one host not copied
+  as written is `[::1]`, entered as `::1`, because `httpx` refuses to build its client on the
+  bracketed form), the default client sends the JWKS fetch and Mode C's `get-session` call, which
+  carries the caller's session credential, to the proxy in clear text. The proxy can read the
+  credential, and it can answer in the auth server's place. An `https` origin is tunnelled: the
+  proxy relays the encrypted connection, and the client still checks the server's certificate. The
+  injected client above (`trust_env=False`) takes a proxy from neither the variables nor the
+  system setting.
 - **An upstream `Set-Cookie` is never stored or replayed** (the client's cookie jar is disabled on
   construction, for owned and injected clients alike). It matters most in Mode C, whose transport
   talks to a server that sets session cookies: a jar that kept one would replay it on a later
