@@ -222,19 +222,26 @@ jobs:
   e2e-gate:
     # The required check. A job whose needs failed is skipped, and GitHub reports a skipped job
     # as "Success" for a required check, so this runs on always() and fails unless every leg of
-    # the matrix passed: failure, cancelled and skipped all fail it. It runs no project code.
+    # the matrix and the e2e-floors job both passed: failure, cancelled and skipped all fail it,
+    # for each. It runs no project code.
     name: e2e conformance + combined coverage
-    needs: e2e
+    needs: [e2e, e2e-floors]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every backend line passed
+      - name: Every backend line and the floors job passed
         env:
           E2E_RESULT: ${{ needs.e2e.result }}
+          E2E_FLOORS_RESULT: ${{ needs.e2e-floors.result }}
         run: |
           echo "the e2e matrix job's result: $E2E_RESULT"
+          echo "the e2e-floors job's result: $E2E_FLOORS_RESULT"
           if [ "$E2E_RESULT" != "success" ]; then
             echo "::error::an e2e leg did not pass (result: $E2E_RESULT)"
+            exit 1
+          fi
+          if [ "$E2E_FLOORS_RESULT" != "success" ]; then
+            echo "::error::the e2e-floors job did not pass (result: $E2E_FLOORS_RESULT)"
             exit 1
           fi
