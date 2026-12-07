@@ -197,6 +197,25 @@ async def test_a_fetch_cancelled_mid_body_leaves_the_cookie_in_no_library_frame(
     assert reached_in_library(cancelled) == {}
 
 
+@pytest.mark.anyio
+async def test_the_walk_checks_an_adapter_frame_s_self() -> None:
+    """`reached_in_library`, proved on `self`: a client built with the cookie among its default
+    headers is reached through the adapter each frame runs on. A cap below one refuses before any
+    request is sent, so nothing but `self` carries the cookie."""
+
+    def answer(request: httpx.Request) -> httpx.Response:  # pragma: no cover - never sent
+        return httpx.Response(200)
+
+    cookie = {"cookie": f"n={NEEDLES['cookie']}"}
+    async with httpx.AsyncClient(headers=cookie, transport=httpx.MockTransport(answer)) as http:
+        adapter = HttpxTransport(client=http)
+        with pytest.raises(ValueError, match="max_bytes") as caught:
+            await adapter.get(remote_fixtures.URI, max_bytes=0)
+
+    expected = ["httpx_transports.py:_fetch.self", "httpx_transports.py:get.self"]
+    assert reached_in_library(caught.value) == {name: expected for name in NEEDLES}
+
+
 def test_the_walk_reaches_the_cookie_through_a_response_the_adapter_was_handed() -> None:
     """The instrument, proved: a client response reaches the forwarded cookie by its request,
     which is the path the row above holds every library frame to."""

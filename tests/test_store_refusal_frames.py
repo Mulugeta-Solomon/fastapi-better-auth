@@ -606,6 +606,17 @@ class FailingRedis:
         raise ConnectionError("redis went away mid-read")
 
 
+class KeepingRedis:
+    """Keeps the key it was asked for, then raises: a client that holds it by construction."""
+
+    def __init__(self) -> None:
+        self.asked = ""
+
+    async def get(self, name: str) -> Any:
+        self.asked = name
+        raise ConnectionError("redis went away mid-read")
+
+
 class TestRedisStore:
     """Already clean before this change (`tests/test_redis_store_hygiene.py`); the same walk as
     the SQL rows, so the three stores are held to one instrument."""
@@ -626,3 +637,16 @@ class TestRedisStore:
         seen = walked(caught.value, Looking((TOKEN,)))
         assert "redis_store.py:fetch_session_by_token" in seen.library_frames
         assert in_library(seen) == CLEAN
+
+    @pytest.mark.anyio
+    async def test_the_walk_checks_a_store_frame_s_self(self) -> None:
+        """`reached_in_library`, proved on `self`: a client that keeps the key it was asked for is
+        reached through the store the frame runs on, so a store that kept it would be too."""
+        store = RedisSessionStore(client=KeepingRedis())
+
+        with pytest.raises(ConnectionError) as caught:
+            await store.fetch_session_by_token(TOKEN)
+
+        assert reached_in_library(caught.value, TOKEN) == (
+            "redis_store.py:fetch_session_by_token.self",
+        )
