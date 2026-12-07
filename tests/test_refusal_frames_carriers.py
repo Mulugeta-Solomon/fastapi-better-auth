@@ -30,7 +30,7 @@ from dataclasses import dataclass
 import pytest
 from pydantic import BaseModel, SecretStr
 
-from tests.refusal_frames import MAX_DEPTH, TOKEN, Opaque, buried, holding
+from tests.refusal_frames import MAX_DEPTH, TOKEN, Opaque, buried, holding, reaches
 
 FILE = "test_refusal_frames_carriers.py"
 INNER = f"{FILE}:_refuse.inner"
@@ -587,6 +587,52 @@ class TestAnObjectMetTwice:
         assert holding(caught.value, TOKEN, ignore=[held]) == []
         assert holding(caught.value, TOKEN) == [INNER, own]
         assert holding(caught.value, TOKEN, ignore=[held]) == []
+
+
+# ---------------------------------------------------------------- `reaches`, on one object
+
+
+class TestReaches:
+    """`reaches` reads one object by the rule `holding` applies to each local, with its own
+    `ignore`. The needles are module constants, as in the memo tests above."""
+
+    def test_an_object_that_carries_the_credential_only_in_an_inner_object_is_reached(self) -> None:
+        outer = [Opaque(TOKEN)]
+
+        assert reaches(outer, TOKEN) is True
+
+    def test_the_inner_object_passed_in_ignore_is_not_reached(self) -> None:
+        inner = Opaque(TOKEN)
+        outer = [inner]
+
+        assert reaches(outer, TOKEN) is True
+        assert reaches(outer, TOKEN, ignore=[inner]) is False
+
+    def test_some_other_object_passed_in_ignore_changes_nothing(self) -> None:
+        inner = Opaque(TOKEN)
+        outer = [inner]
+        other = Opaque(TOKEN)
+
+        assert reaches(outer, TOKEN, ignore=[other]) is True
+
+    def test_a_second_call_with_another_needle_is_not_answered_from_the_first(self) -> None:
+        """What one call searched without a hit says nothing about another needle: the memo of a
+        call is its own."""
+        outer = [Opaque(TOKEN)]
+
+        assert (reaches(outer, ABSENT), reaches(outer, TOKEN)) == (False, True)
+
+    def test_a_second_call_with_another_ignore_is_not_answered_from_the_first(self) -> None:
+        """The same pair, the second call under another `ignore`: what the first searched with
+        the inner object out of scope says nothing about a call where it is in scope."""
+        inner = Opaque(TOKEN)
+        outer = [inner]
+
+        assert reaches(outer, ABSENT, ignore=[inner]) is False
+        assert reaches(outer, TOKEN, ignore=[inner]) is False
+        assert reaches(outer, TOKEN) is True
+        assert reaches(outer, ABSENT) is False
+        assert reaches(outer, TOKEN, ignore=[inner]) is False
 
 
 # ---------------------------------------------------------------- what is not read
