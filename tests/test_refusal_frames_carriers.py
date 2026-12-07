@@ -380,6 +380,8 @@ class TestAFuture:
         assert (found, still_unretrieved) == ([LEAKY], True)
 
     def test_an_exception_it_holds_is_read_as_a_value(self) -> None:
+        """Read where the future is a value (`_refuse.inner`, the test's own `future`), and, the
+        future being a frame local, entered: the exception is then a hit under its own type."""
         future = _failed_future(LookupError(Opaque(TOKEN)))
 
         with pytest.raises(RuntimeError) as caught:
@@ -388,7 +390,7 @@ class TestAFuture:
         found = holding(caught.value, TOKEN)
         future.exception()  # as above
         own_local = f"{FILE}:test_an_exception_it_holds_is_read_as_a_value.future"
-        assert found == [INNER, own_local]
+        assert found == ["(raised):LookupError", INNER, own_local]
 
     def test_a_pending_one_has_nothing_to_read_and_is_left_pending(self) -> None:
         """Once it has a result, the same future is found: the precondition, after the read."""

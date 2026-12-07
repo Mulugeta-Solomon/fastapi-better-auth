@@ -8,7 +8,7 @@ credential.
 
 `holding` is the one walk, and the strict one. It reaches an exception's cause and context, a
 group's members at any nesting, and any exception a frame local holds, entered through its own
-traceback. Every local, `self` included, and every exception it enters, is also checked as a
+traceback (an exception a finished future that is a frame local holds included). Every local, `self` included, and every exception it enters, is also checked as a
 value: a reporter writes the message of each exception in the chain, so an exception's `args`,
 attributes, the fields its type keeps outside `__dict__` (`OSError.filename`, `ImportError.name`,
 a base class's slot) and its own text are read, an exception that is also a mapping included.
@@ -25,8 +25,13 @@ What the value check reads, named, because a carrier it cannot see makes every a
 on it pass while the promise is broken: a `str`, `bytes`, a `bytearray` and a `memoryview` (as the
 bytes it shows); a mapping's keys and values; a list, tuple, set, frozenset, `collections.deque`
 and a `dict`'s keys, values and items views; a `functools.partial`'s function, positional and
-keyword arguments; a bound method's object and its function's attributes; and an exception as
-above. Every object that is not an exception, a class or a module also gives up its `__dict__`
+keyword arguments; a bound method's object and its function's attributes; a finished
+`asyncio.Future`'s result or exception, a `Task`'s included, read through the C-level
+descriptors `asyncio.Future` declares, so a read never raises, cancels a future or marks its
+exception retrieved; and an exception as above. A pending or a cancelled future gives up nothing,
+and neither a future's done callbacks, its loop, the message it was cancelled with nor a task's
+coroutine is read; a future inside a container is read as a value, and an exception it holds is
+not entered there. Every object that is not an exception, a class or a module also gives up its `__dict__`
 and every slot its class and bases declare, whether or not it is one of those containers: a
 `dict`, `list`, `tuple`, `set`, `frozenset`, `deque` or `Mapping` subclass is read through its
 entries, its `__dict__` and its slots, all three. The `__dict__` is read through the C-level
@@ -74,6 +79,7 @@ that the cookie matrix, the bearer matrix and the dispatcher rows all walk the s
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import collections
 import functools
@@ -329,11 +335,12 @@ def _stored(value: object, storage: _DictDescriptor) -> list[object]:
 
 
 def _parts(value: object) -> list[object]:
-    """What a `partial` and a bound method keep outside `__dict__` and slots.
+    """What a `partial`, a bound method and a future keep outside `__dict__` and slots.
 
     A `partial`'s function, positional arguments and keyword arguments (names and values), as its
     `repr` shows them; a bound method's object, Python's or a builtin's (`[].append`), and a
-    Python method's function's own attributes, which the method forwards to.
+    Python method's function's own attributes, which the method forwards to; a finished future's
+    result or exception (`_outcome`).
     """
     if isinstance(value, functools.partial):
         bound = cast("functools.partial[object]", value)
@@ -342,7 +349,34 @@ def _parts(value: object) -> list[object]:
         return [value.__self__, *_attributes(value.__func__)]
     if isinstance(value, types.BuiltinMethodType):
         return [value.__self__]
-    return []
+    return _outcome(value)
+
+
+_FUTURE_FIELDS = vars(asyncio.Future)
+_FUTURE_STATE = _FUTURE_FIELDS["_state"]
+_FUTURE_RESULT = _FUTURE_FIELDS["_result"]
+_FUTURE_EXCEPTION = _FUTURE_FIELDS["_exception"]
+
+
+def _outcome(value: object) -> list[object]:
+    """A finished `asyncio.Future`'s result, or its exception; a `Task` is one.
+
+    Read through the C-level descriptors `asyncio.Future` declares, never `result()` or
+    `exception()`: the first raises for a pending or a cancelled future, and the second marks the
+    exception retrieved, which silences asyncio's own report of it. A pending or a cancelled
+    future gives up nothing, and nothing else a future keeps is read (the module docstring).
+    """
+    if not isinstance(value, asyncio.Future) or _FUTURE_STATE.__get__(value) != "FINISHED":
+        return []
+    failure: object = _FUTURE_EXCEPTION.__get__(value)
+    return [failure] if failure is not None else [_FUTURE_RESULT.__get__(value)]
+
+
+def _entered(value: object) -> list[BaseException]:
+    """The exceptions a frame local leads the walk into: itself, or a finished future's."""
+    if isinstance(value, BaseException):
+        return [value]
+    return [held for held in _outcome(value) if isinstance(held, BaseException)]
 
 
 def _slots(value: object) -> list[object]:
@@ -472,8 +506,7 @@ def _frames(exc: BaseException) -> Iterator[tuple[str, object]]:
         pending.extend(_linked(current))
         yield f"{RAISED}:{type(current).__name__}", current
         for file, function, key, value in _locals(current):
-            if isinstance(value, BaseException):
-                pending.append(value)
+            pending.extend(_entered(value))
             yield f"{file}:{function}.{key}", value
 
 
@@ -497,8 +530,10 @@ def holding(exc: BaseException, needle: str, *, ignore: Sequence[object] = ()) -
     A hit on a frame local is `file:function.local`. A hit on an exception entered is
     `(raised):` and the type's name, such as `(raised):ValueError`: stable, and never a value.
 
-    Not covered: an exception inside a list or a dict in a local is read as a value but its
-    traceback is not entered; a `weakref.ref`'s referent and a `weakref.proxy`'s are not read at
+    A local that is a finished future holding an exception leads the walk into that exception,
+    as an exception local does. Not covered: an exception inside a list or a dict in a local, or
+    in a future inside one, is read as a value but its traceback is not entered; a future's
+    callbacks and cancel message are not read; a `weakref.ref`'s referent and a `weakref.proxy`'s are not read at
     all (a proxy over a container still gives up its entries); nor is an instance dict behind a
     `__dict__` property in the class that first stores it, a closure cell or a suspended
     generator's or coroutine's locals (the module docstring has the numbers).
