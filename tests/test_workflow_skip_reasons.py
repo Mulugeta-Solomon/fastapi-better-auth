@@ -14,8 +14,8 @@ import re
 import pytest
 
 TEST_WORKFLOW = pathlib.Path(__file__).resolve().parents[1] / ".github" / "workflows" / "test.yml"
-PYTEST_RUNS = 6
-"""unit, os, floors, prerelease, and the e2e job's unit and conformance steps."""
+PYTEST_RUNS = 7
+"""unit, os, floors, prerelease, the e2e job's unit and conformance steps, and e2e-floors' one."""
 INVOCATION = re.compile(r"\buv run (?:--[\w-]+ )*pytest\b|(?<!\S)-m pytest\b")
 REPORTS_SKIPS = re.compile(r"(?<!\S)-r[a-zA-Z]*s[a-zA-Z]*(?!\S)")
 """`-rs`, or any `-r` set that includes `s` (`-rsx`, `-rfEs`)."""
