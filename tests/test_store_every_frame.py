@@ -50,6 +50,7 @@ from tests.test_store_refusal_frames import (
     CASES,
     COOKIE_VALUE,
     UNEXPECTED,
+    USER,
     Caught,
     UnexpectedFault,
     connected,
@@ -163,7 +164,7 @@ def runner_reach(exc: BaseException) -> tuple[str, ...]:
 
 
 def anywhere(
-    exc: BaseException, needles: tuple[str, ...] = (TOKEN,), ignore: tuple[object, ...] = ()
+    exc: BaseException, needles: tuple[str, ...] = (TOKEN, *USER), ignore: tuple[object, ...] = ()
 ) -> dict[str, tuple[str, ...]]:
     return {"shown": shown_anywhere(exc, needles, ignore), "runner reaches": runner_reach(exc)}
 
@@ -211,7 +212,7 @@ async def test_the_refusal_fastapi_gets_by_default_shows_the_token_in_no_frame(
 
     assert type(caught.value) is AuthServiceUnavailable
     assert passed_through(flavour, caught.value) == expected(flavour)
-    assert anywhere(caught.value, (TOKEN, COOKIE_VALUE), (connection,)) == NOTHING
+    assert anywhere(caught.value, (TOKEN, COOKIE_VALUE, *USER), (connection,)) == NOTHING
 
 
 class WalkedWhenCaught:
@@ -277,7 +278,7 @@ async def test_a_cancelled_lookup_shows_the_token_in_no_frame(
     arrived, release = held_driver(build, store, monkeypatch)
     taken_in = outcomes_taken_in(monkeypatch)
     connection = presented()
-    needles, ignore = (TOKEN, COOKIE_VALUE), (connection,)
+    needles, ignore = (TOKEN, COOKIE_VALUE, *USER), (connection,)
 
     def verdict(exc: BaseException) -> dict[str, object]:
         return {"through": passed_through(flavour, exc), **anywhere(exc, needles, ignore)}

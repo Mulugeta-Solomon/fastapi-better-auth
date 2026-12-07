@@ -64,7 +64,11 @@ from tests.emit_frames import (
 )
 from tests.fakes import resolver_of
 from tests.refusal_frames import COOKIE_NAME, SECRET, holding, reaches, request, signed
-from tests.stores import TOKEN, DeniedError, DriverFault, StoreFixture
+from tests.stores import TOKEN, USER_ROW, DeniedError, DriverFault, StoreFixture
+from tests.user_half import USER_FIELDS, USER_NEEDLES
+
+USER = tuple(USER_NEEDLES.values())
+"""The user half's needles, looked for beside the token in every row (`tests/user_half.py`)."""
 
 COOKIE_VALUE = signed(TOKEN)
 """The seeded store's token, signed as a browser presents it to `CookieVerifier`."""
@@ -146,7 +150,8 @@ def reached_in_library(exc: BaseException, needle: str) -> tuple[str, ...]:
 
 
 def nothing_anywhere(seen: Emitted, exc: BaseException) -> dict[str, tuple[str, ...]]:
-    return {**in_library(seen), "reached": reached_in_library(exc, TOKEN)}
+    reached = {name for needle in (TOKEN, *USER) for name in reached_in_library(exc, needle)}
+    return {**in_library(seen), "reached": tuple(sorted(reached))}
 
 
 CLEAN_EVERYWHERE = {**CLEAN, "reached": ()}
@@ -162,7 +167,9 @@ def deepest(flavour: str) -> str:
 
 
 async def connected(build: StoreFixture, options: dict[str, Any] | None = None) -> Store:
-    store, _ = build(options)
+    """A connected store over the shared seed, its user row carrying `tests/user_half.py`'s two
+    needles: every row here fails before a row is read, which the user needles now pin."""
+    store, _ = build(options, users=({**USER_ROW, **USER_FIELDS},))
     await store.connect()
     return store
 
@@ -212,7 +219,7 @@ async def test_a_driver_failure_leaves_the_token_in_no_store_frame(
     with pytest.raises(AuthServiceUnavailable) as caught:
         await store.fetch_session_by_token(TOKEN)
 
-    seen = walked(caught.value, Looking((TOKEN,)))
+    seen = walked(caught.value, Looking((TOKEN, *USER)))
     assert type(caught.value) is AuthServiceUnavailable
     assert caught.value.reason.startswith(LOOKUP_REASON)
     assert "sqlalchemy_store.py:fetch_session_by_token" in seen.library_frames
@@ -231,7 +238,7 @@ async def test_the_refusal_fastapi_gets_by_default_carries_no_token_in_a_store_f
     with pytest.raises(AuthServiceUnavailable) as caught:
         await resolver(store)(connection)
 
-    seen = walked(caught.value, Looking((TOKEN, COOKIE_VALUE), (connection,)))
+    seen = walked(caught.value, Looking((TOKEN, COOKIE_VALUE, *USER), (connection,)))
     assert type(caught.value) is AuthServiceUnavailable
     assert caught.value.reason.startswith(LOOKUP_REASON)
     assert "sqlalchemy_store.py:fetch_session_by_token" in seen.library_frames
@@ -251,7 +258,7 @@ async def test_the_503_opt_in_replaces_the_refusal_and_no_store_frame_is_on_it(
     with pytest.raises(AuthServiceUnavailable) as caught:
         await resolver(store, **OPT_IN)(connection)
 
-    seen = walked(caught.value, Looking((TOKEN, COOKIE_VALUE), (connection,)))
+    seen = walked(caught.value, Looking((TOKEN, COOKIE_VALUE, *USER), (connection,)))
     assert type(caught.value) is AuthServiceUnavailable503
     assert "core.py:_verified" in seen.library_frames
     assert store_frames(seen) == ()
@@ -319,7 +326,7 @@ async def test_a_cancelled_lookup_leaves_the_token_in_no_store_frame(
         await release()
 
     assert caught.error is not None
-    seen = walked(caught.error, Looking((TOKEN, COOKIE_VALUE), (connection,)))
+    seen = walked(caught.error, Looking((TOKEN, COOKIE_VALUE, *USER), (connection,)))
     assert "sqlalchemy_store.py:fetch_session_by_token" in seen.library_frames
     assert in_library(seen) == CLEAN
 
@@ -369,7 +376,7 @@ class TestSyncAdapterQueue:
             await every_slot_returned(store)
 
         assert caught.error is not None
-        seen = walked(caught.error, Looking((TOKEN,)))
+        seen = walked(caught.error, Looking((TOKEN, *USER)))
         assert "thread_handoff.py:run_in_worker" in seen.library_frames
         assert in_library(seen) == CLEAN
 
@@ -414,7 +421,7 @@ async def test_the_lookup_deadline_refusal_carries_no_store_frame(
     finally:
         await release()
 
-    seen = walked(caught.value, Looking((TOKEN, COOKIE_VALUE), (connection,)))
+    seen = walked(caught.value, Looking((TOKEN, COOKIE_VALUE, *USER), (connection,)))
     assert OVERRUN_REASON in caught.value.reason
     assert "cookie_verifier.py:_looked_up" in seen.library_frames
     assert store_frames(seen) == ()
@@ -435,7 +442,7 @@ async def test_a_configuration_error_at_first_use_discovery_leaves_no_token(
     with pytest.raises(ConfigurationError) as caught:
         await store.fetch_session_by_token(TOKEN)
 
-    seen = walked(caught.value, Looking((TOKEN,)))
+    seen = walked(caught.value, Looking((TOKEN, *USER)))
     assert "sqlalchemy_store.py:_ready" in seen.library_frames
     assert nothing_anywhere(seen, caught.value) == CLEAN_EVERYWHERE
 
@@ -454,7 +461,7 @@ async def test_the_autocommit_refusal_at_lookup_time_leaves_no_token(
     with pytest.raises(ConfigurationError) as caught:
         await store.fetch_session_by_token(TOKEN)
 
-    seen = walked(caught.value, Looking((TOKEN,)))
+    seen = walked(caught.value, Looking((TOKEN, *USER)))
     assert "AUTOCOMMIT" in str(caught.value)
     assert deepest(flavour) in seen.library_frames
     assert nothing_anywhere(seen, caught.value) == CLEAN_EVERYWHERE
@@ -473,7 +480,7 @@ async def test_an_unexpected_driver_exception_leaves_the_token_in_no_store_frame
     with pytest.raises(RuntimeError) as caught:
         await store.fetch_session_by_token(TOKEN)
 
-    seen = walked(caught.value, Looking((TOKEN,)))
+    seen = walked(caught.value, Looking((TOKEN, *USER)))
     assert str(caught.value) == UNEXPECTED
     assert deepest(flavour) in seen.library_frames
     assert nothing_anywhere(seen, caught.value) == CLEAN_EVERYWHERE
@@ -495,7 +502,7 @@ async def test_an_unexpected_exception_while_rows_are_read_leaves_no_token(
     with pytest.raises(RuntimeError) as caught:
         await store.fetch_session_by_token(TOKEN)
 
-    seen = walked(caught.value, Looking((TOKEN,)))
+    seen = walked(caught.value, Looking((TOKEN, *USER)))
     assert str(caught.value) == UNEXPECTED
     assert "sqlalchemy_core.py:rows" in seen.library_frames
     assert deepest(flavour) in seen.library_frames
@@ -589,7 +596,7 @@ class TestRedisStore:
         with pytest.raises(ConnectionError) as caught:
             await store.fetch_session_by_token(TOKEN)
 
-        seen = walked(caught.value, Looking((TOKEN,)))
+        seen = walked(caught.value, Looking((TOKEN, *USER)))
         assert "redis_store.py:fetch_session_by_token" in seen.library_frames
         assert in_library(seen) == CLEAN
 
