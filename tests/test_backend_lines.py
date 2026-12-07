@@ -822,7 +822,7 @@ def gate_problems(job: str) -> list[str]:
     """Every way the gate could report success while a leg, or the floors job, did not pass."""
     problems: list[str] = []
     needs = re.search(r"^    needs: \[(.*)\]$", job, re.MULTILINE)
-    listed = {part.strip() for part in needs.group(1).split(",")} if needs else set()
+    listed: set[str] = {part.strip() for part in needs.group(1).split(",")} if needs else set()
     if listed != {MATRIX_JOB, FLOORS_JOB}:
         problems.append(f"does not need exactly {MATRIX_JOB} and {FLOORS_JOB}: {sorted(listed)}")
     if not re.search(r"^    if: always\(\)$", job, re.MULTILINE):
