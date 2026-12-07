@@ -18,16 +18,17 @@ from __future__ import annotations
 import asyncio
 import pathlib
 from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Any
+from typing import Any, cast
 
 import anyio
 import pytest
+from sqlalchemy import Engine
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from fastapi_better_auth import SqlAlchemySessionStore
+from fastapi_better_auth import SqlAlchemySessionStore, SyncStoreAdapter
 from fastapi_better_auth._internal.stores import sqlalchemy_store
 from fastapi_better_auth._internal.stores.task_handoff import TaskHandoff
-from tests.deadlines import GUARD, LONG, abandoned_once_inside
+from tests.deadlines import GUARD, LONG, DriverGate, abandoned_once_inside, every_slot_returned
 from tests.emit_frames import library_frames, library_locals
 from tests.refusal_frames import RAISED, holding, reaches
 from tests.stores import TOKEN, USER_ID, USER_ROW, StoreFixture
@@ -264,3 +265,71 @@ class TestSqlAlchemyStore:
         assert {LOOKUP_FRAMES[lookup], "task_handoff.py:run"} <= set(library_frames(error))
         assert holders(error) == CLEAN
         assert [reaches(store, needle) for needle in NEEDLES] == [False] * len(NEEDLES)
+
+
+# ---------------------------------------------------------------- `SyncStoreAdapter`
+
+
+class TestTheSyncAdapter:
+    """The sync adapter's call runs on a worker thread, which answers its rows after the caller
+    left (`abandon_on_cancel`). Measured with the walk as it now reads a finished future: once
+    the thread has ended and its slot is back, no frame of the caller's cancellation, library or
+    thread runner, reaches them. `run_in_worker` returns the thread runner's answer without
+    binding it, and anyio's runner gives an abandoned call's answer to no one (`kept` is the
+    positive control: the rows the call answered carry every needle)."""
+
+    @pytest.fixture(params=["asyncio", "trio"])
+    def anyio_backend(self, request: pytest.FixtureRequest) -> str:
+        value = request.param
+        assert isinstance(value, str)
+        return value
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("lookup", list(LOOKUPS))
+    async def test_an_abandoned_call_s_rows_reach_no_frame_once_its_thread_ends(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, lookup: str
+    ) -> None:
+        fixture = StoreFixture(tmp_path, "sync")
+        store, _ = fixture(None, users=({**USER_ROW, **USER_FIELDS},))
+        assert isinstance(store, SyncStoreAdapter)
+        await store.connect()
+        engine = fixture.engines[-1]
+        assert isinstance(engine, Engine)
+        kept = answered_rows(store, monkeypatch)
+        gate = DriverGate(engine, monkeypatch)
+        caught = Caught()
+        run = cast("Callable[[Any], Awaitable[object]]", LOOKUPS[lookup])
+
+        try:
+            await abandoned_once_inside(lambda: gate.entered(1), caught.around(lambda: run(store)))
+        finally:
+            gate.release.set()
+            await every_slot_returned(store)
+            await fixture.aclose()
+
+        assert caught.error is not None
+        assert {LOOKUP_FRAMES[lookup], "thread_handoff.py:run_in_worker"} <= set(
+            library_frames(caught.error)
+        )
+        assert holders(caught.error) == CLEAN
+        assert everywhere(caught.error) == []
+        assert [reaches(kept, needle) for needle in (USER_EMAIL, USER_NAME)] == [True, True]
+
+
+def answered_rows(store: SyncStoreAdapter, monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Keep what the adapter's worker-thread call answers, as the positive control."""
+    kept: list[object] = []
+    original = store._queried  # pyright: ignore[reportPrivateUsage]
+
+    def queried(statement: Any, params: Any) -> Any:
+        rows = original(statement, params)
+        kept.append(rows)
+        return rows
+
+    monkeypatch.setattr(store, "_queried", queried)
+    return kept
+
+
+def everywhere(exc: BaseException) -> list[str]:
+    """Every holder of any needle, library or not: the thread runner's frames included."""
+    return sorted({where for needle in NEEDLES for where in holding(exc, needle)})
