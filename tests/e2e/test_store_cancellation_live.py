@@ -14,17 +14,27 @@ lock must go back to none and the store's connections must stay within the pool.
 for the condition with a generous backstop instead of sleeping for a guess.
 
 The other cases are a server that stops answering altogether, which no cancel request
-reaches: a relay between the store and Postgres stops forwarding both ways (`relay.py`). At the
-shipped bound, every abandoned call must have ended within it; on the lockfile's asyncpg the
-driver's own two-second close timeout ends them, so that case claims the bound and no more. The
-backstop case makes the driver's close unbounded, as asyncpg 0.30.0's is against a silent peer,
-and proves by order that the backstop is what ends the calls. Both then require a clean pool and
-a store that answers as soon as the relay forwards again.
+reaches: a relay between the store and Postgres stops forwarding both ways (`relay.py`). Each
+names the moment the server went silent and asserts it, from the server and the relay, while the
+relay is still stalled (`Phase`):
 
-Every case runs twice where the build has `statement_timeout=`: without it, and with a bound no
-case reaches, because each transaction then opens with one more statement (two at discovery,
-the probe and the bound) for a stall or a cancellation to land in. One more case lands the stall
-exactly there.
+- silent from the start: stalled before any lookup, so the pool's warmed connection has its
+  `BEGIN` held and no lookup statement is ever sent (where the pool's other connections are
+  held is not asserted). At the shipped bound every abandoned call must have ended within it;
+  on the lockfile's asyncpg the driver's own two-second close timeout ends them, so that case
+  claims the bound and no more. The backstop case makes the driver's close unbounded, as
+  asyncpg 0.30.0's is against a silent peer, and proves by order that the backstop is what ends
+  the calls;
+- the settings statement held, `BEGIN` answered (with `statement_timeout=` only);
+- the lookup statement held, everything before it in its transaction answered;
+- the `ROLLBACK` held, the lookup answered, in two cases: one where the call's one cancellation
+  has to reach the return, one where the driver's close is cut short by the backstop. The phase
+  proves where the server went silent; the order of the events after it proves the rest.
+
+Every one then requires a clean pool and a store that answers as soon as the relay forwards
+again. Every case but the settings one runs twice where the build has `statement_timeout=`:
+without it, and with a bound no case reaches, because each transaction then opens with one more
+statement (two at discovery, the probe and the bound) for a stall or a cancellation to land in.
 
 Asyncio only: `asyncpg` drives the event loop directly, as in every other store-backed lane.
 """
@@ -423,12 +433,112 @@ def unbounded_close(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
     return entered
 
 
-async def stalled_waves(relay: StallingRelay, built: CookieVerifier) -> None:
-    """Stall the relay and run every wave into its deadline. The caller resumes the relay."""
+# ------------------------------------------------------------------ where the server went silent
+
+SETTINGS_PARAMETER = b"statement_timeout"
+"""The settings statement's first parameter, as the driver sends it: the setting's name. The SQL
+text carries only `$1`, and on a warmed connection asyncpg sends no text at all, only the
+prepared statement's parameters, so this is what marks that statement on the wire."""
+LOOKUP_PARAMETER = FORGED_TOKEN.encode()
+"""The lookup statement's one parameter as the driver sends it: the token, bound as it is. It
+marks that statement on the wire as `SETTINGS_PARAMETER` marks the settings statement."""
+BEGIN = b"BEGIN"
+ROLLBACK = b"ROLLBACK"
+
+
+class Phase(NamedTuple):
+    """Where a transaction stood when the relay stalled: what the server and the relay say."""
+
+    in_transaction: list[str]
+    """The last query of each store backend idle in a transaction (`_last_query`)."""
+    active: int
+    """The store backends running a statement."""
+    settings_held: bool
+    begin_held: bool
+    lookup_held: bool
+    rollback_held: bool
+
+
+async def stall_phase(observer: AsyncEngine, name: str, relay: StallingRelay) -> Phase:
+    rows = await server_backends(observer, name)
+    return Phase(
+        in_transaction=[_last_query(str(row[2])) for row in rows if row[1] == IDLE_IN_TRANSACTION],
+        active=sum(1 for row in rows if row[1] == "active"),
+        settings_held=relay.holds(SETTINGS_PARAMETER),
+        begin_held=relay.holds(BEGIN),
+        lookup_held=relay.holds(LOOKUP_PARAMETER),
+        rollback_held=relay.holds(ROLLBACK),
+    )
+
+
+async def phase_once_held(
+    observer: AsyncEngine, name: str, relay: StallingRelay, needle: bytes
+) -> Phase:
+    """Poll until the relay holds `needle`, or the backstop runs out; the phase either way."""
+    give_up = time.monotonic() + SETTLE_BACKSTOP
+    while not relay.holds(needle) and time.monotonic() <= give_up:
+        await asyncio.sleep(POLL)
+    return await stall_phase(observer, name, relay)
+
+
+def _last_query(query: str) -> str:
+    """`settings` or `lookup` for the store's two SELECTs; else the command a query starts with,
+    as asyncpg sends it (`BEGIN;`): `BEGIN`. The lookup is told by the token column early in its
+    select list, since Postgres may cut a long query's text short."""
+    words = query.split()
+    command = words[0].rstrip(";").upper() if words else ""
+    if "set_config(" in query.lower():
+        return "settings"
+    if command == "SELECT" and "token" in query.lower():
+        return "lookup"
+    return command
+
+
+# Each phase below was measured on 2026-12-07 by a discovery run of the three `e2e (<line>)` jobs
+# (test workflow run 47734322493): Postgres 19.0, 18.7 and 17.12, all at SQLAlchemy 2.1.9 and
+# asyncpg 0.32.0, the same on every line and in both `store_options` variants. The values are
+# what SQLAlchemy 2.1.9 and asyncpg 0.32.0 put on the wire, not a contract of either library:
+# `BEGIN` goes out alone and is answered before the transaction's first statement, and with
+# `statement_timeout=` the settings statement is sent in every transaction. Where another version
+# differs, a phase fails: measure again before changing one. No CI job runs this module at the
+# declared floors (SQLAlchemy 2.0.38, asyncpg 0.30.0).
+
+SILENT_FROM_THE_START = Phase(
+    [], 0, settings_held=False, begin_held=True, lookup_held=False, rollback_held=False
+)
+"""The warmed connection's `BEGIN` held, nothing of the store's running or in a transaction on
+the server, and neither the settings nor the lookup statement ever sent."""
+ANSWERED_BEGIN_HELD_SETTINGS = Phase(
+    ["BEGIN"], 0, settings_held=True, begin_held=False, lookup_held=False, rollback_held=False
+)
+"""`BEGIN` answered, the server idle in that transaction, and the settings statement held."""
+ANSWERED_BEGIN_HELD_LOOKUP = Phase(
+    ["BEGIN"], 0, settings_held=False, begin_held=False, lookup_held=True, rollback_held=False
+)
+"""Without `statement_timeout=`: `BEGIN` answered, the server idle in that transaction, and the
+lookup statement held."""
+ANSWERED_SETTINGS_HELD_LOOKUP = Phase(
+    ["settings"], 0, settings_held=False, begin_held=False, lookup_held=True, rollback_held=False
+)
+"""With `statement_timeout=`: the settings statement answered, the server idle in that
+transaction, and the lookup statement held."""
+ANSWERED_LOOKUP_HELD_ROLLBACK = Phase(
+    ["lookup"], 0, settings_held=False, begin_held=False, lookup_held=False, rollback_held=True
+)
+"""The lookup answered, the server idle in its transaction with the lookup as its last query,
+and the `ROLLBACK` held."""
+
+
+async def stalled_waves(
+    relay: StallingRelay, built: CookieVerifier, observer: AsyncEngine, name: str
+) -> Phase:
+    """Stall the relay, run every wave into its deadline, and say where the stall landed while
+    the relay is still stalled. The caller resumes the relay."""
     relay.stall()
     for _ in range(STALL_WAVES):
         outcomes = await asyncio.gather(*(one_lookup(built) for _ in range(PER_WAVE)))
         assert outcomes == ["deadline"] * PER_WAVE
+    return await stall_phase(observer, name, relay)
 
 
 async def recovered(
@@ -448,7 +558,7 @@ async def recovered(
 
 
 @pytest.mark.anyio
-async def test_at_the_shipped_bound_calls_abandoned_against_a_stalled_server_end_within_it(
+async def test_calls_abandoned_against_a_server_silent_from_the_start_end_within_the_shipped_bound(
     relay: StallingRelay,
     relayed_engine: AsyncEngine,
     observer: AsyncEngine,
@@ -456,14 +566,19 @@ async def test_at_the_shipped_bound_calls_abandoned_against_a_stalled_server_end
     loop_reports: list[dict[str, Any]],
     store_options: dict[str, Any],
 ) -> None:
-    """The store as shipped: every abandoned call has ended within one wind-down bound (plus a
-    guard) of the last wave. On the lockfile's asyncpg the driver's own two-second close timeout
-    is what ends them; this case claims only the bound, which holds whoever ends them."""
+    """The server is silent before any lookup: the waves exhaust the pool, the warmed connection
+    has its `BEGIN` held and no lookup statement is ever sent (`SILENT_FROM_THE_START`, asserted
+    while the relay is still stalled). The store as shipped: every abandoned call has ended within
+    one wind-down bound (plus a guard) of the last wave. On the lockfile's asyncpg the driver's
+    own two-second close timeout is what ends them; this case claims only the bound, which holds
+    whoever ends them."""
     store = SqlAlchemySessionStore(engine=relayed_engine, **store_options)
     await store.connect()
     assert await one_lookup(verifier(store, lookup_timeout=LONG)) == "SessionRevoked"
+    stalled = verifier(store, lookup_timeout=STALL_LOOKUP_TIMEOUT)
     try:
-        await stalled_waves(relay, verifier(store, lookup_timeout=STALL_LOOKUP_TIMEOUT))
+        phase = await stalled_waves(relay, stalled, observer, application_name)
+        assert phase == SILENT_FROM_THE_START, f"the stall landed elsewhere: {phase}"
         with anyio.fail_after(WIND_DOWN_SECONDS + GUARD):
             await store._handoff.settled()  # pyright: ignore[reportPrivateUsage]
     finally:
@@ -484,21 +599,24 @@ async def test_the_backstop_ends_a_clean_up_the_driver_would_never_end(
     loop_reports: list[dict[str, Any]],
     store_options: dict[str, Any],
 ) -> None:
-    """By order, not by speed. The driver's close is unbounded (`unbounded_close`) and the
-    store's bound is one nobody waits out, so after the waves the abandoned calls are still
-    winding down - cancelled once, waiting on a server that will not answer. Only when the loop's
-    clock passes the bound (`LeapingClock`) does the backstop cancel them again, and then they end
-    within a guard; without the backstop they never would. The leap waits until a close has been
-    entered, so the driver's clean-up has begun before the backstop is given its turn. The pool is
-    clean and the store answers once the relay forwards again."""
+    """By order, not by speed, against a server silent from the start (`SILENT_FROM_THE_START`,
+    asserted after the waves with the relay still stalled). The driver's close is unbounded
+    (`unbounded_close`) and the store's bound is one nobody waits out, so after the waves the
+    abandoned calls are still winding down - cancelled once, waiting on a server that will not
+    answer. Only when the loop's clock passes the bound (`LeapingClock`) does the backstop cancel
+    them again, and then they end within a guard; without the backstop they never would. The leap
+    waits until a close has been entered, so the driver's clean-up has begun before the backstop
+    is given its turn. The pool is clean and the store answers once the relay forwards again."""
     closing = unbounded_close(monkeypatch)
     clock = LeapingClock(monkeypatch)
     store = SqlAlchemySessionStore(engine=relayed_engine, **store_options)
     store._handoff = TaskHandoff(wind_down=LONG)  # pyright: ignore[reportPrivateUsage]
     await store.connect()
     assert await one_lookup(verifier(store, lookup_timeout=LONG)) == "SessionRevoked"
+    stalled = verifier(store, lookup_timeout=STALL_LOOKUP_TIMEOUT)
     try:
-        await stalled_waves(relay, verifier(store, lookup_timeout=STALL_LOOKUP_TIMEOUT))
+        phase = await stalled_waves(relay, stalled, observer, application_name)
+        assert phase == SILENT_FROM_THE_START, f"the stall landed elsewhere: {phase}"
         # The clean-up has begun - an abandoned call is inside the driver's unbounded close - and
         # a run that never gets there fails here instead of proving nothing.
         with anyio.fail_after(GUARD):
@@ -527,10 +645,12 @@ async def test_a_call_abandoned_while_its_rollback_is_unanswered_ends_within_the
 ) -> None:
     """The statement has answered; the server stops answering at the ROLLBACK the connection
     sends on its way back to the pool. The relay is stalled from SQLAlchemy's `rollback` event,
-    dispatched just before that ROLLBACK goes out, and the lookup's deadline is passed only then
-    (`LeapingClock`). With the relay still stalled, the abandoned call must end within the bound
-    and its connection must come back - the one cancellation, or the backstop, has to reach the
-    return - and the store must answer once the relay forwards again."""
+    dispatched just before that ROLLBACK goes out. The event fires before the bytes leave, so the
+    phase is asserted once the relay holds them (`ANSWERED_LOOKUP_HELD_ROLLBACK`), and the
+    lookup's deadline is passed only then (`LeapingClock`). With the relay still stalled, the
+    abandoned call must end within the bound and its connection must come back - the one
+    cancellation, or the backstop, has to reach the return - and the store must answer once the
+    relay forwards again."""
     clock = LeapingClock(monkeypatch)
     store = SqlAlchemySessionStore(engine=relayed_engine, **store_options)
     await store.connect()
@@ -548,6 +668,8 @@ async def test_a_call_abandoned_while_its_rollback_is_unanswered_ends_within_the
     try:
         with anyio.fail_after(GUARD):
             await rolling_back.wait()
+        phase = await phase_once_held(observer, application_name, relay, ROLLBACK)
+        assert phase == ANSWERED_LOOKUP_HELD_ROLLBACK, f"the stall landed elsewhere: {phase}"
         clock.leap(LONG)
         with anyio.fail_after(GUARD):
             refused = await lookup
@@ -580,10 +702,11 @@ async def test_a_return_cut_short_by_the_backstop_still_gives_the_connection_bac
     cancellation lands in it, and SQLAlchemy's graceful close of the connection then waits on the
     silent server for good (`unbounded_close`, asyncpg 0.30.0's behaviour). The backstop's second
     cancellation cuts that close short; below SQLAlchemy 2.0.38 that left the pool slot taken for
-    good (measured at 2.0.24), and a backend on the server. Each step waits on an event, then the
-    clock is moved (`LeapingClock`): the ROLLBACK, then the close, then the bound. With the relay
-    still stalled the call must end and nothing may be checked out; then the store answers once
-    the relay forwards again, and the server holds only the pool's connections."""
+    good (measured at 2.0.24), and a backend on the server. Each step waits on an event or a
+    condition, then the clock is moved (`LeapingClock`): the ROLLBACK held by the relay
+    (`ANSWERED_LOOKUP_HELD_ROLLBACK`), then the close, then the bound. With the relay still
+    stalled the call must end and nothing may be checked out; then the store answers once the
+    relay forwards again, and the server holds only the pool's connections."""
     closing = unbounded_close(monkeypatch)
     clock = LeapingClock(monkeypatch)
     store = SqlAlchemySessionStore(engine=relayed_engine, **store_options)
@@ -602,6 +725,8 @@ async def test_a_return_cut_short_by_the_backstop_still_gives_the_connection_bac
     try:
         with anyio.fail_after(GUARD):
             await rolling_back.wait()
+        phase = await phase_once_held(observer, application_name, relay, ROLLBACK)
+        assert phase == ANSWERED_LOOKUP_HELD_ROLLBACK, f"the stall landed elsewhere: {phase}"
         clock.leap(LONG)
         with anyio.fail_after(GUARD):
             refused = await lookup
@@ -620,44 +745,6 @@ async def test_a_return_cut_short_by_the_backstop_still_gives_the_connection_bac
     await recovered(store, relayed_engine, observer, application_name)
     gc.collect()  # a driver future dropped unread is reported when it is collected
     assert unexpected(loop_reports) == []
-
-
-SETTINGS_PARAMETER = b"statement_timeout"
-"""The settings statement's first parameter, as the driver sends it: the setting's name. The SQL
-text carries only `$1`, and on a warmed connection asyncpg sends no text at all, only the
-prepared statement's parameters, so this is what marks that statement on the wire."""
-BEGIN = b"BEGIN"
-
-
-class Phase(NamedTuple):
-    """Where a transaction stood when the relay stalled: what the server and the relay say."""
-
-    in_transaction: list[str]
-    """The command of the last query of each store backend idle in a transaction."""
-    active: int
-    """The store backends running a statement."""
-    settings_held: bool
-    begin_held: bool
-
-
-async def stall_phase(observer: AsyncEngine, name: str, relay: StallingRelay) -> Phase:
-    rows = await server_backends(observer, name)
-    return Phase(
-        in_transaction=[_command(str(row[2])) for row in rows if row[1] == IDLE_IN_TRANSACTION],
-        active=sum(1 for row in rows if row[1] == "active"),
-        settings_held=relay.holds(SETTINGS_PARAMETER),
-        begin_held=relay.holds(BEGIN),
-    )
-
-
-def _command(query: str) -> str:
-    """The command a query starts with, as asyncpg sends it (`BEGIN;`): `BEGIN`."""
-    words = query.split()
-    return words[0].rstrip(";").upper() if words else ""
-
-
-ANSWERED_BEGIN_HELD_SETTINGS = Phase(["BEGIN"], 0, settings_held=True, begin_held=False)
-"""`BEGIN` answered, the server idle in that transaction, and the settings statement held."""
 
 
 @pytest.mark.anyio
@@ -692,6 +779,53 @@ async def test_a_call_abandoned_while_its_settings_statement_is_unanswered_ends_
             await setting.wait()
         phase = await stall_phase(observer, application_name, relay)
         assert phase == ANSWERED_BEGIN_HELD_SETTINGS, f"the stall landed elsewhere: {phase}"
+        clock.leap(LONG)
+        with anyio.fail_after(GUARD):
+            refused = await lookup
+        with anyio.fail_after(WIND_DOWN_SECONDS + GUARD):
+            await store._handoff.settled()  # pyright: ignore[reportPrivateUsage]
+        held_while_stalled = checked_out(relayed_engine)
+    finally:
+        relay.resume()
+        lookup.cancel()
+
+    assert refused == "deadline"
+    assert held_while_stalled == 0, "the connection stayed checked out while the server was silent"
+    await recovered(store, relayed_engine, observer, application_name)
+    gc.collect()  # a driver future dropped unread is reported when it is collected
+    assert unexpected(loop_reports) == []
+
+
+@pytest.mark.anyio
+async def test_a_call_abandoned_while_its_lookup_statement_is_unanswered_ends_within_the_bound(
+    relay: StallingRelay,
+    relayed_engine: AsyncEngine,
+    observer: AsyncEngine,
+    application_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+    loop_reports: list[dict[str, Any]],
+    store_options: dict[str, Any],
+) -> None:
+    """The moment a silent server most often catches a lookup in: everything before the lookup
+    statement answered, the statement sent and never answered. The relay stalls on the bytes that
+    carry its parameter, the token (`stall_before`), and the phase is asserted before the lookup's
+    deadline is passed (`LeapingClock`): `BEGIN` answered and the lookup held, or, with
+    `statement_timeout=`, the settings statement answered too. The abandoned call must end within
+    the bound and give its connection back while the relay is still stalled, and the store must
+    answer once the relay forwards again."""
+    clock = LeapingClock(monkeypatch)
+    store = SqlAlchemySessionStore(engine=relayed_engine, **store_options)
+    await store.connect()
+    steady = verifier(store, lookup_timeout=LONG)
+    assert await one_lookup(steady) == "SessionRevoked"
+    expected = ANSWERED_SETTINGS_HELD_LOOKUP if store_options else ANSWERED_BEGIN_HELD_LOOKUP
+    sent = relay.stall_before(LOOKUP_PARAMETER)
+    lookup = asyncio.ensure_future(one_lookup(steady))
+    try:
+        with anyio.fail_after(GUARD):
+            await sent.wait()
+        phase = await stall_phase(observer, application_name, relay)
+        assert phase == expected, f"the stall landed elsewhere: {phase}"
         clock.leap(LONG)
         with anyio.fail_after(GUARD):
             refused = await lookup
