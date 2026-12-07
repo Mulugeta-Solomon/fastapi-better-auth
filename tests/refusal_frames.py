@@ -29,17 +29,19 @@ keyword arguments; a bound method's object; and an exception as above. Every obj
 an exception, a class or a module also gives up its `__dict__` and every slot its class and
 bases declare, whether or not it is one of those containers: a `dict`, `list`, `tuple`, `set`,
 `frozenset`, `deque` or `Mapping` subclass is read through its entries, its `__dict__` and its
-slots, all three. Nothing else is iterated: not a `range`, a file, a
-generator, a view over any other mapping or any other iterable, which may be unbounded or lazy. A
-`collections.abc` view keeps its mapping in a slot (`_mapping`), so that mapping is still read,
-through the slot. A property is not read, and neither is a C-level member or getset of an object
-that is not an exception: only an exception's are fields here. `reaches` is the same check on one
-object, for a row that holds no traceback.
+slots, all three. A class's own attributes and a module's globals are not read: an instance's
+attributes are, a class-level default is not. Nothing else is iterated: not a `range`, a file,
+a generator, a view over any other mapping or any other iterable, which may be unbounded or
+lazy. A `collections.abc` view keeps its mapping in a slot (`_mapping`), so that mapping is
+still read, through the slot. A property is not read, and neither is a C-level member or getset
+of an object that is not an exception: only an exception's are fields here. `reaches` is the
+same check on one object, for a row that holds no traceback.
 
-Known limits, left out on purpose: a `weakref.ref`'s referent, which the frame does not keep alive
-and whose `repr` names only its type (a `weakref.proxy` is read, as it hands over its referent's
-`__dict__`); and, measured on WP-71's starting commit, a closure cell and the locals of a
-suspended generator or coroutine. No reporter's `repr` shows any of them. Reading the last two found
+Known limits, left out on purpose: a `weakref.ref`'s referent, which the frame does not keep
+alive and whose `repr` names only its type (a `weakref.proxy` to an object that has a
+`__dict__` is read, as it hands over that `__dict__`; one to an object with slots only is
+not); and, measured on WP-71's starting commit, a closure cell and the locals of a suspended
+generator or coroutine. No reporter's `repr` shows any of them. Reading the last two found
 nothing in any library frame across the unit suite (7910 tests; its one new hit was a test
 fixture's statement log, through a closure in SQLAlchemy's frame), and took the nineteen files
 that use the walk from 12.9 s to 14.4 s on one machine.
@@ -460,9 +462,9 @@ def holding(exc: BaseException, needle: str, *, ignore: Sequence[object] = ()) -
 
     Not covered: an exception inside a list or a dict in a local is read as a value but its
     traceback is not entered; a `weakref.ref`'s referent, a closure cell and a suspended
-    generator's or coroutine's locals are not read (the module docstring has the numbers). `ignore` skips an object as a value at
-    every depth, an exception included, text and all; it does not stop the walk entering that
-    exception's frames.
+    generator's or coroutine's locals are not read (the module docstring has the numbers).
+    `ignore` skips an object as a value at every depth, an exception included, text and all; it
+    does not stop the walk entering that exception's frames.
     """
     excluded = frozenset(id(item) for item in ignore)
     searched: Searched = {}
