@@ -35,7 +35,7 @@ from fastapi_better_auth._internal.transport import (
 )
 from tests import remote_fixtures
 from tests.emit_frames import library_frames
-from tests.test_store_refusal_frames import reaches
+from tests.refusal_frames import reaches
 from tests.test_transport_cancel_frames import NEEDLES, reached_in_library
 
 COOKIE = f"{remote_fixtures.COOKIE_NAME}={remote_fixtures.COOKIE_VALUE}"
@@ -183,6 +183,6 @@ def test_the_walk_reaches_a_posted_body_through_the_response(library: Library) -
     module = library.module
     request = module.Request("POST", remote_fixtures.URI, content=POSTED)
 
-    assert reaches(module.Response(200, request=request), NEEDLES["token"], set())
-    assert reaches(POSTED, NEEDLES["token"], set())
-    assert not reaches(module.Response(200), NEEDLES["token"], set())
+    assert reaches(module.Response(200, request=request), NEEDLES["token"])
+    assert reaches(POSTED, NEEDLES["token"])
+    assert not reaches(module.Response(200), NEEDLES["token"])

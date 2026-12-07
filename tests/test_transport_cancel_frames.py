@@ -39,7 +39,7 @@ from tests import remote_fixtures
 from tests.deadlines import GUARD
 from tests.emit_frames import chained, is_library, library_frames, traceback_frames, where
 from tests.fakes import resolver_of
-from tests.test_store_refusal_frames import reaches
+from tests.refusal_frames import reaches
 
 NEEDLES = {
     "token": remote_fixtures.TOKEN,
@@ -153,7 +153,7 @@ def reached_in_library(exc: BaseException) -> dict[str, list[str]]:
             for frame in traceback_frames(current)
             if is_library(frame)
             for local, value in list(frame.f_locals.items())
-            if not isinstance(value, HTTPConnection) and reaches(value, needle, set())
+            if not isinstance(value, HTTPConnection) and reaches(value, needle)
         }
         if hits:
             found[name] = sorted(hits)
@@ -225,5 +225,5 @@ def test_the_walk_reaches_the_cookie_through_a_response_the_adapter_was_handed()
     )
     response = httpx.Response(200, request=request)
 
-    assert all(reaches(response, needle, set()) for needle in NEEDLES.values())
-    assert not reaches(httpx.Response(200), NEEDLES["cookie"], set())
+    assert all(reaches(response, needle) for needle in NEEDLES.values())
+    assert not reaches(httpx.Response(200), NEEDLES["cookie"])
