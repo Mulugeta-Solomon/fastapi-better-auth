@@ -170,6 +170,23 @@ class TestRun:
         assert [reaches(handoff, needle) for needle in NEEDLES] == [False] * len(NEEDLES)
         assert [reaches(kept, needle) for needle in NEEDLES] == [True] * len(NEEDLES)
 
+    @pytest.mark.anyio
+    async def test_a_call_s_error_is_raised_and_nothing_else_keeps_it(self) -> None:
+        """The error a call ends with is raised in the caller, its own args and all: that hit is
+        the error itself. `run` keeps neither the outcome that carried it nor the task."""
+
+        async def call() -> object:
+            raise LookupError(ROWS)
+
+        with pytest.raises(LookupError) as caught:
+            await TaskHandoff(wind_down=LONG).run(call)
+
+        assert "task_handoff.py:run" in library_frames(caught.value)
+        assert holders(caught.value) == {
+            "user": ["(raised):LookupError"],
+            "token": ["(raised):LookupError"],
+        }
+
 
 # ---------------------------------------------------------------- `SqlAlchemySessionStore`
 
@@ -255,16 +272,28 @@ class TestSqlAlchemyStore:
     async def test_a_call_that_swallows_its_one_cancellation_leaves_no_row_held(
         self, store: SqlAlchemySessionStore, monkeypatch: pytest.MonkeyPatch, lookup: str
     ) -> None:
+        """The hand-off is read directly: through the store, the rows would sit one level past
+        the walk's depth limit (counted: store, hand-off, registry, task, outcome, rows, row,
+        value), so a check on the store could not fail. The task, kept from inside
+        the call, is the positive control."""
         swallows = Swallows()
-        last_step(monkeypatch, swallows.wait)
+        kept: list[asyncio.Task[Any] | None] = []
+
+        async def kept_then_swallowed() -> None:
+            kept.append(asyncio.current_task())
+            await swallows.wait()
+
+        last_step(monkeypatch, kept_then_swallowed)
 
         error = await abandoned_and_swallowed(
             handoff_of(store), swallows, lambda: LOOKUPS[lookup](store)
         )
 
+        user = (USER_EMAIL, USER_NAME)
         assert {LOOKUP_FRAMES[lookup], "task_handoff.py:run"} <= set(library_frames(error))
         assert holders(error) == CLEAN
-        assert [reaches(store, needle) for needle in NEEDLES] == [False] * len(NEEDLES)
+        assert [reaches(handoff_of(store), needle) for needle in user] == [False, False]
+        assert [reaches(kept, needle) for needle in user] == [True, True]
 
 
 # ---------------------------------------------------------------- `SyncStoreAdapter`
