@@ -26,6 +26,7 @@ import functools
 import weakref
 from collections.abc import Callable, Generator, Iterator, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 import pytest
 from pydantic import BaseModel, SecretStr
@@ -466,6 +467,136 @@ class TestAContainerIsAlsoAnObject:
         assert holding(caught.value, EMAIL) == [INNER]
 
 
+# ------------------------------------------------------------ a `__dict__` property
+
+
+def _property_raises(self: object) -> dict[str, Any]:
+    raise RuntimeError("the `__dict__` property ran")
+
+
+def _property_misses(self: object) -> dict[str, Any]:
+    raise AttributeError("the `__dict__` property ran")
+
+
+def _property_answers_another(self: object) -> dict[str, Any]:
+    return {}
+
+
+DICT_PROPERTIES: dict[str, Callable[[object], dict[str, Any]]] = {
+    "one that raises RuntimeError": _property_raises,
+    "one that raises AttributeError": _property_misses,
+    "one that answers another dict": _property_answers_another,
+}
+"""A class-level `__dict__` property: none of them is the instance's real storage."""
+
+STORED_BASES: dict[str, type] = {
+    "a plain object": object,
+    "a dict subclass": dict,
+    "a list subclass": list,
+    "a deque subclass": collections.deque,
+}
+
+ENTRY_SETTERS: dict[str, Callable[[Any, object], None]] = {
+    "a dict subclass": lambda made, held: made.__setitem__("kept", held),
+    "a list subclass": lambda made, held: made.append(held),
+    "a deque subclass": lambda made, held: made.append(held),
+}
+"""How to put `held` among the entries of each container base above."""
+
+
+def _with_property(base: type, answer: Callable[[object], dict[str, Any]]) -> Any:
+    """An instance of a class with a `__dict__` property and one slot, over a base that stored it.
+
+    The instance's own dict comes from `Stored`, a class with no property: the subclass adds the
+    property and a slot. Python 3.10 and 3.13 both let `made.attribute = ...` through, and it
+    lands in that dict: assignment does not go through the property.
+    """
+    stored = type("Stored", (base,), {})
+    hidden = type("Hidden", (stored,), {"__slots__": ("slot",), "__dict__": property(answer)})
+    return hidden()
+
+
+class TestADictPropertyIsNeverRun:
+    """A class may declare `__dict__` as a property. The walk reads the dict the instance really
+    has, and never runs that property: a property is not read, and one that raises, that raises
+    `AttributeError` or that answers another dict must not hide what the object keeps."""
+
+    @pytest.mark.parametrize("answer", DICT_PROPERTIES)
+    @pytest.mark.parametrize("base", ENTRY_SETTERS)
+    def test_the_credential_among_its_entries_is_found(self, base: str, answer: str) -> None:
+        made = _with_property(STORED_BASES[base], DICT_PROPERTIES[answer])
+        assert reaches(made, TOKEN) is False
+
+        ENTRY_SETTERS[base](made, TOKEN)
+
+        assert reaches(made, TOKEN) is True
+
+    @pytest.mark.parametrize("answer", DICT_PROPERTIES)
+    @pytest.mark.parametrize("base", STORED_BASES)
+    def test_the_credential_in_its_slot_is_found(self, base: str, answer: str) -> None:
+        made = _with_property(STORED_BASES[base], DICT_PROPERTIES[answer])
+        assert reaches(made, TOKEN) is False
+
+        made.slot = TOKEN
+
+        assert reaches(made, TOKEN) is True
+
+    @pytest.mark.parametrize("answer", DICT_PROPERTIES)
+    @pytest.mark.parametrize("base", STORED_BASES)
+    def test_the_credential_on_a_real_instance_attribute_is_found(
+        self, base: str, answer: str
+    ) -> None:
+        made = _with_property(STORED_BASES[base], DICT_PROPERTIES[answer])
+        assert reaches(made, TOKEN) is False
+
+        made.attribute = TOKEN
+
+        assert reaches(made, TOKEN) is True
+
+
+def _fixed_text(self: object) -> str:
+    return "refused"
+
+
+def _token_text(self: object) -> str:
+    return TOKEN
+
+
+def _failure_with(answer: Callable[[object], dict[str, Any]], text: Callable[[object], str]) -> Any:
+    """An exception class with a `__dict__` property. `BaseException` stores the real dict, so
+    the subclass's property sits over storage that exists."""
+    return type("HiddenFailure", (ValueError,), {"__dict__": property(answer), "__str__": text})
+
+
+class TestAnExceptionWithADictProperty:
+    """An exception's `args`, its text and its instance attributes are read whatever its class
+    declares `__dict__` to be. `__str__` is fixed in the first and the third, so that the text
+    does not show what is under test: the text is read before the rest."""
+
+    @pytest.mark.parametrize("answer", DICT_PROPERTIES)
+    def test_its_args_are_read(self, answer: str) -> None:
+        failure = _failure_with(DICT_PROPERTIES[answer], _fixed_text)(Opaque(TOKEN))
+
+        assert reaches(failure, TOKEN) is True
+
+    @pytest.mark.parametrize("answer", DICT_PROPERTIES)
+    def test_its_text_is_read_and_nothing_else_ends_the_walk(self, answer: str) -> None:
+        failure = _failure_with(DICT_PROPERTIES[answer], _token_text)()
+        quiet = _failure_with(DICT_PROPERTIES[answer], _fixed_text)()
+
+        assert reaches(failure, TOKEN) is True
+        assert reaches(quiet, TOKEN) is False
+
+    @pytest.mark.parametrize("answer", DICT_PROPERTIES)
+    def test_its_real_instance_attributes_are_read(self, answer: str) -> None:
+        failure = _failure_with(DICT_PROPERTIES[answer], _fixed_text)("refused")
+        assert reaches(failure, TOKEN) is False
+
+        failure.attribute = TOKEN
+
+        assert reaches(failure, TOKEN) is True
+
+
 class TestMemoryview:
     """A `memoryview` is compared like the bytes it shows. It holds no object, so a `SecretStr`
     cannot sit inside one; it is put out of scope by passing the view itself in `ignore`."""
@@ -704,3 +835,35 @@ class TestKnownLimits:
 
         own_local = f"{FILE}:test_a_known_limit_a_weak_reference_is_not_followed.kept"
         assert holding(caught.value, TOKEN) == [own_local]
+
+    def test_a_known_limit_a_weak_proxy_s_referent_attributes_are_not_read(self) -> None:
+        """A `weakref.proxy` is a weak reference as well: the frame does not keep its referent
+        alive. The walk reads an object's `__dict__` through the descriptor its class declares,
+        and the proxy's class declares none, so the referent's attributes are not read. A
+        referent that is a container still gives up its entries, because `isinstance` sees
+        the referent's class through the proxy."""
+
+        class Referent(dict[str, object]):
+            pass
+
+        kept = Keeper(TOKEN)
+        entries = Referent(kept=TOKEN)
+
+        assert reaches(weakref.proxy(kept), TOKEN) is False
+        assert reaches(weakref.proxy(entries), TOKEN) is True
+
+    def test_a_known_limit_a_dict_property_in_the_class_that_first_stores_it_hides_it(self) -> None:
+        """When the class body that first gives instances a dict is the one that declares the
+        `__dict__` property, CPython adds no descriptor for that dict (3.10 and 3.13 alike), so
+        it has no accessor short of `gc` or `ctypes`: its attributes are not read, and the
+        property is not run. Its entries and its slot are read. The slot sits beside the dict
+        by naming `__dict__` in `__slots__`, which the property in the body then replaces."""
+        namespace = {"__slots__": ("slot", "__dict__"), "__dict__": property(_property_raises)}
+        made: Any = type("OwnBody", (dict,), namespace)()
+        made["key"] = "kept in an entry"
+        made.slot = "kept in a slot"
+        made.attribute = "kept on an attribute"
+
+        assert reaches(made, "kept in an entry") is True
+        assert reaches(made, "kept in a slot") is True
+        assert reaches(made, "kept on an attribute") is False
