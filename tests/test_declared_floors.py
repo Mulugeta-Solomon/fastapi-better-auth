@@ -327,7 +327,7 @@ def with_project_line(line: str) -> str:
     ("body", "offender"),
     [
         (f'"legacy-redis" = {LEGACY}\n', '"legacy-redis" = '),
-        (f"'legacy-redis' = {LEGACY}\n", "'legacy-redis' = "),
+        (f"'legacy-redis' = {LEGACY}\n", "legacy-redis"),
         (f"redis = {LEGACY}\n    legacy = {LEGACY}\n", "    legacy = "),
         (f"redis = {LEGACY}\nlegacy.sub = {LEGACY}\n", "legacy.sub = "),
         (f'a = ["a1>=1"] b = {LEGACY}\n', "b = "),
@@ -400,9 +400,9 @@ def test_a_second_dependencies_assignment_is_refused(
 @pytest.mark.parametrize(
     ("header", "offender"),
     [
-        ('[project."optional-dependencies"]', '[project."optional-dependencies"]'),
-        ("[project . optional-dependencies]", "[project . optional-dependencies]"),
-        ("[project.optional-dependencies.legacy]", "[project.optional-dependencies.legacy]"),
+        ('[project."optional-dependencies"]', 'project."optional-dependencies"'),
+        ("[project . optional-dependencies]", "project . optional-dependencies"),
+        ("[project.optional-dependencies.legacy]", "project.optional-dependencies.legacy"),
         (
             '[project.optional-dependencies]\na = ["a1>=1"]\n[project.optional-dependencies]',
             "twice",

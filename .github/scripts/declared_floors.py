@@ -41,7 +41,17 @@ REQUIREMENT = re.compile(
 )
 CLAUSE = re.compile(rf"(?P<operator>>=|<)[ \t]*(?P<version>{VERSION})")
 HEADER = re.compile(r"^\[(?P<name>[^\[\]\n]+)\][ \t]*(?:#.*)?$", re.MULTILINE)
-ASSIGNMENT = re.compile(r"^(?P<key>[A-Za-z0-9_-]+)[ \t]*=[ \t]*(?P<list>\[)?", re.MULTILINE)
+KEY_PART = r"""[A-Za-z0-9_-]+|"[^"\n]*"|'[^'\n]*'"""
+PART = re.compile(KEY_PART)
+PROJECT_KEY = re.compile(
+    rf"^(?P<indent>[ \t]*)(?P<key>(?:{KEY_PART})(?:[ \t]*\.[ \t]*(?:{KEY_PART}))*)[ \t]*=[ \t]*"
+    r"(?P<list>\[)?",
+    re.MULTILINE,
+)
+BARE_ASSIGNMENT = re.compile(r"(?P<key>[A-Za-z0-9_-]+)[ \t]*=[ \t]*(?P<list>\[)?")
+BLANK_LINES = re.compile(r"(?:[ \t\r]*(?:#[^\n]*)?\n)*")
+LINE_END = re.compile(r"[ \t\r]*(?:#[^\n]*)?\n")
+HEADER_NOISE = re.compile(r"[\s\"']")
 PLAIN = re.compile(r"[A-Za-z0-9.+!_-]{1,64}")
 """A version string that is safe to print as it is; anything else is quoted."""
 SEPARATORS = " \t\r\n,"
@@ -62,9 +72,31 @@ class Requirement:
 # --- reading pyproject.toml ---------------------------------------------------------------------
 
 
+def line_at(text: str, start: int) -> str:
+    """The line that begins at `start`, bounded, for a message."""
+    return text[start:].split("\n", 1)[0][:64]
+
+
+def check_headers(names: Sequence[str]) -> None:
+    """Refuse a header for `[project]` or the extras that is written any way but the plain one."""
+    seen: set[str] = set()
+    for raw in names:
+        plain = HEADER_NOISE.sub("", raw)
+        if plain not in ("project", EXTRAS) and not plain.startswith(f"{EXTRAS}."):
+            continue
+        if plain != raw or plain not in ("project", EXTRAS):
+            raise FloorError(
+                f"table header {raw[:64]!r} cannot be read: write [project] and [{EXTRAS}] plainly"
+            )
+        if plain in seen:
+            raise FloorError(f"table header {raw!r} is written twice")
+        seen.add(plain)
+
+
 def sections(text: str) -> dict[str, str]:
     """Each table's body, by its header's name."""
     headers = list(HEADER.finditer(text))
+    check_headers([header["name"].strip() for header in headers])
     return {
         header["name"].strip(): text[
             header.end() : headers[index + 1].start() if index + 1 < len(headers) else len(text)
@@ -73,14 +105,14 @@ def sections(text: str) -> dict[str, str]:
     }
 
 
-def strings(text: str, start: int, where: str) -> list[str]:
-    """The double-quoted strings of the TOML list that opened just before `start`."""
+def strings(text: str, start: int, where: str) -> tuple[list[str], int]:
+    """The double-quoted strings of the TOML list that opened just before `start`, and where it ends."""
     found: list[str] = []
     index = start
     while index < len(text):
         char = text[index]
         if char == "]":
-            return found
+            return found, index + 1
         if char == '"':
             end = text.find('"', index + 1)
             if end < 0 or "\n" in text[index:end] or "\\" in text[index:end]:
@@ -105,18 +137,56 @@ def requirement_texts(text: str) -> list[str]:
     if EXTRAS not in tables:
         raise FloorError(f"{PYPROJECT} has no [{EXTRAS}] table")
     project = tables["project"]
-    dependencies = [
-        found for found in ASSIGNMENT.finditer(project) if found["key"] == "dependencies"
-    ]
+    dependencies = project_dependencies(project)
     if len(dependencies) != 1 or dependencies[0]["list"] is None:
         raise FloorError("[project] has no dependencies list")
-    listed = strings(project, dependencies[0].end(), "[project] dependencies")
-    extras = tables[EXTRAS]
-    for found in ASSIGNMENT.finditer(extras):
+    listed, _ = strings(project, dependencies[0].end(), "[project] dependencies")
+    return listed + extra_requirements(tables[EXTRAS])
+
+
+def project_dependencies(project: str) -> list[re.Match[str]]:
+    """The `dependencies = ` assignments of `[project]`; any other way to declare requirements there
+    is refused. A quoted key is refused whatever it names: `"depend\\u0065ncies"` is that key."""
+    found: list[re.Match[str]] = []
+    for match in PROJECT_KEY.finditer(project):
+        parts = PART.findall(match["key"])
+        quoted = any(part[0] in "\"'" for part in parts)
+        extras = parts[0] == "optional-dependencies"
+        misplaced = parts[0] == "dependencies" and (match["indent"] or len(parts) > 1)
+        if quoted or extras or misplaced:
+            raise FloorError(
+                f"[project] {match['key'][:64]!r} declares requirements in a way this cannot read:"
+                f" write `dependencies = [...]` and the [{EXTRAS}] table"
+            )
+        if parts[0] == "dependencies":
+            found.append(match)
+    return found
+
+
+def extra_requirements(body: str) -> list[str]:
+    """Every requirement of the extras table, read front to back: after the declarations it read,
+    only blank lines and comments may remain, so no declaration is passed over."""
+    body += "\n"
+    listed: list[str] = []
+    position = 0
+    while True:
+        blank = BLANK_LINES.match(body, position)
+        position = blank.end() if blank else position
+        if position >= len(body):
+            return listed
+        found = BARE_ASSIGNMENT.match(body, position)
+        if found is None:
+            raise FloorError(f"[{EXTRAS}] cannot read {line_at(body, position)!r}")
         if found["list"] is None:
             raise FloorError(f"[{EXTRAS}] {found['key']} is not a list of strings")
-        listed += strings(extras, found.end(), f"[{EXTRAS}] {found['key']}")
-    return listed
+        items, end = strings(body, found.end(), f"[{EXTRAS}] {found['key']}")
+        tail = LINE_END.match(body, end)
+        if tail is None:
+            raise FloorError(
+                f"[{EXTRAS}] {found['key']}: cannot read {line_at(body, end)!r} after the list"
+            )
+        listed += items
+        position = tail.end()
 
 
 def parse_requirement(text: str) -> Requirement:
