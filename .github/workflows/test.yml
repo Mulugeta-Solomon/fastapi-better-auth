@@ -100,6 +100,8 @@ jobs:
         run: uv lock --resolution lowest-direct
       - name: Sync (dev group)
         run: uv sync --frozen
+      - name: Check the declared floors were installed
+        run: uv run --frozen python .github/scripts/declared_floors.py
       - name: Test (unit lane)
         run: uv run --frozen pytest -q -rs
 
@@ -210,6 +212,8 @@ jobs:
         run: uv lock --resolution lowest-direct
       - name: Sync (dev group)
         run: uv sync --frozen
+      - name: Check the declared floors were installed
+        run: uv run --frozen python .github/scripts/declared_floors.py
       - name: Conformance lane (declared floors, no coverage gate)
         run: uv run --frozen pytest -m e2e -q -rs
       - name: Harness logs

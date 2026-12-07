@@ -776,7 +776,7 @@ def floors_check_problems(job: str) -> list[str]:
     """Every way a floors job could run its tests on versions nobody compared with the floors."""
     blocks = [[block.strip() for block in run_blocks(step)] for step in steps(job)]
     problems: list[str] = []
-    if job.count(FLOORS_CHECK_STEP) != 1:
+    if steps(job).count(FLOORS_CHECK_STEP) != 1:
         problems.append(f"does not run {FLOORS_CHECK_COMMAND!r} as one step, word for word")
     synced = first_step(blocks, lambda block: block == FLOORS_SYNC)
     checked = first_step(blocks, lambda block: block == FLOORS_CHECK_COMMAND)
