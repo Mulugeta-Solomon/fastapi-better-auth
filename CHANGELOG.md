@@ -10,6 +10,27 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
+### Security
+
+- **A lookup cancelled as its database call finished left the rows it had read in a store
+  frame.** From 0.7.0 to 0.8.1, when a request was cancelled in the moment
+  `SqlAlchemySessionStore`'s database call completed, or the call completed after its caller had
+  left, the cancellation's traceback kept a frame that still held the finished call, and through
+  it the rows read: the stored session, token included, and the user. An error handler or
+  reporter that reads the frame locals of a cancellation could read them there. 0.8.1's note
+  that no frame of the stores holds the token when a lookup is cancelled missed this case. The
+  frame keeps neither the call nor its result now. A call still winding down after its caller
+  left is kept by the store until it ends, as before.
+- **The user an answer describes stayed in library frames when the answer was refused.** An
+  email and a name are personal data, not a credential, and `SECURITY.md` listed them as not
+  scrubbed: on a refusal's traceback (a banned user's, a user model that rejects the payload, a
+  stored record that cannot be read) the frames of the built-in verifiers and the shipped
+  session stores still held the user record, its payload, or a bearer token's decoded claims,
+  where an error reporter that captures frame locals could read them. Those frames drop them now
+  as they drop a credential. The user's id and the ban a refusal reports stay, and when your own
+  user model's validator raises, the validation library's frames hold the payload it was
+  validating.
+
 ### Documentation
 
 - `SECURITY.md` and [HTTP clients](docs/http-clients.md#proxies-and-the-environment) now say
