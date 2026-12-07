@@ -8,6 +8,7 @@ of our supported surface untested.
 from __future__ import annotations
 
 import importlib.util
+import os
 from collections.abc import Generator
 
 import pytest
@@ -37,6 +38,34 @@ def _load_the_speed_independent_profile() -> None:
 
 
 _load_the_speed_independent_profile()
+
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+NO_PROXY_SPELLINGS = ("NO_PROXY", "no_proxy")
+
+
+def no_proxy_with_loopback(*held: str) -> str:
+    """Every name in the comma lists in `held`, in order and once each, then the loopback
+    hosts that none of them named."""
+    names = dict.fromkeys(
+        name.strip() for value in held for name in value.split(",") if name.strip()
+    )
+    return ",".join([*names, *(host for host in LOOPBACK_HOSTS if host not in names)])
+
+
+def exempt_loopback_from_proxies() -> None:
+    """Keep the machine's proxy setting out of the unit tests (F83).
+
+    The shipped clients trust the environment, so a machine with a proxy sends a fetch to
+    `127.0.0.1` through it. A non-empty `NO_PROXY` also makes Python read the proxy settings from
+    the environment alone, never from the system. Both spellings get the union of what either held
+    (the lowercase one wins on Linux, so seeding one alone would drop the other's entries), and
+    the real environment is set so that a child process inherits it."""
+    merged = no_proxy_with_loopback(*(os.environ.get(each, "") for each in NO_PROXY_SPELLINGS))
+    for spelling in NO_PROXY_SPELLINGS:
+        os.environ[spelling] = merged
+
+
+exempt_loopback_from_proxies()
 
 
 def pytest_configure(config: pytest.Config) -> None:
