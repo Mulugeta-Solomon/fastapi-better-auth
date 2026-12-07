@@ -40,6 +40,7 @@ from tests.deadlines import GUARD
 from tests.emit_frames import chained, is_library, library_frames, traceback_frames, where
 from tests.fakes import resolver_of
 from tests.refusal_frames import reaches
+from tests.user_half import USER_FIELDS, USER_NEEDLES
 
 NEEDLES = {
     "token": remote_fixtures.TOKEN,
@@ -48,8 +49,12 @@ NEEDLES = {
 }
 """Every part of the forwarded cookie, by name. Module constants, never rendered by `pytest -l`."""
 
-FIRST_CHUNK = json.dumps(remote_fixtures.document()).encode()[:-1]
-"""All of a real get-session answer but its last byte: upstream names the session token in it."""
+USER = dict(USER_NEEDLES)
+"""The user half's email and name (`tests/user_half.py`), which the body read so far carries."""
+
+FIRST_CHUNK = json.dumps(remote_fixtures.document(**USER_FIELDS)).encode()[:-1]
+"""All of a real get-session answer but its last byte: upstream names the session token in it,
+and the user half's needles."""
 
 ADAPTER_FRAMES = ("httpx_transports.py:_fetch", "httpx_transports.py:_capped")
 
@@ -140,13 +145,15 @@ def deployed(transport: Transport) -> RemoteVerifier:
     return verifier
 
 
-def reached_in_library(exc: BaseException) -> dict[str, list[str]]:
-    """Per credential part, every `file:function.local` of a library frame that reaches it.
+def reached_in_library(
+    exc: BaseException, needles: dict[str, str] = NEEDLES
+) -> dict[str, list[str]]:
+    """Per needle, every `file:function.local` of a library frame that reaches it.
 
     `self` is a local like any other: a reporter that captures locals serializes it.
     """
     found: dict[str, list[str]] = {}
-    for name, needle in NEEDLES.items():
+    for name, needle in needles.items():
         hits = {
             where(frame, local)
             for current in chained(exc)
@@ -196,6 +203,21 @@ async def test_a_fetch_cancelled_mid_body_leaves_the_cookie_in_no_library_frame(
         "the cancellation did not land while the adapter was reading the body"
     )
     assert reached_in_library(cancelled) == {}
+
+
+@pytest.mark.anyio
+async def test_a_fetch_cancelled_mid_body_leaves_the_user_in_no_library_frame(
+    library: Library,
+) -> None:
+    """The body read so far carries the user half too. The adapters are not among the frames
+    the user-half promise names (the verifiers' and the stores'); this row measures them."""
+    assert all(needle.encode() in FIRST_CHUNK for needle in USER.values())
+
+    cancelled = await cancelled_mid_body(library)
+
+    walked = library_frames(cancelled)
+    assert [frame for frame in ADAPTER_FRAMES if frame not in walked] == []
+    assert reached_in_library(cancelled, USER) == {}
 
 
 @pytest.mark.anyio
