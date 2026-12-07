@@ -62,8 +62,8 @@ def carries_the_user(value: str | bytes | Mapping[str, Any] | StoredUser | None)
         return carries_the_user(value.payload)
     if isinstance(value, Mapping):
         return all(value.get(key) == needle for key, needle in USER_FIELDS.items())
-    text = value.decode() if isinstance(value, bytes) else value
-    return all(needle in text for needle in USER_NEEDLES.values())
+    raw = value if isinstance(value, bytes) else value.encode()
+    return all(needle.encode() in raw for needle in USER_NEEDLES.values())
 
 
 def _all_holders(exc: BaseException, ignore: Sequence[object]) -> set[str]:

@@ -7,11 +7,15 @@ same instrument as every other refusal, through the resolver FastAPI itself awai
 
 from __future__ import annotations
 
+import dataclasses
 import inspect
+import time
 from collections.abc import Callable
 from types import FrameType
 from typing import Any
 
+import anyio
+import anyio.to_thread
 import pytest
 from exceptiongroup import ExceptionGroup
 
@@ -39,8 +43,17 @@ from tests.refusal_frames import (
     stored_session,
 )
 from tests.unavailable_support import RaisingVerifier
+from tests.user_half import (
+    carries_the_user,
+    library_holders,
+    needled_user,
+    outside_holders,
+    with_needled_user,
+)
 
 OPT_IN: dict[str, Any] = {"unavailable_status": 503, "unavailable_retry_after": 7}
+LATE = 0.06
+"""How long the late user answer takes: three times the deadline its row configures."""
 
 
 async def refused_with(verifier: Any, connection: Any, **settings: Any) -> BaseException:
@@ -134,6 +147,72 @@ async def test_a_rule_s_converted_refusal_holds_no_cookie_material(needle: str) 
     ignored = [connection, credential, session, needle]
     assert holding(caught.value, needle, ignore=ignored) == []
     assert caught.value.__context__ is None
+
+
+VERIFIED_SESSION_HOLDERS = ["authz.py:authorized.session", "authz.py:permitted.session"]
+"""The rule's own frames, which hold the verified session (its user included) as a parameter:
+the product, outside the user-half promise, named so any other holder is still found."""
+
+
+@pytest.mark.anyio
+async def test_a_rule_s_converted_refusal_holds_the_user_only_in_the_rule_s_frames() -> None:
+    """The user half, on the same refusal: the verified session is the product, and the frames
+    that hand it to a rule hold it. Nothing else may: the replaced refusal included."""
+    store = Store(session=with_needled_user(stored_session()))
+    verifier = CookieVerifier(
+        secret=SECRET,
+        store=store,
+        csrf=CsrfDisabled(reason="this row is not about cross-site request forgery"),
+        secure_cookies=False,
+    )
+    connection = request(cookies=[f"{COOKIE_NAME}={COOKIE_VALUE}"])
+    credential = verifier.extract(connection)
+    assert credential is not None
+    session = await verifier.verify(credential, User)
+    gate = BetterAuth(verifiers=[verifier], **OPT_IN).require(_store_down, reason="calls the store")
+
+    with pytest.raises(AuthServiceUnavailable503) as caught:
+        await gate(session=session)
+
+    assert carries_the_user(session.user.model_dump())
+    assert library_holders(caught.value, [connection, credential, store]) == (
+        VERIFIED_SESSION_HOLDERS
+    )
+
+
+def _store_down(_session: Session[User]) -> bool:
+    raise AuthServiceUnavailable(reason="the rule's own lookup could not complete")
+
+
+class _LateUserStore:
+    """The session in time, without its user; the user after the verifier's deadline."""
+
+    async def fetch_session_by_token(self, token: str) -> Any:
+        return dataclasses.replace(stored_session(), user=None)
+
+    async def fetch_user_by_id(self, user_id: str) -> Any:
+        await anyio.to_thread.run_sync(time.sleep, LATE)
+        return needled_user()
+
+
+@pytest.mark.anyio
+async def test_the_mode_a_503_over_a_late_user_answer_holds_no_user() -> None:
+    """A new object raised `from None`: whatever the by-id lookup's frame held, it is not on it."""
+    store = _LateUserStore()
+    verifier = CookieVerifier(
+        secret=SECRET,
+        store=store,
+        csrf=CsrfDisabled(reason="this row is not about cross-site request forgery"),
+        secure_cookies=False,
+        lookup_timeout=LATE / 3,
+    )
+    connection = request(cookies=[f"{COOKIE_NAME}={COOKIE_VALUE}"])
+
+    error = await refused_with(verifier, connection, **OPT_IN)
+
+    assert isinstance(error, AuthServiceUnavailable503)
+    assert library_holders(error, [connection, store]) == []
+    assert outside_holders(error, [connection, store]) == []
 
 
 GROUPED_CREDENTIAL = "regrouped-credential-0123456789"

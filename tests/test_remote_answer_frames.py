@@ -10,7 +10,10 @@ answered too. Each answer names the session token wherever its shape allows a bo
 mismatched one names another session's token, which is a needle as well). Each one also carries a
 `set-cookie` naming the presented cookie whole, on every reply the row scripts, because a header
 is possible on every shape, `200 + null` included: a frame that keeps only the headers is found
-too. `test_every_answer_names_a_token_or_says_why_it_cannot` keeps both true.
+too. `test_every_answer_names_a_token_or_says_why_it_cannot` keeps both true. Each answer that
+carries a user also carries the user half's email and name (`tests/user_half.py`), which are
+needles as well; one that cannot says why (`NO_USER`), and only pydantic's own frame may hold them
+when the application's validator raises.
 
 Each row drives the dispatcher through the resolver FastAPI awaits, on both backends, with the
 default configuration and with `unavailable_status=503`. The exception the application receives
@@ -63,6 +66,7 @@ from tests.log_hygiene import broken_log_filter, capturing
 from tests.refusal_frames import Unparsable, holding
 from tests.test_refusal_clock_contained import SeamBroke, leaked_into, raising, rendered
 from tests.transports import Reply, json_reply
+from tests.user_half import USER_FIELDS, USER_NEEDLES, carries_the_user
 
 OTHER_TOKEN = "AnotherSessionToken0123456789xyz"
 """The token a mismatched answer names instead: another session's live credential."""
@@ -72,11 +76,14 @@ NEEDLES = {
     "cookie": remote_fixtures.COOKIE_VALUE,
     "signature": remote_fixtures.COOKIE_VALUE.rpartition(".")[2],
     "other token": OTHER_TOKEN,
+    **USER_NEEDLES,
 }
-"""What must never be held, by name. Module constants, which `pytest -l` never renders."""
+"""What must never be held, by name: the credentials, and the user half's email and name
+(`tests/user_half.py`). Module constants, which `pytest -l` never renders."""
 
-WHOLE = json.dumps(remote_fixtures.document()).encode()
-"""A real get-session answer for the presented cookie: it names the session token."""
+WHOLE = json.dumps(remote_fixtures.document(**USER_FIELDS)).encode()
+"""A real get-session answer for the presented cookie: it names the session token and carries
+the user half's needles."""
 
 NESTING = 1_000_000
 """Arrays around the answer. Deep enough that the decoder raises `RecursionError` whether the
@@ -123,7 +130,7 @@ class RaisesOnSecondRead:
 
 
 def _answering(**over: Any) -> Callable[[], Reply]:
-    return lambda: json_reply(remote_fixtures.document(**over))
+    return lambda: json_reply(remote_fixtures.document(**{**USER_FIELDS, **over}))
 
 
 def _whole(status: int = 200, content_type: str | None = "application/json") -> Callable[[], Reply]:
@@ -132,7 +139,7 @@ def _whole(status: int = 200, content_type: str | None = "application/json") -> 
 
 def _shaped(build: Callable[[dict[str, Any]], object]) -> Callable[[], Reply]:
     """A JSON answer built from a fresh document, so no row edits another's."""
-    return lambda: json_reply(build(remote_fixtures.document()))
+    return lambda: json_reply(build(remote_fixtures.document(**USER_FIELDS)))
 
 
 def _without(half: str, key: str) -> Callable[[dict[str, Any]], object]:
@@ -162,6 +169,8 @@ class Answer:
     carries `remote_fixtures.SET_COOKIE`; `no_set_cookie` says why the row's own answer cannot.
     `bearer_rung` makes the probe's bare GET answer `200 + null`, so the answer under test is the
     bearer rung's, refused under `refuse_unsigned_bearer`; `advisory` leaves that flag off.
+    `outside` names the frames that are not this library's which hold the user on the logged
+    traceback: pydantic's, validating the application's model.
     """
 
     reply: Callable[[], Reply]
@@ -180,6 +189,7 @@ class Answer:
     bearer_rung: bool = False
     advisory: bool = False
     max_bytes: int | None = None
+    outside: tuple[str, ...] = ()
 
     def own(self) -> Reply:
         """The answer under test, with the `set-cookie` unless the row says why it cannot."""
@@ -199,6 +209,21 @@ def sets_the_cookie(reply: Reply) -> bool:
     whole = f"{remote_fixtures.COOKIE_NAME}={remote_fixtures.COOKIE_VALUE}"
     return whole in reply.response().headers.get("set-cookie", "")
 
+
+PYDANTIC_VALIDATING = "main.py:model_validate.obj"
+"""Pydantic's own frame, holding the payload it validates when the application's validator
+raises: a third party's frame, outside what this library can scrub."""
+
+NO_USER = {
+    "a JSON string that is the token": "the body is a bare string, with no user in it",
+    "200 + null, signature not verified": "the body is the literal null and nothing else",
+    "200 + null, signature verified": "the body is the literal null and nothing else",
+    "an answer with no user": "the row is the answer that carries no user",
+    "an answer whose user is not an object": "the user is replaced by a bare id string",
+    "a broken log filter at the session warning": "the answer is the session half alone",
+    "the probe answered an unreadable session document": "the answer is the session half alone",
+}
+"""The answers whose body carries no user half, each saying why (`tests/user_half.py`)."""
 
 DOCUMENT_FROM = "remote_response.py:session_document_from"
 UNREADABLE = "answered a document this bridge cannot read"
@@ -366,6 +391,7 @@ ANSWERS: dict[str, Answer] = {
         "parsing.py:parse_user",
         logged=ModelBroke,
         model=lambda: ValidatorBreaks,
+        outside=(PYDANTIC_VALIDATING,),
     ),
     # A log filter that raises at each warning reached after the answer: the containment's own
     # log call raises it again, and the second carries the first as its context.
@@ -374,6 +400,13 @@ ANSWERS: dict[str, Answer] = {
     ),
     "a broken log filter at the session warning": Answer(
         _shaped(lambda document: {"session": document["session"]}),
+        RuntimeError,
+        BROKEN,
+        "diagnostics.py:unusable",
+        broken_filter=True,
+    ),
+    "a broken log filter at the session warning, its user parsed": Answer(
+        _shaped(_without("session", "expiresAt")),
         RuntimeError,
         BROKEN,
         "diagnostics.py:unusable",
@@ -634,5 +667,21 @@ async def test_upstreams_answer_is_in_no_frame_of_what_the_application_receives(
         assert row.site in library_frames(origin), "not raised through the row's site"
     assert held(exc, ignore) == []
     assert leaked_into(rendered(records), NEEDLES) == []
-    assert [held(each, ignore) for each in logged] == [[] for _ in logged]
-    assert [each.held for each in seen if each.logged is not None] == [() for _ in logged]
+    assert [held(each, ignore) for each in logged] == [list(row.outside) for _ in logged]
+    assert [each.held for each in seen if each.logged is not None] == [row.outside for _ in logged]
+
+
+def test_every_answer_carries_the_user_or_says_why_it_cannot() -> None:
+    """The user half's blind spot, closed as the token's is: an answer whose body carries no user
+    gives the user needles nothing to find, so it says why."""
+    silent = [
+        label
+        for label, row in ANSWERS.items()
+        if not carries_the_user(row.reply().content) and label not in NO_USER
+    ]
+    carried_anyway = [
+        label for label in NO_USER if carries_the_user(ANSWERS[label].reply().content)
+    ]
+
+    assert silent == [], "an answer carries no user and does not say why"
+    assert carried_anyway == [], "an answer said to carry no user carries one"

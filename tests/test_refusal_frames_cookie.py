@@ -44,6 +44,7 @@ from tests.refusal_frames import (
     stored_session,
 )
 from tests.skips import platform_lacks_if
+from tests.user_half import USER_NEEDLES, carries_the_user, with_needled_user
 
 FILE = "test_refusal_frames_cookie.py"
 
@@ -571,6 +572,46 @@ class TestCookieRefusals:
         error = await refused(verifier, connection, model=model)
 
         assert holding(error, COOKIE_VALUE, ignore=[connection, store]) == []
+
+
+NO_USER = {
+    "store miss": "the store answers no session, so no user is ever read",
+    "store raises": "the store raises before it answers anything",
+}
+"""The rows whose store holds no user, each saying why (`tests/user_half.py`)."""
+
+
+def needled_row(label: str) -> tuple[CookieVerifier, Any, Any, Store]:
+    """`cookie_row(label)`, its stored user's payload carrying both user needles."""
+    verifier, connection, model, store = cookie_row(label)
+    if store.session is not None:
+        store.session = with_needled_user(store.session)
+    return verifier, connection, model, store
+
+
+class TestCookieRefusalsHoldNoUser:
+    """The same matrix, for the user half: every frame, the dispatcher's and the test's own, and
+    nothing a frame holds may carry the stored user's email or name (`tests/user_half.py`)."""
+
+    @pytest.mark.parametrize("label", COOKIE_ROWS)
+    def test_every_row_carries_the_user_or_says_why_not(self, label: str) -> None:
+        _verifier, _connection, _model, store = needled_row(label)
+        user = None if store.session is None else store.session.user
+
+        assert carries_the_user(user) is (label not in NO_USER)
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("label", COOKIE_ROWS)
+    async def test_no_frame_holds_the_user(self, label: str) -> None:
+        verifier, connection, model, store = needled_row(label)
+
+        error = await refused(verifier, connection, model=model)
+
+        assert [
+            where
+            for needle in USER_NEEDLES.values()
+            for where in holding(error, needle, ignore=[connection, store])
+        ] == []
 
 
 # ---------------------------------------------------------------- the WebSocket handshake
