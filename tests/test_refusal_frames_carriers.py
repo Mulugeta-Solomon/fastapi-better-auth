@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import collections
 import functools
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterator, Mapping
 from dataclasses import dataclass
 
 import pytest
@@ -299,6 +299,166 @@ class TestCarriers:
         """The needle need not look like a token: an email in a user's shape, in the carrier."""
         with pytest.raises(RuntimeError) as caught:
             _refuse(CARRIERS[name].build(SHAPES[shape]()))
+
+        assert holding(caught.value, EMAIL) == [INNER]
+
+
+# ---------------------------------------------------------------- a container that is also an object
+
+
+class _DequeAttr(collections.deque[object]):
+    def __init__(self, held: object) -> None:
+        super().__init__()
+        self.kept = held
+
+
+class _DequeSlot(collections.deque[object]):
+    __slots__ = ("kept",)
+
+    def __init__(self, held: object) -> None:
+        super().__init__()
+        self.kept = held
+
+
+class _DictAttr(dict[str, object]):
+    def __init__(self, held: object) -> None:
+        super().__init__()
+        self.kept = held
+
+
+class _DictSlot(dict[str, object]):
+    __slots__ = ("kept",)
+
+    def __init__(self, held: object) -> None:
+        super().__init__()
+        self.kept = held
+
+
+class _ListAttr(list[object]):
+    def __init__(self, held: object) -> None:
+        super().__init__()
+        self.kept = held
+
+
+class _ListSlot(list[object]):
+    __slots__ = ("kept",)
+
+    def __init__(self, held: object) -> None:
+        super().__init__()
+        self.kept = held
+
+
+class _SetAttr(set[object]):
+    def __init__(self, held: object) -> None:
+        super().__init__()
+        self.kept = held
+
+
+class _SetSlot(set[object]):
+    __slots__ = ("kept",)
+
+    def __init__(self, held: object) -> None:
+        super().__init__()
+        self.kept = held
+
+
+class _FrozensetAttr(frozenset[object]):
+    kept: object = None
+
+
+class _FrozensetSlot(frozenset[object]):
+    __slots__ = ("kept",)
+
+
+class _TupleAttr(tuple[object, ...]):
+    """A `tuple` subclass cannot declare a non-empty `__slots__`, so it has the attribute only."""
+
+    kept: object = None
+
+
+def _frozenset_attr(held: object) -> object:
+    made = _FrozensetAttr()
+    made.kept = held
+    return made
+
+
+def _frozenset_slot(held: object) -> object:
+    made = _FrozensetSlot()
+    made.kept = held
+    return made
+
+
+def _tuple_attr(held: object) -> object:
+    made = _TupleAttr()
+    made.kept = held
+    return made
+
+
+class _MappingAttr(Mapping[str, object]):
+    """An empty mapping that keeps something beside its entries."""
+
+    def __init__(self, held: object) -> None:
+        self.kept = held
+
+    def __getitem__(self, key: str) -> object:
+        raise KeyError(key)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(())
+
+    def __len__(self) -> int:
+        return 0
+
+
+class _MappingSlot(Mapping[str, object]):
+    __slots__ = ("kept",)
+
+    def __init__(self, held: object) -> None:
+        self.kept = held
+
+    def __getitem__(self, key: str) -> object:
+        raise KeyError(key)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(())
+
+    def __len__(self) -> int:
+        return 0
+
+
+CONTAINER_SUBCLASSES: dict[str, Callable[[object], object]] = {
+    "a deque subclass, on an attribute": _DequeAttr,
+    "a deque subclass, in a slot": _DequeSlot,
+    "a dict subclass, on an attribute": _DictAttr,
+    "a dict subclass, in a slot": _DictSlot,
+    "a list subclass, on an attribute": _ListAttr,
+    "a list subclass, in a slot": _ListSlot,
+    "a set subclass, on an attribute": _SetAttr,
+    "a set subclass, in a slot": _SetSlot,
+    "a frozenset subclass, on an attribute": _frozenset_attr,
+    "a frozenset subclass, in a slot": _frozenset_slot,
+    "a tuple subclass, on an attribute": _tuple_attr,
+    "a Mapping subclass, on an attribute": _MappingAttr,
+    "a Mapping subclass, in a slot": _MappingSlot,
+}
+"""Each container, empty, with `held` kept on the object itself rather than among its entries."""
+
+
+class TestAContainerIsAlsoAnObject:
+    """A container's own `__dict__` and slots are read as well as its entries: a reporter's
+    `repr` of a subclass may show either, and the walk must not stop at the entries."""
+
+    @pytest.mark.parametrize("name", CONTAINER_SUBCLASSES)
+    def test_what_it_keeps_beside_its_entries_is_found(self, name: str) -> None:
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(CONTAINER_SUBCLASSES[name](TOKEN))
+
+        assert holding(caught.value, TOKEN) == [INNER]
+
+    @pytest.mark.parametrize("name", CONTAINER_SUBCLASSES)
+    def test_a_user_s_plain_detail_it_keeps_is_found(self, name: str) -> None:
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(CONTAINER_SUBCLASSES[name](Profile(email=EMAIL)))
 
         assert holding(caught.value, EMAIL) == [INNER]
 
