@@ -10,7 +10,7 @@ planted tree or planted text, so a green result means clean rather than blind:
   `newest` is no older than the default (a Dependabot bump there stays green);
 - `test.yml` runs exactly one leg per line, each handing Compose its own line's files;
 - the required check `e2e conformance + combined coverage` is a gate that fails unless every
-  leg passed, and every other required check name is still a job;
+  leg and the `e2e-floors` job passed, and every other required check name is still a job;
 - the `e2e-floors` job runs the live tests once on the default line with the declared floors
   installed (`uv lock --resolution lowest-direct`, then `uv sync --frozen`, never `--locked`),
   and checks its backend line like a leg does.
@@ -54,7 +54,6 @@ REQUIRED_CHECKS = (
     GATE_NAME,
 )
 """The names the ruleset on `main` requires, exactly. The ruleset will not change with this file."""
-GATE_CONDITION = 'if [ "$E2E_RESULT" != "success" ]; then'
 
 
 class LineLike(Protocol):
@@ -801,25 +800,39 @@ def gate() -> str:
     return found[0]
 
 
-def gate_problems(job: str) -> list[str]:
-    """Every way the gate could report success while a leg did not pass."""
+GATE_RESULTS = (("E2E_RESULT", MATRIX_JOB), ("E2E_FLOORS_RESULT", FLOORS_JOB))
+"""Each result the gate reads: the variable it lands in, and the job it comes from."""
+
+
+def result_problems(variable: str, needed: str, job: str, script: Sequence[str]) -> list[str]:
+    """Every way the gate could ignore, or pass on, the result of one job it needs."""
     problems: list[str] = []
-    if not re.search(rf"^    needs: \[?{MATRIX_JOB}\]?$", job, re.MULTILINE):
-        problems.append(f"does not need {MATRIX_JOB}")
+    if f"{variable}: ${{{{ needs.{needed}.result }}}}\n" not in job:
+        problems.append(f"does not read needs.{needed}.result")
+    condition = f'if [ "${variable}" != "success" ]; then'
+    if condition not in script:
+        return [*problems, f"does not test {variable} against success"]
+    after = script[script.index(condition) + 1 :]
+    if "exit 1" not in after or "fi" not in after or after.index("exit 1") > after.index("fi"):
+        problems.append(f"does not exit 1 when {variable} is not success")
+    return problems
+
+
+def gate_problems(job: str) -> list[str]:
+    """Every way the gate could report success while a leg, or the floors job, did not pass."""
+    problems: list[str] = []
+    needs = re.search(r"^    needs: \[(.*)\]$", job, re.MULTILINE)
+    listed = {part.strip() for part in needs.group(1).split(",")} if needs else set()
+    if listed != {MATRIX_JOB, FLOORS_JOB}:
+        problems.append(f"does not need exactly {MATRIX_JOB} and {FLOORS_JOB}: {sorted(listed)}")
     if not re.search(r"^    if: always\(\)$", job, re.MULTILINE):
         problems.append("does not run with if: always()")
     if "continue-on-error" in job:
         problems.append("may fail without failing")
-    if f"E2E_RESULT: ${{{{ needs.{MATRIX_JOB}.result }}}}\n" not in job:
-        problems.append(f"does not read needs.{MATRIX_JOB}.result")
     blocks = [block for step in steps(job) for block in run_blocks(step)]
     script = [line.strip() for block in blocks for line in block.splitlines() if line.strip()]
-    if GATE_CONDITION not in script:
-        problems.append("does not test the result against success")
-    else:
-        after = script[script.index(GATE_CONDITION) + 1 :]
-        if "exit 1" not in after or after.index("exit 1") > after.index("fi"):
-            problems.append("does not exit 1 when the result is not success")
+    for variable, needed in GATE_RESULTS:
+        problems += result_problems(variable, needed, job, script)
     if [line for line in script if "exit" in line and line != "exit 1"]:
         problems.append("exits some other way")
     if "".join(steps(job)).rstrip("\n") != GATE_STEPS:
@@ -827,16 +840,27 @@ def gate_problems(job: str) -> list[str]:
     return problems
 
 
-GATE_STEPS = """      - name: Every backend line passed
+GATE_STEP_NAME = "      - name: Every backend line and the floors job passed\n"
+GATE_STEPS = """      - name: Every backend line and the floors job passed
         env:
           E2E_RESULT: ${{ needs.e2e.result }}
+          E2E_FLOORS_RESULT: ${{ needs.e2e-floors.result }}
         run: |
           echo "the e2e matrix job's result: $E2E_RESULT"
+          echo "the e2e-floors job's result: $E2E_FLOORS_RESULT"
           if [ "$E2E_RESULT" != "success" ]; then
             echo "::error::an e2e leg did not pass (result: $E2E_RESULT)"
             exit 1
+          fi
+          if [ "$E2E_FLOORS_RESULT" != "success" ]; then
+            echo "::error::the e2e-floors job did not pass (result: $E2E_FLOORS_RESULT)"
+            exit 1
           fi"""
 """The gate's one step, whole: any condition, overwrite or extra step changes this text."""
+FLOORS_CHECK = """          if [ "$E2E_FLOORS_RESULT" != "success" ]; then
+            echo "::error::the e2e-floors job did not pass (result: $E2E_FLOORS_RESULT)"
+            exit 1
+          fi"""
 
 
 def test_the_required_check_fails_unless_every_leg_passed() -> None:
@@ -852,21 +876,61 @@ def test_the_required_check_fails_unless_every_leg_passed() -> None:
 GATE_EDITS: list[tuple[Edit, str]] = [
     (lambda job: job.replace("    if: always()\n", ""), "does not run with if: always()"),
     (lambda job: job.replace("    if: always()\n", "    if: success()\n"), "always()"),
-    (lambda job: job.replace(f"    needs: {MATRIX_JOB}\n", "    needs: unit\n"), "need"),
+    (
+        lambda job: job.replace(f"    needs: [{MATRIX_JOB}, {FLOORS_JOB}]\n", "    needs: unit\n"),
+        "need",
+    ),
+    (
+        lambda job: job.replace(
+            f"    needs: [{MATRIX_JOB}, {FLOORS_JOB}]\n", f"    needs: {MATRIX_JOB}\n"
+        ),
+        "does not need exactly",
+    ),
+    (
+        lambda job: job.replace(
+            f"    needs: [{MATRIX_JOB}, {FLOORS_JOB}]\n", f"    needs: [{FLOORS_JOB}]\n"
+        ),
+        "does not need exactly",
+    ),
     (lambda job: job.replace('!= "success"', '= "failure"'), "against success"),
+    (
+        lambda job: job.replace(
+            '"$E2E_FLOORS_RESULT" != "success"', '"$E2E_FLOORS_RESULT" = "failure"'
+        ),
+        "E2E_FLOORS_RESULT against success",
+    ),
+    (lambda job: job.replace(FLOORS_CHECK, ""), "E2E_FLOORS_RESULT against success"),
+    (
+        lambda job: job.replace(
+            'floors job did not pass (result: $E2E_FLOORS_RESULT)"\n            exit 1',
+            'floors job did not pass (result: $E2E_FLOORS_RESULT)"\n            exit 0',
+        ),
+        "does not exit 1 when E2E_FLOORS_RESULT",
+    ),
     (lambda job: job.replace("exit 1", "exit 0"), "exit"),
     (lambda job: job.replace("needs.e2e.result", "needs.unit.result"), "result"),
+    (
+        lambda job: job.replace("needs.e2e-floors.result", "needs.e2e.result"),
+        "does not read needs.e2e-floors.result",
+    ),
     (
         lambda job: job.replace(
             "    if: always()\n", "    if: always()\n    continue-on-error: true\n"
         ),
         "may fail without failing",
     ),
-    (insert_after("      - name: Every backend line passed\n", "        if: false\n"), "steps"),
+    (insert_after(GATE_STEP_NAME, "        if: false\n"), "steps"),
     (
         insert_after(
             '          echo "the e2e matrix job\'s result: $E2E_RESULT"\n',
             "          E2E_RESULT=success\n",
+        ),
+        "steps",
+    ),
+    (
+        insert_after(
+            '          echo "the e2e-floors job\'s result: $E2E_FLOORS_RESULT"\n',
+            "          E2E_FLOORS_RESULT=success\n",
         ),
         "steps",
     ),
@@ -880,12 +944,19 @@ GATE_EDITS: list[tuple[Edit, str]] = [
         "no-always",
         "success-only",
         "wrong-needs",
+        "needs-only-the-matrix",
+        "needs-only-the-floors-job",
         "inverted",
+        "floors-inverted",
+        "floors-check-dropped",
+        "floors-exit-0",
         "exit-0",
         "wrong-result",
+        "floors-result-from-the-matrix",
         "coe",
         "step-if-false",
         "result-overwritten",
+        "floors-result-overwritten",
     ],
 )
 def test_a_planted_gate_that_could_pass_a_red_leg_is_named(
