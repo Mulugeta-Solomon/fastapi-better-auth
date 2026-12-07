@@ -9,8 +9,9 @@ result (`tests/refusal_frames.py`), so each row here finds it wherever a library
 The cancellation is delivered from inside the call itself, never by a timer: the call cancels its
 caller and returns in the same step, or waits for a cancellation it then swallows. Every row runs
 through `run` itself and through `SqlAlchemySessionStore`'s two lookups, whose rows carry the
-session token and `tests/user_half.py`'s needles. `TestTheSyncAdapter` measures the same question
-for `SyncStoreAdapter`, whose call runs on a worker thread instead.
+session token and `tests/user_half.py`'s needles. `TestTheSyncAdapter` measures one shape of it
+for `SyncStoreAdapter`, whose call runs on a worker thread instead: a caller that leaves while the
+call runs.
 """
 
 from __future__ import annotations
@@ -305,7 +306,8 @@ class TestTheSyncAdapter:
     the thread has ended and its slot is back, no frame of the caller's cancellation, library or
     thread runner, reaches them. `run_in_worker` returns the thread runner's answer without
     binding it, and anyio's runner gives an abandoned call's answer to no one (`kept` is the
-    positive control: the rows the call answered carry every needle)."""
+    positive control: the rows the call answered carry every needle). Only this shape is measured
+    here: the caller leaves while the call runs."""
 
     @pytest.fixture(params=["asyncio", "trio"])
     def anyio_backend(self, request: pytest.FixtureRequest) -> str:
