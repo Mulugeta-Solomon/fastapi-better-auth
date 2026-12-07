@@ -287,6 +287,168 @@ def test_a_pyproject_it_cannot_read_whole_is_a_failure(
     assert out == []
 
 
+# --- a declaration it does not recognise is refused, never skipped ------------------------------
+
+EXTRAS_BODY = 'redis = ["redis>=5.0.1"]\nsqlalchemy = ["sqlalchemy[asyncio]>=2.0.38"]\n'
+LEGACY = '["legacyredis>=5.0"]'
+UNREAD_VERSIONS = {**FLOORS, "legacyredis": "5.0.0", "a1": "1.0.0"}
+"""Every name a planted text below declares is installed at its floor: a silent skip then looks
+like a pass (exit 0 and the success line), and only a refusal is a failure."""
+
+
+def refused(
+    script: Any,
+    text: str,
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    offender: str,
+) -> None:
+    code, out, err = run(script, text, UNREAD_VERSIONS, tmp_path, capsys)
+
+    assert code == 1, out
+    assert out == []
+    assert len(err) == 1 and offender in err[0], err
+    assert err[0].startswith("::error::cannot read the declared floors from pyproject.toml: ")
+
+
+def with_extras(body: str) -> str:
+    text = PYPROJECT.replace(EXTRAS_BODY, body)
+    assert text != PYPROJECT, "the planted edit did not apply"
+    return text
+
+
+def with_project_line(line: str) -> str:
+    text = PYPROJECT.replace('name = "demo"\n', f'name = "demo"\n{line}\n')
+    assert text != PYPROJECT, "the planted edit did not apply"
+    return text
+
+
+@pytest.mark.parametrize(
+    ("body", "offender"),
+    [
+        (f'"legacy-redis" = {LEGACY}\n', '"legacy-redis" = '),
+        (f"'legacy-redis' = {LEGACY}\n", "'legacy-redis' = "),
+        (f"redis = {LEGACY}\n    legacy = {LEGACY}\n", "    legacy = "),
+        (f"redis = {LEGACY}\nlegacy.sub = {LEGACY}\n", "legacy.sub = "),
+        (f'a = ["a1>=1"] b = {LEGACY}\n', "b = "),
+        ('a = ["a1>=1"], "legacyredis>=5.0"\n', '"legacyredis>=5.0"'),
+        (f"a = {LEGACY}\nlegacy: {LEGACY}\n", "legacy: "),
+        (f"a = {LEGACY}\nnot toml at all\n", "not toml at all"),
+        (f"a = {LEGACY}\n[legacy\n", "[legacy"),
+    ],
+    ids=[
+        "quoted-key",
+        "single-quoted-key",
+        "indented-key",
+        "dotted-key",
+        "second-on-one-line",
+        "second-requirement-after-the-list",
+        "colon-for-equals",
+        "stray-line",
+        "stray-bracket",
+    ],
+)
+def test_anything_left_in_the_extras_table_after_its_declarations_is_refused(
+    script: Any,
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    body: str,
+    offender: str,
+) -> None:
+    refused(script, with_extras(body), tmp_path, capsys, offender)
+
+
+@pytest.mark.parametrize(
+    ("line", "offender"),
+    [
+        (f"optional-dependencies.legacy = {LEGACY}", "optional-dependencies"),
+        (f"optional-dependencies = {{ legacy = {LEGACY} }}", "optional-dependencies"),
+        (f'"optional-dependencies" = {{ legacy = {LEGACY} }}', "optional-dependencies"),
+        (f"'optional-dependencies'.legacy = {LEGACY}", "optional-dependencies"),
+        (f'"dependencies" = {LEGACY}', "dependencies"),
+        (f"  dependencies = {LEGACY}", "dependencies"),
+        (f"dependencies.legacy = {LEGACY}", "dependencies"),
+        (f'"depend\\u0065ncies" = {LEGACY}', "depend"),
+    ],
+    ids=[
+        "dotted-extras",
+        "inline-extras",
+        "quoted-extras",
+        "quoted-dotted-extras",
+        "quoted-dependencies",
+        "indented-dependencies",
+        "dotted-dependencies",
+        "escaped-dependencies",
+    ],
+)
+def test_a_project_key_that_declares_requirements_another_way_is_refused(
+    script: Any,
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    line: str,
+    offender: str,
+) -> None:
+    refused(script, with_project_line(line), tmp_path, capsys, offender)
+
+
+def test_a_second_dependencies_assignment_is_refused(
+    script: Any, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    refused(script, with_project_line(f"dependencies = {LEGACY}"), tmp_path, capsys, "dependencies")
+
+
+@pytest.mark.parametrize(
+    ("header", "offender"),
+    [
+        ('[project."optional-dependencies"]', '[project."optional-dependencies"]'),
+        ("[project . optional-dependencies]", "[project . optional-dependencies]"),
+        ("[project.optional-dependencies.legacy]", "[project.optional-dependencies.legacy]"),
+        (
+            '[project.optional-dependencies]\na = ["a1>=1"]\n[project.optional-dependencies]',
+            "twice",
+        ),
+    ],
+    ids=["quoted-header", "spaced-dots-header", "sub-table-header", "written-twice"],
+)
+def test_an_extras_header_written_another_way_is_refused(
+    script: Any,
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    header: str,
+    offender: str,
+) -> None:
+    text = PYPROJECT.replace("[project.optional-dependencies]", header)
+    assert text != PYPROJECT, "the planted edit did not apply"
+
+    refused(script, text, tmp_path, capsys, offender)
+
+
+def test_the_project_table_written_twice_is_refused(
+    script: Any, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = PYPROJECT + f"\n[ project ]\ndependencies = {LEGACY}\n"
+
+    refused(script, text, tmp_path, capsys, "twice")
+
+
+def test_a_header_with_spaces_inside_its_brackets_and_comments_in_the_extras_are_read(
+    script: Any, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The refusals above must not turn away what the real file may already contain."""
+    text = PYPROJECT.replace("[project.optional-dependencies]", "[ project.optional-dependencies ]")
+    text = text.replace(
+        EXTRAS_BODY,
+        f'# a comment first\n\nredis = [\n    # why\n    "redis>=5.0.1",\n]  # trailing\n\n'
+        f'legacy = {LEGACY}\nsqlalchemy = ["sqlalchemy[asyncio]>=2.0.38"]\n\n',
+    )
+
+    code, out, err = run(script, text, UNREAD_VERSIONS, tmp_path, capsys)
+
+    assert (code, err) == (0, [])
+    assert out[-1] == "7 direct dependencies installed at their declared floors"
+    assert "legacyredis 5.0.0 == declared floor 5.0" in out
+
+
 def test_a_missing_pyproject_is_a_failure(
     script: Any, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
