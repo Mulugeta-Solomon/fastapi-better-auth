@@ -58,6 +58,7 @@ from tests.test_refusal_clock_contained import (
     rendered,
 )
 from tests.transports import Reply, json_reply
+from tests.user_half import USER_FIELDS, USER_NEEDLES
 
 PACKAGE = pathlib.Path(fastapi_better_auth.__file__).parent
 CLOCK_PARAMETER = "clock"
@@ -67,8 +68,11 @@ NEEDLES = {
     "token": remote_fixtures.TOKEN,
     "cookie": remote_fixtures.COOKIE_VALUE,
     "signature": remote_fixtures.COOKIE_VALUE.rpartition(".")[2],
+    **USER_NEEDLES,
 }
-"""What must never be held, by name. Module constants, which `pytest -l` never renders."""
+"""What must never be held, by name: the credential's parts and the user half's email and name
+(`tests/user_half.py`), which the 429 and 503 bodies carry. Module constants, which `pytest -l`
+never renders."""
 
 COOKIE = f"{remote_fixtures.COOKIE_NAME}={remote_fixtures.COOKIE_VALUE}"
 LOGGED = "RemoteVerifier.verify raised"
@@ -172,8 +176,8 @@ class Scenario:
 
 COOKIE_SET = remote_fixtures.SET_COOKIE_HEADER
 NULL = json_reply(None, headers=COOKIE_SET)
-RATE_LIMITED = json_reply(remote_fixtures.document(), status=429, headers=COOKIE_SET)
-UNAVAILABLE = json_reply(remote_fixtures.document(), status=503, headers=COOKIE_SET)
+RATE_LIMITED = json_reply(remote_fixtures.document(**USER_FIELDS), status=429, headers=COOKIE_SET)
+UNAVAILABLE = json_reply(remote_fixtures.document(**USER_FIELDS), status=503, headers=COOKIE_SET)
 """A 429 and a 503 may carry any body, so each carries a get-session answer naming the token: an
 answer that names nothing gives the walk nothing to find. Only `NULL`'s body cannot name it,
 because `200 + null` is the one shape the negative cache remembers. Every one carries a

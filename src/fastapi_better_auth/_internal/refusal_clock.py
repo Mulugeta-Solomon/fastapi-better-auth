@@ -118,9 +118,15 @@ def check_ban(user: StoredUser, marker: str, clock: RefusalClock) -> None:
     `bool | None`, but a record can be built outside a store, and a ban check that assumed someone
     else had validated would be a check with a caller it has never met - so the two "not banned"
     values are named here and nothing is inferred from truthiness (D-182).
+
+    The record is the user's personal data, so this frame reads the two ban fields and drops it
+    before the refusal - or a seam's own exception - can put the frame on a traceback.
     """
-    if user.banned is None or user.banned is False:
+    banned = user.banned
+    ban_expires = user.ban_expires
+    del user
+    if banned is None or banned is False:
         return
-    lapsed = user.ban_expires is not None and user.ban_expires <= clock.for_ban()
+    lapsed = ban_expires is not None and ban_expires <= clock.for_ban()
     if not lapsed:
         raise SessionRevoked(reason=f"the session's user is banned [{marker}]")

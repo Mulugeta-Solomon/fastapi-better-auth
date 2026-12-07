@@ -30,6 +30,7 @@ from pydantic import SecretStr
 
 from tests.refusal_frames import MAX_DEPTH, TOKEN, Opaque, buried, declared_fields, holding
 from tests.skips import platform_lacks_if
+from tests.user_half import USER_NEEDLES, needled_user, user_payload
 
 Raised = TypeVar("Raised", bound=BaseException)
 
@@ -355,6 +356,40 @@ class TestTheTextIsReadWhole:
         error.token = TOKEN
 
         assert holding(error, TOKEN) == [_raised("Tagged")]
+
+
+def _tagged(held: object) -> Tagged:
+    error = Tagged("refused")
+    error.token = cast("Any", held)
+    return error
+
+
+USER_CARRIERS: dict[str, Callable[[], BaseException]] = {
+    "a StoredUser in args": lambda: ValueError("refused", needled_user()),
+    "a StoredUser in an attribute": lambda: _tagged(needled_user()),
+    "a StoredUser in a field": lambda: ImportError("refused", name=cast("Any", needled_user())),
+    "a user payload in args": lambda: ValueError("refused", user_payload()),
+}
+"""The user half (`tests/user_half.py`) kept by an exception, each way an exception keeps it."""
+
+
+class TestTheUserHalfInAnException:
+    """The frame tables carry the user's email and name as needles too. A `StoredUser` keeps its
+    payload out of `repr()`, so no exception's text shows it: only the value walk through the
+    exception's payload finds it, and these rows pin that it does."""
+
+    @pytest.mark.parametrize("label", list(USER_CARRIERS))
+    @pytest.mark.parametrize("needle", list(USER_NEEDLES))
+    def test_the_user_kept_by_an_exception_is_a_hit(self, label: str, needle: str) -> None:
+        error = USER_CARRIERS[label]()
+
+        assert holding(error, USER_NEEDLES[needle]) == [_raised(type(error).__name__)]
+
+    def test_a_stored_user_s_text_does_not_show_it(self) -> None:
+        """Why the rows above are about the walk and not the text."""
+        error = ValueError("refused", needled_user())
+
+        assert not any(needle in str(error) for needle in USER_NEEDLES.values())
 
 
 class TestWhatTheFieldsHoldThatTheTextDoesNot:

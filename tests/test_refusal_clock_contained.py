@@ -32,6 +32,7 @@ from tests.fakes import client, session_app
 from tests.log_hygiene import LIBRARY_LOGGER, capturing
 from tests.refusal_frames import holding
 from tests.transports import json_reply
+from tests.user_half import USER_FIELDS, USER_NEEDLES, needled_user, user_payload
 from tests.wall_clock import wire
 
 UNIFORM = {"detail": "Not authenticated"}
@@ -44,14 +45,18 @@ NEEDLES = {
         "token": cookies.CAPTURED_TOKEN,
         "cookie": COOKIE_SIGNED,
         "signature": COOKIE_SIGNED.rpartition(".")[2],
+        **USER_NEEDLES,
     },
     "RemoteVerifier": {
         "token": remote_fixtures.TOKEN,
         "cookie": remote_fixtures.COOKIE_VALUE,
         "signature": remote_fixtures.COOKIE_VALUE.rpartition(".")[2],
+        **USER_NEEDLES,
     },
 }
-"""What must never leak, per verifier. Module constants, which `pytest -l` never renders."""
+"""What must never leak, per verifier: the credential's parts, and the stored or upstream user's
+email and name (`tests/user_half.py`), which every deployment here carries. Module constants,
+which `pytest -l` never renders."""
 
 
 class SeamBroke(RuntimeError):
@@ -114,7 +119,11 @@ def deployed(mode: str, now: Callable[[], Any]) -> Deployment:
     """A live session, a verifier reading it through `now`, and the app that dispatches to it."""
     expires_at = datetime.now(timezone.utc) + LIFETIME
     if mode == "cookie":
-        record = cookies.stored_session(cookies.CAPTURED_TOKEN, expires_at=expires_at)
+        record = cookies.stored_session(
+            cookies.CAPTURED_TOKEN,
+            expires_at=expires_at,
+            user=needled_user(id=cookies.USER_ID, payload=user_payload(id=cookies.USER_ID)),
+        )
         store = cookies.FakeStore(sessions={cookies.CAPTURED_TOKEN: record})
         auth = BetterAuth(verifiers=[cookies.verifier(store=store, now=now)])
         deployment = Deployment(
@@ -122,7 +131,7 @@ def deployed(mode: str, now: Callable[[], Any]) -> Deployment:
         )
     else:
         upstream = remote_fixtures.RecordingTransport(
-            json_reply(remote_fixtures.document(expires=wire(expires_at)))
+            json_reply(remote_fixtures.document(expires=wire(expires_at), **USER_FIELDS))
         )
         auth = BetterAuth(verifiers=[remote_fixtures.verifier(upstream, now=now)])
         deployment = Deployment(

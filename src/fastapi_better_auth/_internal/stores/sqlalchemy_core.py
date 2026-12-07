@@ -532,12 +532,13 @@ def session_from(rows: Sequence[Mapping[str, Any]], plan: Plan, token: str) -> S
         )
     finally:
         # A warning a broken log filter raised propagates through here (`diagnostics.unusable`):
-        # the token, the rows and the session read from them all carry it.
+        # the token, the rows and the session read from them all carry it, and `user` is the
+        # user's personal data.
         rows = ()
         row = None
         payload = {}
         token = ""
-        stored_token = None
+        stored_token = user = None
 
 
 def user_from(
@@ -586,10 +587,12 @@ def user_from(
         )
     finally:
         # As `session_from`: on the session path `subject` is the token, and the joined row
-        # carries it in the session's columns.
+        # carries it in the session's columns. `payload` is the user's own data; rebound, never
+        # cleared, because the record built from it is what this returns.
         rows = ()
         row = None
         subject = ""
+        payload = {}
 
 
 def _only(rows: Sequence[Mapping[str, Any]], kind: str, subject: str) -> Mapping[str, Any] | None:

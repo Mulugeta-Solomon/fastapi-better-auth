@@ -742,15 +742,17 @@ def _build_session(
 ) -> Session[UserModelT]:
     # The forwarded token, the accepted cookie, the record's copy of the token and the payload's
     # own `token` column all live in this frame, and all are gone before it exits, refused or
-    # not. The last gate, `parse_user`, runs before `accepted_cookie` builds the pair.
+    # not; so is the user's personal data, `user` and its payload. The last gate, `parse_user`,
+    # runs before `accepted_cookie` builds the pair.
     expires_at = record.expires_at
     impersonated_by = record.impersonated_by
     session_id = record.id
     raw = record.payload
-    del record
+    payload = user.payload
+    del record, user
     try:
         return Session(
-            user=parse_user(user_model, user.payload),
+            user=parse_user(user_model, payload),
             expires_at=expires_at,
             token=SecretStr(token),
             impersonated_by=impersonated_by,
@@ -762,4 +764,4 @@ def _build_session(
     finally:
         token = ""
         cookie = ("", "")
-        raw = {}
+        raw = payload = {}

@@ -127,9 +127,15 @@ class CoreStore(ABC):
         bound = self._sql.bound_user_id(plan, user_id)
         if bound is None:
             return None
-        found = await self._select(plan.user_statement, {self._sql.USER_ID_PARAM: bound})
-        self._outage.rearm()
-        return self._sql.user_from(found, plan, user_id, check_identity=True)
+        found: Rows = ()
+        try:
+            found = await self._select(plan.user_statement, {self._sql.USER_ID_PARAM: bound})
+            self._outage.rearm()
+            return self._sql.user_from(found, plan, user_id, check_identity=True)
+        finally:
+            # The rows are the user's own data, and a warning a broken log filter raised in
+            # `user_from` propagates through here, as in `fetch_session_by_token`.
+            found = ()
 
     async def _ready(self) -> Plan:
         """Discovery happens once, whoever gets there first.

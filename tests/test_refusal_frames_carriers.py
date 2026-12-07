@@ -21,6 +21,7 @@ and not a promise.
 
 from __future__ import annotations
 
+import asyncio
 import collections
 import functools
 import types
@@ -216,7 +217,35 @@ class Carrier:
     levels: int
 
 
+def _done_future(held: object) -> asyncio.Future[object]:
+    """A future of a loop already closed, finished with `held` as its result."""
+    loop = asyncio.new_event_loop()
+    try:
+        future: asyncio.Future[object] = loop.create_future()
+        future.set_result(held)
+        return future
+    finally:
+        loop.close()
+
+
+async def _answered(held: object) -> object:
+    return held
+
+
+def _done_task(held: object) -> asyncio.Task[object]:
+    """A task run to its end on a loop already closed, its result `held`."""
+    loop = asyncio.new_event_loop()
+    try:
+        task = loop.create_task(_answered(held))
+        loop.run_until_complete(task)
+        return task
+    finally:
+        loop.close()
+
+
 CARRIERS: dict[str, Carrier] = {
+    "a done future's result": Carrier(_done_future, 1),
+    "a done task's result": Carrier(_done_task, 1),
     "a deque": Carrier(lambda held: collections.deque([held]), 1),
     "a dict's keys view": Carrier(lambda held: {_Key(held): 0}.keys(), 2),
     "a dict's values view": Carrier(lambda held: {"kept": held}.values(), 1),
@@ -306,6 +335,134 @@ class TestCarriers:
             _refuse(CARRIERS[name].build(SHAPES[shape]()))
 
         assert holding(caught.value, EMAIL) == [INNER]
+
+
+# ---------------------------------------------------------------- a future's outcome
+
+_LOG_TRACEBACK = vars(asyncio.Future)["_log_traceback"]
+"""Whether asyncio would still report a future's exception as never retrieved."""
+
+
+def _failed_future(error: BaseException) -> asyncio.Future[object]:
+    loop = asyncio.new_event_loop()
+    try:
+        future: asyncio.Future[object] = loop.create_future()
+        future.set_exception(error)
+        return future
+    finally:
+        loop.close()
+
+
+def _unfinished_future() -> tuple[asyncio.AbstractEventLoop, asyncio.Future[object]]:
+    """A pending future and its loop, open: the caller closes it."""
+    loop = asyncio.new_event_loop()
+    return loop, loop.create_future()
+
+
+_PROXIED: list[tuple[asyncio.AbstractEventLoop, asyncio.Future[object]]] = []
+"""The futures a proxy points at, held here so that a test's frame holds the proxy and nothing else:
+a `weakref.proxy` does not keep its referent alive, and a future a test also held as a local would
+be found there instead."""
+
+FUTURE_KINDS = ("pending", "finished with a result", "finished with an exception")
+
+
+def _proxy_to_future(kind: str) -> asyncio.Future[object]:
+    """A `weakref.proxy` to a future of `kind`, its referent and loop kept in `_PROXIED`."""
+    loop = asyncio.new_event_loop()
+    future: asyncio.Future[object] = loop.create_future()
+    if kind == "finished with a result":
+        future.set_result(Opaque(TOKEN))
+    elif kind == "finished with an exception":
+        future.set_exception(LookupError(Opaque(TOKEN)))
+    _PROXIED.append((loop, future))
+    return weakref.proxy(future)
+
+
+@pytest.fixture(autouse=True)
+def _release_proxied() -> Iterator[None]:
+    yield
+    for loop, future in _PROXIED:
+        if future.done() and not future.cancelled():
+            future.exception()  # retrieved here, so asyncio reports nothing when it is collected
+        loop.close()
+    _PROXIED.clear()
+
+
+class TestAFuture:
+    """A finished `asyncio.Future` or `Task` keeps its result, or its exception, in C-level
+    storage that is neither a `__dict__` nor a slot: the hand-off a shipped store awaits a database
+    call through is one, and its result is the rows. The result is read as a value; the exception
+    is read as a value and, when the future is a frame local, entered through its traceback, as
+    an exception local is. A pending or cancelled future has nothing to read, and reading one
+    neither raises nor cancels it; reading a failed one does not mark its exception retrieved."""
+
+    def test_an_exception_it_holds_is_entered_through_its_traceback(self) -> None:
+        """The exception's text is "first": only its own traceback holds the credential."""
+        future = _failed_future(_leaked())
+
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(future)
+
+        found = holding(caught.value, TOKEN)
+        still_unretrieved = _LOG_TRACEBACK.__get__(future)
+        future.exception()  # retrieved here, so asyncio reports nothing when it is collected
+        assert (found, still_unretrieved) == ([LEAKY], True)
+
+    def test_an_exception_it_holds_is_read_as_a_value(self) -> None:
+        """Read where the future is a value (`_refuse.inner`, the test's own `future`), and, the
+        future being a frame local, entered: the exception is then a hit under its own type."""
+        future = _failed_future(LookupError(Opaque(TOKEN)))
+
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(future)
+
+        found = holding(caught.value, TOKEN)
+        future.exception()  # as above
+        own_local = f"{FILE}:test_an_exception_it_holds_is_read_as_a_value.future"
+        assert found == ["(raised):LookupError", INNER, own_local]
+
+    def test_a_pending_one_has_nothing_to_read_and_is_left_pending(self) -> None:
+        """Once it has a result, the same future is found: the precondition, after the read."""
+        loop, future = _unfinished_future()
+        try:
+            with pytest.raises(RuntimeError) as caught:
+                _refuse(future)
+
+            before = holding(caught.value, TOKEN)
+            left = (future.done(), future.cancelled())
+            future.set_result(Opaque(TOKEN))
+            after = holding(caught.value, TOKEN)
+        finally:
+            loop.close()
+
+        own_local = f"{FILE}:test_a_pending_one_has_nothing_to_read_and_is_left_pending.future"
+        assert (before, left, after) == ([], (False, False), [INNER, own_local])
+
+    def test_a_cancelled_one_has_nothing_to_read(self) -> None:
+        loop, future = _unfinished_future()
+        try:
+            future.cancel()
+            with pytest.raises(RuntimeError) as caught:
+                _refuse(future)
+        finally:
+            loop.close()
+
+        assert holding(caught.value, TOKEN) == []
+        assert future.cancelled()
+
+    @pytest.mark.parametrize("kind", FUTURE_KINDS)
+    def test_a_weak_proxy_to_one_as_a_frame_local_is_walked_and_not_read(self, kind: str) -> None:
+        """`isinstance` sees the future's class through the proxy, but the C-level descriptors
+        refuse a proxy with `TypeError`: the walk must answer, and read nothing through it."""
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(_proxy_to_future(kind))
+
+        assert holding(caught.value, TOKEN) == []
+
+    @pytest.mark.parametrize("kind", FUTURE_KINDS)
+    def test_a_weak_proxy_to_one_as_a_value_is_read_without_raising(self, kind: str) -> None:
+        assert reaches(_proxy_to_future(kind), TOKEN) is False
 
 
 # ------------------------------------------------------------ a container that is also an object
@@ -864,6 +1021,23 @@ class TestKnownLimits:
 
         assert holding(caught.value, TOKEN) == []
         coroutine.close()
+
+    def test_a_known_limit_a_future_s_callbacks_and_cancel_message_are_not_read(self) -> None:
+        """A future's `repr` shows neither. A pending future's done callback, and the message a
+        cancelled one was cancelled with, are not read; the `CancelledError` that message is
+        raised in, once awaited, is an exception like any other and is read."""
+        loop, waiting = _unfinished_future()
+        other, cancelled = _unfinished_future()
+        try:
+            waiting.add_done_callback(functools.partial(_call, Opaque(TOKEN)))
+            cancelled.cancel(TOKEN)
+            with pytest.raises(RuntimeError) as caught:
+                _refuse([waiting, cancelled])
+        finally:
+            loop.close()
+            other.close()
+
+        assert holding(caught.value, TOKEN) == []
 
     def test_a_known_limit_a_weak_reference_is_not_followed(self) -> None:
         """`weakref.ref` is not followed: the frame that holds it does not keep its referent

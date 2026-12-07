@@ -267,9 +267,11 @@ class JwtVerifier:
             _check_lifetime(claims, self._max_token_lifetime, marker)
             return _session(claims, user_model)
         finally:
-            # Reporters capture frame locals; this frame is the one they would blame us for.
+            # Reporters capture frame locals; this frame is the one they would blame us for. The
+            # decoded claims are the user's personal data, as the token is a credential.
             credential = ""
             token = ""
+            claims = {}
 
     async def _key_for(self, kid: str, algorithm: str, marker: str) -> Jwk:
         found = await self._keys.key_for(kid)
@@ -382,8 +384,13 @@ def _decoded(token: str, key: Jwk, verifier: JwtVerifier, marker: str) -> Mappin
 
 
 def _check_subject(claims: Mapping[str, Any], marker: str) -> None:
-    """`sub` is the identity every authorization decision downstream keys on."""
+    """`sub` is the identity every authorization decision downstream keys on.
+
+    This and the two checks below read what they need and drop the claims, which carry the
+    user's personal data, before their refusal can put the frame on a traceback.
+    """
     subject = claims.get("sub")
+    del claims
     if not isinstance(subject, str) or not subject.strip():
         raise InvalidCredential(reason=f"sub identifies nobody {marker}")
 
@@ -394,7 +401,10 @@ def _check_not_before(claims: Mapping[str, Any], marker: str) -> None:
     PyJWT checks `nbf` against the clock through `int()`, which accepts `true`, `"1"` and an
     integer far past any representable time, so its check passing says nothing about the shape.
     """
-    if "nbf" in claims and _numeric_date(claims["nbf"]) is None:
+    present = "nbf" in claims
+    not_before = claims.get("nbf")
+    del claims
+    if present and _numeric_date(not_before) is None:
         raise InvalidCredential(reason=f"nbf is not a usable number {marker}")
 
 
@@ -402,6 +412,7 @@ def _check_lifetime(claims: Mapping[str, Any], ceiling: float, marker: str) -> N
     """A token upstream would never have minted, however well it is signed."""
     issued = _numeric_date(claims.get("iat"))
     expires = _numeric_date(claims.get("exp"))
+    del claims
     if issued is None or expires is None:
         raise InvalidCredential(reason=f"iat or exp is not a number {marker}")
     lifetime = expires - issued
@@ -414,17 +425,32 @@ def _check_lifetime(claims: Mapping[str, Any], ceiling: float, marker: str) -> N
 
 
 def _session(claims: Mapping[str, Any], user_model: type[UserModelT]) -> Session[UserModelT]:
-    return Session(
-        user=parse_user(user_model, _identified(claims)),
-        expires_at=_expiry(claims),
-        token=None,
-        raw=claims,
-    )
+    # The claims are the user's personal data. `parse_user` is the last gate and runs before
+    # `_expiry`, as it always has, so a refused payload is the 401 it always was; whatever either
+    # raises, this frame no longer holds the claims, and neither do theirs.
+    raw = claims
+    del claims
+    try:
+        identified = _identified(raw)
+        return Session(
+            user=parse_user(user_model, identified),
+            expires_at=_expiry(raw),
+            token=None,
+            raw=raw,
+        )
+    finally:
+        identified = raw = {}
 
 
 def _expiry(claims: Mapping[str, Any]) -> datetime:
-    """`exp` is already proven a number, and bounded by the lifetime ceiling above."""
-    expires = _numeric_date(claims.get("exp"))
+    """`exp` is already proven a number, and bounded by the lifetime ceiling above.
+
+    Read, then the claims dropped, before `fromtimestamp` can raise for a number no date holds.
+    """
+    try:
+        expires = _numeric_date(claims.get("exp"))
+    finally:
+        claims = {}
     assert expires is not None, "the lifetime check runs first"
     return datetime.fromtimestamp(expires, tz=timezone.utc)
 
@@ -437,9 +463,12 @@ def _identified(claims: Mapping[str, Any]) -> Mapping[str, Any]:
     Refusing an authentic, signed token because a field was renamed would be refusing the
     deployment, not the credential. `raw` still carries the claims exactly as they arrived.
     """
-    if claims.get("id") is not None:
-        return claims
-    return {**claims, "id": claims.get("sub")}
+    try:
+        if claims.get("id") is not None:
+            return claims
+        return {**claims, "id": claims.get("sub")}
+    finally:
+        claims = {}  # the answer is already computed; this frame keeps no copy (as `_expiry`)
 
 
 def _numeric_date(value: object) -> float | None:

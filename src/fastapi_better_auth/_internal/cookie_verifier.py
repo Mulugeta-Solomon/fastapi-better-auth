@@ -426,31 +426,36 @@ class CookieVerifier:
     async def _looked_up_user(
         self, user_id: str, marker: str, deadline: float
     ) -> StoredUser | None:
-        # No token here, and `user_id` is not a credential (it is in StoredSession's own repr), so
-        # this frame needs no scrub; the contained failure is handled exactly as in `_looked_up`.
+        # No token here, and `user_id` is not a credential (it is in StoredSession's own repr).
+        # What the store answers is the user's personal data, and a late answer is refused while
+        # this frame holds it, so `found` is dropped as `_looked_up` drops its record.
         subject = fingerprint(user_id)
         late = False
-        with anyio.CancelScope(deadline=deadline) as scope:
-            try:
-                found = await self._store.fetch_user_by_id(user_id)
-            except SessionError:
-                late = _past(deadline)
-                if not late:
+        found: StoredUser | None = None
+        try:
+            with anyio.CancelScope(deadline=deadline) as scope:
+                try:
+                    found = await self._store.fetch_user_by_id(user_id)
+                except SessionError:
+                    late = _past(deadline)
+                    if not late:
+                        raise
+                except BetterAuthError:
                     raise
-            except BetterAuthError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - as _looked_up
-                late = _past(deadline)
-                if not late:
-                    report_once(self._user_outage, exc, subject)
-            else:
-                late = _past(deadline)
-                if not late:
-                    self._user_outage.rearm()
-                    return found
-        if late or scope.cancelled_caught:
-            raise self._overrun(self._user_outage, subject, marker) from None
-        raise _store_unavailable(marker) from None
+                except Exception as exc:  # noqa: BLE001 - as _looked_up
+                    late = _past(deadline)
+                    if not late:
+                        report_once(self._user_outage, exc, subject)
+                else:
+                    late = _past(deadline)
+                    if not late:
+                        self._user_outage.rearm()
+                        return found
+            if late or scope.cancelled_caught:
+                raise self._overrun(self._user_outage, subject, marker) from None
+            raise _store_unavailable(marker) from None
+        finally:
+            found = None
 
     def _overrun(self, latch: OutageLatch, subject: str, marker: str) -> AuthServiceUnavailable:
         """The refusal for a lookup that ran past this request's deadline, reported once.
@@ -516,16 +521,18 @@ def _session(
     origin: str | None,
 ) -> Session[UserModelT]:
     # The raw token is in this frame four times - `token`, `record`, `cookie` and the payload's
-    # own `token` column - and all are gone before it exits, refused or not (D-181). The last
-    # gate, `parse_user`, runs before `accepted_cookie` builds the pair.
+    # own `token` column - and all are gone before it exits, refused or not (D-181). So is the
+    # user's personal data, `user` and its payload. The last gate, `parse_user`, runs before
+    # `accepted_cookie` builds the pair.
     expires_at = record.expires_at
     impersonated_by = record.impersonated_by
     session_id = record.id
     raw: Mapping[str, Any] = record.payload
-    del record
+    payload: Mapping[str, Any] = user.payload
+    del record, user
     try:
         return Session(
-            user=parse_user(user_model, user.payload),
+            user=parse_user(user_model, payload),
             expires_at=expires_at,
             token=SecretStr(token),
             impersonated_by=impersonated_by,
@@ -537,7 +544,7 @@ def _session(
     finally:
         token = ""
         cookie = ("", "")
-        raw = {}
+        raw = payload = {}
 
 
 def _validated_keyring(

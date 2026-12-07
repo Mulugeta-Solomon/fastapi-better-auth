@@ -14,6 +14,7 @@ sync adapter's abandoned thread included, are `test_cookie_lookup_sql_stores.py`
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import threading
 import time
@@ -42,10 +43,12 @@ from tests.deadlines import (
     outage_lines,
     verifier,
 )
+from tests.emit_frames import library_frames
 from tests.log_hygiene import capturing
 from tests.refusal_frames import COOKIE_NAME, COOKIE_VALUE, TOKEN, holding, refused, request
 from tests.refusal_frames import SECRET as FRAMES_SECRET
 from tests.refusal_frames import stored_session as frames_session
+from tests.user_half import USER_NEEDLES, needled_user, with_needled_user
 
 LONG = 60.0
 """A `lookup_timeout` no case waits out: the cancellation under test always comes first."""
@@ -204,24 +207,61 @@ async def test_a_refused_late_answer_leaves_the_token_in_no_frame() -> None:
     class LateRecordStore:
         async def fetch_session_by_token(self, token: str) -> StoredSession | None:
             await anyio.to_thread.run_sync(time.sleep, DEADLINE * 2)
-            return frames_session()
+            return with_needled_user(frames_session())
 
         async def fetch_user_by_id(self, user_id: str) -> StoredUser | None:
             return None
 
     store = LateRecordStore()
     connection = request(cookies=[f"{COOKIE_NAME}={COOKIE_VALUE}"])
-    built = CookieVerifier(
+
+    with anyio.fail_after(GUARD):
+        refusal = await refused(late_verifier(store), connection)
+
+    assert type(refusal) is AuthServiceUnavailable
+    assert OVERRUN_REASON in refusal.reason
+    assert holding(refusal, TOKEN, ignore=[connection, store]) == []
+    assert user_holders(refusal, [connection, store]) == []
+
+
+def late_verifier(store: object) -> CookieVerifier:
+    return CookieVerifier(
         secret=FRAMES_SECRET,
-        store=store,
+        store=store,  # pyright: ignore[reportArgumentType]
         csrf=CsrfDisabled(reason="this row is not about cross-site request forgery"),
         secure_cookies=False,
         lookup_timeout=DEADLINE,
     )
 
+
+def user_holders(exc: BaseException, ignore: list[object]) -> list[str]:
+    """Every frame (the test's own included) holding the user half's email or name; names."""
+    return sorted(
+        {where for needle in USER_NEEDLES.values() for where in holding(exc, needle, ignore=ignore)}
+    )
+
+
+@pytest.mark.anyio
+async def test_a_refused_late_user_answer_leaves_the_user_in_no_frame() -> None:
+    """The session came in time without its user; the user came late, after the deadline. The
+    by-id lookup's frame held what it was answered when the overrun refusal was raised there."""
+
+    class LateUserStore:
+        async def fetch_session_by_token(self, token: str) -> StoredSession | None:
+            return dataclasses.replace(frames_session(), user=None)
+
+        async def fetch_user_by_id(self, user_id: str) -> StoredUser | None:
+            await anyio.to_thread.run_sync(time.sleep, DEADLINE * 2)
+            return needled_user()
+
+    store = LateUserStore()
+    connection = request(cookies=[f"{COOKIE_NAME}={COOKIE_VALUE}"])
+
     with anyio.fail_after(GUARD):
-        refusal = await refused(built, connection)
+        refusal = await refused(late_verifier(store), connection)
 
     assert type(refusal) is AuthServiceUnavailable
     assert OVERRUN_REASON in refusal.reason
+    assert "cookie_verifier.py:_looked_up_user" in library_frames(refusal)
     assert holding(refusal, TOKEN, ignore=[connection, store]) == []
+    assert user_holders(refusal, [connection, store]) == []

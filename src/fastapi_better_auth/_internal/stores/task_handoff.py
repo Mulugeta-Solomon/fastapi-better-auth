@@ -114,6 +114,10 @@ class TaskHandoff:
             return outcome.value
         finally:
             del call  # as `_captured`
+            # A caller cancelled as its call completes - or whose call swallows its one cancel -
+            # leaves with the task done, and its result is the rows: the token and the user's
+            # columns. Nothing that leaves here may keep either (F86).
+            task = outcome = None
 
     async def settled(self) -> None:
         """Wait until every abandoned call has ended.

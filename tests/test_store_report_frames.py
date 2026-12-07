@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import pathlib
 from collections.abc import AsyncIterator, Mapping
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -37,6 +37,7 @@ from tests.stores import (
     wire_session,
     wire_user,
 )
+from tests.user_half import USER_FIELDS, carries_the_user, library_holders, outside_holders
 
 BROKEN = "a deployment's log filter is broken"
 """What `tests.log_hygiene`'s broken filter raises; pinned so a row knows the warning raised."""
@@ -98,8 +99,40 @@ REDIS_RECORDS: Mapping[str, tuple[str, dict[str, str]]] = {
 """The same for the Redis store: the frame that refuses, and what the client answers."""
 
 
+NO_USER = {
+    "a value that is not JSON": "the value is refused before it is parsed, so it holds no user",
+    "a JSON value that is not an object": "a JSON array holds no `{session, user}` document",
+}
+"""The planted records that carry no user, each saying why (`tests/user_half.py`)."""
+
+
 def in_library(seen: Emitted) -> dict[str, tuple[str, ...]]:
     return {"held": seen.held_in_library, "shown": seen.shown.in_library}
+
+
+def needled_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
+    """`schema`, every user row it seeds (the shared seed when it names none) carrying both."""
+    users = schema.get("users", (USER_ROW,))
+    return {**schema, "users": tuple({**user, **USER_FIELDS} for user in users)}
+
+
+def needled_values(values: Mapping[str, str]) -> dict[str, str]:
+    """`values`, the user half of every stored `{session, user}` document carrying both needles."""
+    return {key: _needled_document(value) for key, value in values.items()}
+
+
+def _needled_document(value: str) -> str:
+    try:
+        document: object = json.loads(value)
+    except ValueError:
+        return value
+    if not isinstance(document, dict):
+        return value
+    held = cast("dict[str, Any]", document)
+    user: object = held.get("user")
+    if not isinstance(user, dict):
+        return value
+    return json.dumps({**held, "user": {**cast("dict[str, Any]", user), **USER_FIELDS}})
 
 
 async def failed_report(store: Any) -> BaseException:
@@ -145,6 +178,25 @@ class TestSqlStores:
         assert refusing in seen.library_frames
         assert in_library(seen) == CLEAN
 
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("planted", list(SQL_RECORDS))
+    async def test_a_raising_warning_leaves_the_user_in_no_store_frame(
+        self, build: StoreFixture, planted: str
+    ) -> None:
+        """The same records, the seeded user carrying `tests/user_half.py`'s needles. Walked
+        with `library_holders`, which keeps a hit on an exception entered as well as on a local,
+        and `outside_holders`, which sees a library frame reached only through an exception a
+        local keeps (not in `library_holders`' set of frames) and every frame not this library's."""
+        refusing, schema = SQL_RECORDS[planted]
+        store, _ = build(**needled_schema(schema))
+        await store.connect()
+
+        error = await failed_report(store)
+
+        assert str(error) == BROKEN
+        assert refusing in walked(error, Looking(())).library_frames
+        assert (library_holders(error), outside_holders(error)) == ([], [])
+
 
 # ---------------------------------------------------------------- RedisSessionStore
 
@@ -172,3 +224,23 @@ class TestRedisStore:
         assert "diagnostics.py:unusable" in seen.library_frames
         assert refusing in seen.library_frames
         assert in_library(seen) == CLEAN
+
+    @pytest.mark.parametrize("planted", list(REDIS_RECORDS))
+    def test_every_planted_record_carries_the_user_or_says_why_not(self, planted: str) -> None:
+        _refusing, values = REDIS_RECORDS[planted]
+        carried = carries_the_user(needled_values(values)[TOKEN])
+
+        assert carried is (planted not in NO_USER)
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("planted", list(REDIS_RECORDS))
+    async def test_a_raising_warning_leaves_the_user_in_no_store_frame(self, planted: str) -> None:
+        refusing, values = REDIS_RECORDS[planted]
+        client = RecordingRedis(needled_values(values))
+        store = RedisSessionStore(client=client)
+
+        error = await failed_report(store)
+
+        assert str(error) == BROKEN
+        assert refusing in walked(error, Looking(())).library_frames
+        assert (library_holders(error, [client]), outside_holders(error, [client])) == ([], [])
