@@ -33,9 +33,11 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import importlib.metadata
 import inspect
 import secrets
 import time
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, NamedTuple
 
@@ -707,3 +709,318 @@ async def test_a_call_abandoned_while_its_settings_statement_is_unanswered_ends_
     await recovered(store, relayed_engine, observer, application_name)
     gc.collect()  # a driver future dropped unread is reported when it is collected
     assert unexpected(loop_reports) == []
+
+
+# ---------------------------------------------------- WP-69 DISCOVERY: the final commit removes it
+
+LOOKUP_NEEDLE = FORGED_TOKEN.encode()
+"""Candidate marker of the lookup statement: the store binds the raw token as its parameter."""
+ROLLBACK = b"ROLLBACK"
+SSL_REQUEST = (8).to_bytes(4, "big") + (80877103).to_bytes(4, "big")
+STARTUP = b"application_name"
+CANCEL_REQUEST = (16).to_bytes(4, "big") + (80877102).to_bytes(4, "big")
+NEEDLES = {
+    "BEGIN": BEGIN,
+    "settings": SETTINGS_PARAMETER,
+    "lookup": LOOKUP_NEEDLE,
+    "ROLLBACK": ROLLBACK,
+    "ssl-request": SSL_REQUEST,
+    "startup": STARTUP,
+    "cancel-request": CANCEL_REQUEST,
+}
+DISCOVERY_BACKENDS = """
+select coalesce(state, ''), coalesce(query, ''), xact_start is not null, coalesce(wait_event, '')
+from pg_stat_activity where application_name = :name order by 1, 2
+"""
+QUERY_SHOWN = 64
+DISCOVERY_BEGINS = "WP-69 DISCOVERY"
+DISCOVERY_ENDS = "WP-69 DISCOVERY END"
+
+
+def told(exc: BaseException) -> str:
+    """An exception as a line of the report; withheld whole if it carried the token."""
+    said = " ".join(f"{type(exc).__name__}: {exc}".split())
+    return "[withheld: it carried the token]" if FORGED_TOKEN in said else said[:400]
+
+
+def _kind(query: str) -> str:
+    lowered = query.lower()
+    if "set_config(" in lowered:
+        return "settings"
+    if "current_setting(" in lowered:
+        return "readback"
+    if "token" in lowered and "join" in lowered:
+        return "lookup"
+    return _command(query)
+
+
+def _shown(query: str) -> str:
+    flat = " ".join(query.split())
+    return f"{_kind(query)} :: {flat[:QUERY_SHOWN]}"
+
+
+async def waited(seconds: float, awaitable: Awaitable[object]) -> tuple[str, object]:
+    try:
+        with anyio.fail_after(seconds):
+            return "in time", await awaitable
+    except TimeoutError:
+        return f"NOT within {seconds:g}s", None
+
+
+async def until_held(relay: StallingRelay, needle: bytes) -> str:
+    started = time.monotonic()
+    while not relay.holds(needle):
+        if time.monotonic() - started > SETTLE_BACKSTOP:
+            return f"NOT held within {SETTLE_BACKSTOP:g}s"
+        await asyncio.sleep(POLL)
+    return f"held after {time.monotonic() - started:.2f}s"
+
+
+class Discovery:
+    """What one stall showed, as lines of text: answers only, never bytes the relay holds."""
+
+    def __init__(
+        self,
+        relay: StallingRelay,
+        engine: AsyncEngine,
+        observer: AsyncEngine,
+        name: str,
+        loop_reports: list[dict[str, Any]],
+    ) -> None:
+        self.relay = relay
+        self.engine = engine
+        self.observer = observer
+        self.name = name
+        self.loop_reports = loop_reports
+        self.lines: list[str] = []
+
+    def note(self, label: str, value: object) -> None:
+        self.lines.append(f"  {label}: {value}")
+
+    async def look(self, moment: str) -> None:
+        async with self.observer.connect() as connection:
+            found = await connection.execute(text(DISCOVERY_BACKENDS), {"name": self.name})
+            rows = [tuple(row) for row in found.all()]
+        self.lines.append(f"  [{moment}] server backends: {len(rows)}")
+        for row in rows:
+            state, query, open_transaction, wait = str(row[0]), str(row[1]), row[2], str(row[3])
+            self.lines.append(
+                f"    {state} | xact={open_transaction} | wait={wait} | {_shown(query)}"
+            )
+        held = ", ".join(f"{label}={self.relay.holds(needle)}" for label, needle in NEEDLES.items())
+        self.lines.append(f"    relay holds: {held}")
+        self.lines.append(
+            f"    relay chunks held={self.relay.held} ends held={self.relay.ended};"
+            f" pool checked_out={checked_out(self.engine)} pooled={pooled(self.engine)}"
+        )
+        phase = await stall_phase(self.observer, self.name, self.relay)
+        matches = phase == ANSWERED_BEGIN_HELD_SETTINGS
+        self.lines.append(f"    stall_phase: {phase}; == ANSWERED_BEGIN_HELD_SETTINGS: {matches}")
+
+    async def warmed(
+        self, options: dict[str, Any], wind_down: float | None = None
+    ) -> SqlAlchemySessionStore:
+        store = SqlAlchemySessionStore(engine=self.engine, **options)
+        if wind_down is not None:
+            store._handoff = TaskHandoff(wind_down=wind_down)  # pyright: ignore[reportPrivateUsage]
+        await store.connect()
+        self.note("warm lookup", await one_lookup(verifier(store, lookup_timeout=LONG)))
+        return store
+
+    async def waves(self, built: CookieVerifier) -> None:
+        for wave in range(1, STALL_WAVES + 1):
+            outcomes = await asyncio.gather(*(one_lookup(built) for _ in range(PER_WAVE)))
+            self.note(f"wave {wave} outcomes", sorted(Counter(outcomes).items()))
+            await self.look(f"after wave {wave}, still stalled")
+
+    async def held(self, tripped: asyncio.Event, what: str) -> None:
+        status, _ = await waited(GUARD, tripped.wait())
+        self.note(f"{what} within GUARD", status)
+        await self.look("at the stall, before the leap")
+
+    async def abandoned(
+        self,
+        store: SqlAlchemySessionStore,
+        clock: LeapingClock,
+        lookup: asyncio.Future[str],
+        closing: asyncio.Event | None = None,
+    ) -> None:
+        handoff = store._handoff  # pyright: ignore[reportPrivateUsage]
+        clock.leap(LONG)
+        status, refused = await waited(GUARD, lookup)
+        self.note("lookup after the leap", f"{status}, {refused}")
+        await self.look("refused, still stalled")
+        bound = WIND_DOWN_SECONDS + GUARD
+        if closing is not None:
+            status, _ = await waited(GUARD, closing.wait())
+            self.note("a close entered within GUARD", status)
+            clock.leap(LONG)
+            bound = GUARD
+        status, _ = await waited(bound, handoff.settled())
+        self.note(f"settled within {bound:g}s", status)
+        self.note("checked out while still stalled", checked_out(self.engine))
+        await self.look("settled, still stalled")
+
+    async def recovery(self, store: SqlAlchemySessionStore) -> None:
+        try:
+            await recovered(store, self.engine, self.observer, self.name)
+            self.note("recovered", "yes")
+        except (AssertionError, pytest.fail.Exception) as exc:
+            self.note("recovered", f"NO, {told(exc)}")
+        gc.collect()
+        others = unexpected(self.loop_reports)
+        self.note("asyncpg's own loop reports", len(self.loop_reports) - len(others))
+        described = [f"{r.get('message')} / {type(r.get('exception')).__name__}" for r in others]
+        self.note("unexpected loop reports", described)
+
+    async def report(self, stall: str, options: dict[str, Any]) -> str:
+        variant = "bounded" if options else "unbounded"
+        drivers = ", ".join(
+            f"{name} {importlib.metadata.version(name)}"
+            for name in ("sqlalchemy", "asyncpg", "fastapi-better-auth-bridge")
+        )
+        try:
+            async with self.observer.connect() as connection:
+                server = await connection.scalar(text("show server_version"))
+        except Exception as exc:  # noqa: BLE001 - the report must reach the log regardless
+            server = f"unknown ({type(exc).__name__})"
+        head = f"{DISCOVERY_BEGINS} stall={stall} variant={variant}"
+        whole = "\n".join([head, f"  {drivers}, postgres {server}", *self.lines, DISCOVERY_ENDS])
+        if FORGED_TOKEN in whole:
+            return f"{head}\n  [report withheld: it carried the token]\n{DISCOVERY_ENDS}"
+        return whole
+
+
+async def silent_from_the_start(
+    d: Discovery, options: dict[str, Any], _monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = await d.warmed(options)
+    stalled = verifier(store, lookup_timeout=STALL_LOOKUP_TIMEOUT)
+    d.relay.stall()
+    try:
+        await d.look("stalled, no lookup sent yet")
+        await d.waves(stalled)
+        handoff = store._handoff  # pyright: ignore[reportPrivateUsage]
+        status, _ = await waited(WIND_DOWN_SECONDS + GUARD, handoff.settled())
+        d.note("settled within WIND_DOWN_SECONDS + GUARD", status)
+        await d.look("settled, still stalled")
+    finally:
+        d.relay.resume()
+    await d.recovery(store)
+
+
+async def silent_from_the_start_backstop(
+    d: Discovery, options: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    closing = unbounded_close(monkeypatch)
+    clock = LeapingClock(monkeypatch)
+    store = await d.warmed(options, wind_down=LONG)
+    handoff = store._handoff  # pyright: ignore[reportPrivateUsage]
+    stalled = verifier(store, lookup_timeout=STALL_LOOKUP_TIMEOUT)
+    d.relay.stall()
+    try:
+        await d.waves(stalled)
+        status, _ = await waited(GUARD, closing.wait())
+        d.note("a close entered within GUARD", status)
+        d.note("winding down", handoff.winding_down)
+        await d.look("close entered, still stalled")
+        clock.leap(LONG)
+        status, _ = await waited(GUARD, handoff.settled())
+        d.note("settled within GUARD of the leap", status)
+        await d.look("settled after the leap, still stalled")
+    finally:
+        d.relay.resume()
+    await d.recovery(store)
+
+
+async def needle_held(
+    d: Discovery, options: dict[str, Any], monkeypatch: pytest.MonkeyPatch, label: str
+) -> None:
+    clock = LeapingClock(monkeypatch)
+    store = await d.warmed(options)
+    steady = verifier(store, lookup_timeout=LONG)
+    tripped = d.relay.stall_before(NEEDLES[label])
+    lookup = asyncio.ensure_future(one_lookup(steady))
+    try:
+        await d.held(tripped, f"stall_before({label}) tripped")
+        await d.abandoned(store, clock, lookup)
+    finally:
+        d.relay.resume()
+        lookup.cancel()
+    await d.recovery(store)
+
+
+async def rollback_event(
+    d: Discovery, options: dict[str, Any], monkeypatch: pytest.MonkeyPatch, cut_short: bool
+) -> None:
+    closing = unbounded_close(monkeypatch) if cut_short else None
+    clock = LeapingClock(monkeypatch)
+    store = await d.warmed(options)
+    steady = verifier(store, lookup_timeout=LONG)
+    rolling_back = asyncio.Event()
+
+    def stall_the_rollback(_connection: Any) -> None:
+        if not rolling_back.is_set():
+            d.relay.stall()
+            rolling_back.set()
+
+    event.listen(d.engine.sync_engine, "rollback", stall_the_rollback)
+    lookup = asyncio.ensure_future(one_lookup(steady))
+    try:
+        await d.held(rolling_back, "the rollback event fired")
+        d.note("ROLLBACK", await until_held(d.relay, ROLLBACK))
+        await d.look("after polling for ROLLBACK held, before the leap")
+        await d.abandoned(store, clock, lookup, closing)
+    finally:
+        event.remove(d.engine.sync_engine, "rollback", stall_the_rollback)
+        d.relay.resume()
+        lookup.cancel()
+    await d.recovery(store)
+
+
+async def lookup_held(d: Discovery, options: dict[str, Any], mp: pytest.MonkeyPatch) -> None:
+    await needle_held(d, options, mp, "lookup")
+
+
+async def settings_held(d: Discovery, options: dict[str, Any], mp: pytest.MonkeyPatch) -> None:
+    await needle_held(d, options, mp, "settings")
+
+
+async def rollback_held(d: Discovery, options: dict[str, Any], mp: pytest.MonkeyPatch) -> None:
+    await rollback_event(d, options, mp, cut_short=False)
+
+
+async def rollback_cut_short(d: Discovery, options: dict[str, Any], mp: pytest.MonkeyPatch) -> None:
+    await rollback_event(d, options, mp, cut_short=True)
+
+
+Run = Callable[[Discovery, dict[str, Any], pytest.MonkeyPatch], Awaitable[None]]
+DISCOVERY_RUNS: dict[str, Run] = {
+    "silent-from-the-start": silent_from_the_start,
+    "silent-from-the-start-backstop": silent_from_the_start_backstop,
+    "lookup-held": lookup_held,
+    "settings-held": settings_held,
+    "rollback-event": rollback_held,
+    "rollback-event-cut-short": rollback_cut_short,
+}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("stall", list(DISCOVERY_RUNS))
+async def test_wp69_discovery_where_each_stall_lands(
+    stall: str,
+    relay: StallingRelay,
+    relayed_engine: AsyncEngine,
+    observer: AsyncEngine,
+    application_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+    loop_reports: list[dict[str, Any]],
+    store_options: dict[str, Any],
+) -> None:
+    """WP-69 discovery, red on purpose so `-q` prints the report. The final commit removes it."""
+    d = Discovery(relay, relayed_engine, observer, application_name, loop_reports)
+    try:
+        await DISCOVERY_RUNS[stall](d, store_options, monkeypatch)
+    except (Exception, pytest.fail.Exception) as exc:  # noqa: BLE001 - recorded in the report
+        d.note("RAISED", told(exc))
+    pytest.fail(await d.report(stall, store_options), pytrace=False)
