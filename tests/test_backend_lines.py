@@ -561,6 +561,8 @@ def floors_line_problems(script: Script, job: str) -> list[str]:
         problems.append(f"does not run on the default line {default} with {files}")
     if "strategy:" in job or "matrix." in job:
         problems.append("is a matrix leg, not a job of its own")
+    if re.search(r"^    if: ", job, re.MULTILINE):
+        problems.append("has a job-level if: a skipped job is not a floors run")
     return problems
 
 
@@ -619,6 +621,10 @@ FLOORS_LINE_EDITS: list[tuple[Edit, str]] = [
     ),
     (lambda job: job.replace("(declared floors,", "(floors,"), "its name"),
     (
+        insert_after("    timeout-minutes: 25\n", "    if: github.event_name == 'push'\n"),
+        "job-level if",
+    ),
+    (
         insert_after(
             "    timeout-minutes: 25\n", "    strategy:\n      matrix:\n        line: [a]\n"
         ),
@@ -630,7 +636,7 @@ FLOORS_LINE_EDITS: list[tuple[Edit, str]] = [
 @pytest.mark.parametrize(
     ("edit", "expected"),
     FLOORS_LINE_EDITS,
-    ids=["other-line", "other-files", "renamed", "matrix"],
+    ids=["other-line", "other-files", "renamed", "job-level-if", "matrix"],
 )
 def test_a_planted_floors_job_on_another_line_is_named(
     script: Script, edit: Edit, expected: str
@@ -750,6 +756,154 @@ def test_a_workflow_that_lost_the_floors_job_is_named(tmp_path: pathlib.Path, re
 
     with pytest.raises(AssertionError, match="has no job 'e2e-floors'"):
         floors_job(planted)
+
+
+FLOORS_JOBS = ("floors", FLOORS_JOB)
+"""Both lanes that install the declared floors: the unit lane and the live one."""
+FLOORS_CHECK_COMMAND = "uv run --frozen python .github/scripts/declared_floors.py"
+FLOORS_CHECK_STEP = (
+    f"      - name: Check the declared floors were installed\n        run: {FLOORS_CHECK_COMMAND}\n"
+)
+"""The step whole: a condition, an `env:` or a `|| true` on it changes this text."""
+FLOORS_PYTHON = '"3.10"'
+
+
+def floors_jobs() -> dict[str, str]:
+    return {name: jobs(TEST)[name] for name in FLOORS_JOBS}
+
+
+def floors_check_problems(job: str) -> list[str]:
+    """Every way a floors job could run its tests on versions nobody compared with the floors."""
+    blocks = [[block.strip() for block in run_blocks(step)] for step in steps(job)]
+    problems: list[str] = []
+    if job.count(FLOORS_CHECK_STEP) != 1:
+        problems.append(f"does not run {FLOORS_CHECK_COMMAND!r} as one step, word for word")
+    synced = first_step(blocks, lambda block: block == FLOORS_SYNC)
+    checked = first_step(blocks, lambda block: block == FLOORS_CHECK_COMMAND)
+    tested = first_step(blocks, lambda block: "pytest" in block)
+    if not 0 <= synced < checked < tested:
+        problems.append("does not check the floors after the sync and before the tests")
+    if "continue-on-error" in job:
+        problems.append("the job or a step may fail without failing the lane")
+    return problems
+
+
+def floors_python_problems(job: str) -> list[str]:
+    found = re.findall(r"^          python-version: (.*)$", job, re.MULTILINE)
+    if found != [FLOORS_PYTHON]:
+        return [f"python-version is {found}, expected [{FLOORS_PYTHON}]"]
+    return []
+
+
+@pytest.mark.parametrize("name", FLOORS_JOBS)
+def test_each_floors_job_checks_what_was_installed_and_runs_on_python_3_10(name: str) -> None:
+    job = floors_jobs()[name]
+
+    assert floors_check_problems(job) == []
+    assert floors_python_problems(job) == []
+
+
+def drop_check(job: str) -> str:
+    return job.replace(FLOORS_CHECK_STEP, "")
+
+
+def check_after_the_tests(job: str) -> str:
+    without = drop_check(job)
+    tests = next(step for step in steps(without) if "pytest" in step)
+    return without.replace(tests, tests + FLOORS_CHECK_STEP, 1)
+
+
+def check_before_the_sync(job: str) -> str:
+    return drop_check(job).replace(SYNC_STEP, FLOORS_CHECK_STEP + SYNC_STEP, 1)
+
+
+FLOORS_CHECK_EDITS: list[tuple[Edit, str]] = [
+    (drop_check, "word for word"),
+    (check_after_the_tests, "after the sync and before the tests"),
+    (check_before_the_sync, "after the sync and before the tests"),
+    (
+        lambda job: job.replace(FLOORS_CHECK_COMMAND, f"{FLOORS_CHECK_COMMAND} || true"),
+        "word for word",
+    ),
+    (
+        lambda job: job.replace(FLOORS_CHECK_COMMAND, f"true\n        # {FLOORS_CHECK_COMMAND}"),
+        "word for word",
+    ),
+    (
+        insert_after(FLOORS_CHECK_STEP, "        continue-on-error: true\n"),
+        "word for word",
+    ),
+    (
+        insert_after(
+            "      - name: Check the declared floors were installed\n", "        if: false\n"
+        ),
+        "word for word",
+    ),
+    (
+        insert_after(
+            FLOORS_CHECK_STEP.splitlines(keepends=True)[1], "        env:\n          X: y\n"
+        ),
+        "word for word",
+    ),
+    (
+        lambda job: job.replace(FLOORS_CHECK_COMMAND, "python3 .github/scripts/declared_floors.py"),
+        "word for word",
+    ),
+    (
+        lambda job: job.replace(
+            "    timeout-minutes:", "    continue-on-error: true\n    timeout-minutes:", 1
+        ),
+        "fail without failing",
+    ),
+]
+
+
+@pytest.mark.parametrize("name", FLOORS_JOBS)
+@pytest.mark.parametrize(
+    ("edit", "expected"),
+    FLOORS_CHECK_EDITS,
+    ids=[
+        "dropped",
+        "after-the-tests",
+        "before-the-sync",
+        "or-true",
+        "commented-out",
+        "step-may-fail",
+        "step-if-false",
+        "step-env",
+        "unlocked-interpreter",
+        "job-may-fail",
+    ],
+)
+def test_a_planted_floors_job_that_skips_the_floors_check_is_named(
+    name: str, edit: Edit, expected: str
+) -> None:
+    job = floors_jobs()[name]
+    edited = edit(job)
+    assert edited != job, "the planted edit did not apply"
+
+    problems = floors_check_problems(edited)
+    assert any(expected in problem for problem in problems), problems
+
+
+FLOORS_PYTHON_EDITS: list[Edit] = [
+    lambda job: job.replace('python-version: "3.10"', 'python-version: "3.13"'),
+    lambda job: job.replace('python-version: "3.10"', "python-version: 3.10"),
+    lambda job: job.replace('          python-version: "3.10"\n', ""),
+    lambda job: job.replace('python-version: "3.10"', "python-version: ${{ matrix.python }}"),
+]
+
+
+@pytest.mark.parametrize("name", FLOORS_JOBS)
+@pytest.mark.parametrize(
+    "edit", FLOORS_PYTHON_EDITS, ids=["python-3.13", "unquoted", "no-python", "from-a-matrix"]
+)
+def test_a_planted_floors_job_on_another_python_is_named(name: str, edit: Edit) -> None:
+    job = floors_jobs()[name]
+    edited = edit(job)
+    assert edited != job, "the planted edit did not apply"
+
+    assert floors_python_problems(edited) != []
 
 
 # --- the required check is a gate ---------------------------------------------------------------
