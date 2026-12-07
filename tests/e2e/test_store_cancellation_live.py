@@ -934,8 +934,13 @@ async def silent_from_the_start_backstop(
 
 
 async def needle_held(
-    d: Discovery, options: dict[str, Any], monkeypatch: pytest.MonkeyPatch, label: str
+    d: Discovery,
+    options: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    label: str,
+    cut_short: bool = False,
 ) -> None:
+    closing = unbounded_close(monkeypatch) if cut_short else None
     clock = LeapingClock(monkeypatch)
     store = await d.warmed(options)
     steady = verifier(store, lookup_timeout=LONG)
@@ -943,7 +948,7 @@ async def needle_held(
     lookup = asyncio.ensure_future(one_lookup(steady))
     try:
         await d.held(tripped, f"stall_before({label}) tripped")
-        await d.abandoned(store, clock, lookup)
+        await d.abandoned(store, clock, lookup, closing)
     finally:
         d.relay.resume()
         lookup.cancel()
@@ -994,6 +999,16 @@ async def rollback_cut_short(d: Discovery, options: dict[str, Any], mp: pytest.M
     await rollback_event(d, options, mp, cut_short=True)
 
 
+async def rollback_needle(d: Discovery, options: dict[str, Any], mp: pytest.MonkeyPatch) -> None:
+    await needle_held(d, options, mp, "ROLLBACK")
+
+
+async def rollback_needle_cut_short(
+    d: Discovery, options: dict[str, Any], mp: pytest.MonkeyPatch
+) -> None:
+    await needle_held(d, options, mp, "ROLLBACK", cut_short=True)
+
+
 Run = Callable[[Discovery, dict[str, Any], pytest.MonkeyPatch], Awaitable[None]]
 DISCOVERY_RUNS: dict[str, Run] = {
     "silent-from-the-start": silent_from_the_start,
@@ -1002,6 +1017,8 @@ DISCOVERY_RUNS: dict[str, Run] = {
     "settings-held": settings_held,
     "rollback-event": rollback_held,
     "rollback-event-cut-short": rollback_cut_short,
+    "rollback-needle": rollback_needle,
+    "rollback-needle-cut-short": rollback_needle_cut_short,
 }
 
 
