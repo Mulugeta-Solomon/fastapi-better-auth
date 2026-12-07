@@ -496,11 +496,12 @@ def _last_query(query: str) -> str:
 
 # Each phase below was measured on 2026-12-07 by a discovery run of the three `e2e (<line>)` jobs
 # (test workflow run 47734322493): Postgres 19.0, 18.7 and 17.12, all at SQLAlchemy 2.1.9 and
-# asyncpg 0.32.0, the same on every line and in both `store_options` variants. No CI job runs
-# this module at the declared floors (SQLAlchemy 2.0.38, asyncpg 0.30.0). The values are what
-# those versions put on the wire, not a contract of either library: `BEGIN` goes out alone and is
-# answered before the transaction's first statement, and the settings statement is sent in every
-# transaction. Where another version differs, a phase fails: measure again before changing one.
+# asyncpg 0.32.0, the same on every line and in both `store_options` variants. The values are
+# what SQLAlchemy 2.1.9 and asyncpg 0.32.0 put on the wire, not a contract of either library:
+# `BEGIN` goes out alone and is answered before the transaction's first statement, and with
+# `statement_timeout=` the settings statement is sent in every transaction. Where another version
+# differs, a phase fails: measure again before changing one. No CI job runs this module at the
+# declared floors (SQLAlchemy 2.0.38, asyncpg 0.30.0).
 
 SILENT_FROM_THE_START = Phase(
     [], 0, settings_held=False, begin_held=True, lookup_held=False, rollback_held=False
