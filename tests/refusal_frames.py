@@ -48,7 +48,7 @@ traceback.
 Known limits, left out on purpose: a `weakref.ref`'s referent, which the frame does not keep
 alive and whose `repr` names only its type (a `weakref.proxy` is the same: its referent's
 `__dict__` and slots are not read, though a proxy to a container still gives up its entries,
-as `isinstance` sees the referent's class through it); an instance's attributes when the class
+as `isinstance` sees the referent's class through it; a proxy to a future gives up nothing); an instance's attributes when the class
 body that first gives instances their dict is the one that declares the `__dict__` property
 (CPython then adds no descriptor for that dict, so it has no accessor short of `gc` or
 `ctypes`; its entries and slots are still read); and, measured on WP-71's starting commit, a
@@ -365,8 +365,14 @@ def _outcome(value: object) -> list[object]:
     `exception()`: the first raises for a pending or a cancelled future, and the second marks the
     exception retrieved, which silences asyncio's own report of it. A pending or a cancelled
     future gives up nothing, and nothing else a future keeps is read (the module docstring).
+
+    A `weakref.proxy` to a future gives up nothing either, finished or not. `isinstance` sees the
+    future's class through the proxy, but the descriptors refuse the proxy itself with `TypeError`,
+    so the type is tested with `type()`, which a proxy does not forward. That is consistent with
+    the module docstring, which leaves a proxy's referent unread; reading through the proxy is not
+    done, and a result or an exception a proxied future holds is not found.
     """
-    if not isinstance(value, asyncio.Future) or _FUTURE_STATE.__get__(value) != "FINISHED":
+    if not issubclass(type(value), asyncio.Future) or _FUTURE_STATE.__get__(value) != "FINISHED":
         return []
     failure: object = _FUTURE_EXCEPTION.__get__(value)
     return [failure] if failure is not None else [_FUTURE_RESULT.__get__(value)]
