@@ -27,8 +27,9 @@ notes". The full release notes for each version are on the
   stored record that cannot be read) the frames of the built-in verifiers and the shipped
   session stores still held the user record, its payload, or a bearer token's decoded claims,
   where an error reporter that captures frame locals could read them. Those frames drop them now
-  as they drop a credential. The user's id and the ban a refusal reports stay, and when your own
-  user model's validator raises, the validation library's frames hold the payload it was
+  as they drop a credential. The user's id and the user's ban stay, the stored `banned` and
+  `banExpires` values included when an unexpected error leaves a store's parser, and when your
+  own user model's validator raises, the validation library's frames hold the payload it was
   validating.
 
 ### Documentation

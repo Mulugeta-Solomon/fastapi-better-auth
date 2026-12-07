@@ -206,8 +206,10 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   verifiers and the shipped session stores drop it the same way: the user record, its payload
   and a bearer token's decoded claims are gone from their frames before a refusal or an
   unexpected error leaves them, and from `SqlAlchemySessionStore`'s frames when a lookup is
-  cancelled, the moment its database call completes included. What a refusal is built from
-  stays: the user's id, and whether and until when the user is banned. Six things are
+  cancelled, the moment its database call completes included. What stays is the user's id and
+  the ban: whether and until when the user is banned and, when an unexpected error leaves a
+  shipped store's parser, the `banned` and `banExpires` values as they were stored, readable or
+  not. Six things are
   outside this. The request carries the credential, and every frame that was handed it still
   holds it, the framework's and this library's alike, on a traceback and on the call stack; the
   library cannot scrub it. While that exception is being logged, a dispatcher frame further up
