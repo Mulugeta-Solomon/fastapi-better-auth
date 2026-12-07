@@ -572,7 +572,7 @@ async def test_calls_abandoned_against_a_server_silent_from_the_start_end_within
     stalled = verifier(store, lookup_timeout=STALL_LOOKUP_TIMEOUT)
     try:
         phase = await stalled_waves(relay, stalled, observer, application_name)
-        assert phase == SILENT_FROM_THE_START, f"the stall landed elsewhere: {phase}"
+        assert phase == SILENT_FROM_THE_START._replace(begin_held=False), f"elsewhere: {phase}"
         with anyio.fail_after(WIND_DOWN_SECONDS + GUARD):
             await store._handoff.settled()  # pyright: ignore[reportPrivateUsage]
     finally:
@@ -610,7 +610,7 @@ async def test_the_backstop_ends_a_clean_up_the_driver_would_never_end(
     stalled = verifier(store, lookup_timeout=STALL_LOOKUP_TIMEOUT)
     try:
         phase = await stalled_waves(relay, stalled, observer, application_name)
-        assert phase == SILENT_FROM_THE_START, f"the stall landed elsewhere: {phase}"
+        assert phase == SILENT_FROM_THE_START._replace(lookup_held=True), f"elsewhere: {phase}"
         # The clean-up has begun - an abandoned call is inside the driver's unbounded close - and
         # a run that never gets there fails here instead of proving nothing.
         with anyio.fail_after(GUARD):
@@ -663,7 +663,7 @@ async def test_a_call_abandoned_while_its_rollback_is_unanswered_ends_within_the
         with anyio.fail_after(GUARD):
             await rolling_back.wait()
         phase = await phase_once_held(observer, application_name, relay, ROLLBACK)
-        assert phase == ANSWERED_LOOKUP_HELD_ROLLBACK, f"the stall landed elsewhere: {phase}"
+        assert phase == ANSWERED_LOOKUP_HELD_ROLLBACK._replace(rollback_held=False), f"{phase}"
         clock.leap(LONG)
         with anyio.fail_after(GUARD):
             refused = await lookup
@@ -720,7 +720,7 @@ async def test_a_return_cut_short_by_the_backstop_still_gives_the_connection_bac
         with anyio.fail_after(GUARD):
             await rolling_back.wait()
         phase = await phase_once_held(observer, application_name, relay, ROLLBACK)
-        assert phase == ANSWERED_LOOKUP_HELD_ROLLBACK, f"the stall landed elsewhere: {phase}"
+        assert phase == ANSWERED_LOOKUP_HELD_ROLLBACK._replace(in_transaction=["BEGIN"]), f"{phase}"
         clock.leap(LONG)
         with anyio.fail_after(GUARD):
             refused = await lookup
@@ -772,7 +772,7 @@ async def test_a_call_abandoned_while_its_settings_statement_is_unanswered_ends_
         with anyio.fail_after(GUARD):
             await setting.wait()
         phase = await stall_phase(observer, application_name, relay)
-        assert phase == ANSWERED_BEGIN_HELD_SETTINGS, f"the stall landed elsewhere: {phase}"
+        assert phase == ANSWERED_BEGIN_HELD_SETTINGS._replace(lookup_held=True), f"{phase}"
         clock.leap(LONG)
         with anyio.fail_after(GUARD):
             refused = await lookup
@@ -813,6 +813,7 @@ async def test_a_call_abandoned_while_its_lookup_statement_is_unanswered_ends_wi
     steady = verifier(store, lookup_timeout=LONG)
     assert await one_lookup(steady) == "SessionRevoked"
     expected = ANSWERED_SETTINGS_HELD_LOOKUP if store_options else ANSWERED_BEGIN_HELD_LOOKUP
+    expected = expected._replace(settings_held=True, lookup_held=False)
     sent = relay.stall_before(LOOKUP_PARAMETER)
     lookup = asyncio.ensure_future(one_lookup(steady))
     try:
