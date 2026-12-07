@@ -37,7 +37,7 @@ from tests.stores import (
     wire_session,
     wire_user,
 )
-from tests.user_half import USER_FIELDS, carries_the_user, library_holders
+from tests.user_half import USER_FIELDS, carries_the_user, library_holders, outside_holders
 
 BROKEN = "a deployment's log filter is broken"
 """What `tests.log_hygiene`'s broken filter raises; pinned so a row knows the warning raised."""
@@ -184,7 +184,9 @@ class TestSqlStores:
         self, build: StoreFixture, planted: str
     ) -> None:
         """The same records, the seeded user carrying `tests/user_half.py`'s needles. Walked
-        with `library_holders`, which keeps a hit on an exception entered as well as on a local."""
+        with `library_holders`, which keeps a hit on an exception entered as well as on a local,
+        and `outside_holders`, which sees a library frame reached only through an exception a
+        local keeps (not in `library_holders`' set of frames) and every frame not this library's."""
         refusing, schema = SQL_RECORDS[planted]
         store, _ = build(**needled_schema(schema))
         await store.connect()
@@ -193,7 +195,7 @@ class TestSqlStores:
 
         assert str(error) == BROKEN
         assert refusing in walked(error, Looking(())).library_frames
-        assert library_holders(error) == []
+        assert (library_holders(error), outside_holders(error)) == ([], [])
 
 
 # ---------------------------------------------------------------- RedisSessionStore
@@ -241,4 +243,4 @@ class TestRedisStore:
 
         assert str(error) == BROKEN
         assert refusing in walked(error, Looking(())).library_frames
-        assert library_holders(error, [client]) == []
+        assert (library_holders(error, [client]), outside_holders(error, [client])) == ([], [])

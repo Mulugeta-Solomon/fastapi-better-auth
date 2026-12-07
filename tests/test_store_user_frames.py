@@ -43,7 +43,7 @@ from tests.stores import (
     wire_user,
 )
 from tests.test_store_refusal_frames import CASES, Caught
-from tests.user_half import USER_FIELDS, carries_the_user, library_holders
+from tests.user_half import USER_FIELDS, carries_the_user, library_holders, outside_holders
 
 BROKEN = "a deployment's log filter is broken"
 NEEDLED_USER_ROW = {**USER_ROW, **USER_FIELDS}
@@ -72,6 +72,18 @@ async def build(tmp_path: pathlib.Path, flavour: str) -> AsyncIterator[StoreFixt
     fixture = StoreFixture(tmp_path, flavour)
     yield fixture
     await fixture.aclose()
+
+
+NO_HOLDER: dict[str, list[str]] = {"library": [], "outside": []}
+
+
+def user_holders(exc: BaseException, ignore: list[object] | None = None) -> dict[str, list[str]]:
+    """Library holders of the user needles, and every other holder: a library frame reached only
+    through an exception a local keeps is not in `library_holders`' set, and is seen here."""
+    return {
+        "library": library_holders(exc, ignore or []),
+        "outside": outside_holders(exc, ignore or []),
+    }
 
 
 def token_holders(exc: BaseException, ignore: list[object] | None = None) -> list[str]:
@@ -124,7 +136,33 @@ async def test_a_raising_warning_in_the_by_id_lookup_leaves_the_user_in_no_store
     assert str(caught.value) == BROKEN
     assert "sqlalchemy_store.py:fetch_user_by_id" in library_frames(caught.value)
     assert "sqlalchemy_core.py:user_from" in library_frames(caught.value)
-    assert library_holders(caught.value) == []
+    assert user_holders(caught.value) == NO_HOLDER
+    assert token_holders(caught.value) == []
+
+
+IDENTITY_REFUSED = "different user than the id it was found under"
+
+
+@pytest.mark.anyio
+async def test_a_user_found_under_another_id_leaves_the_user_in_no_store_frame(
+    build: StoreFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`check_identity`: a case-insensitive id column answers the row of the upper-cased id for
+    the lower-cased one, and `user_from` refuses it. First the refusal itself, under a working
+    filter; then the same warning raising, the user's row bound in the store's frames."""
+    assert USER_ID != USER_ID.upper()
+    build_types = {"user_types": {"id": "TEXT NOT NULL PRIMARY KEY COLLATE NOCASE"}}
+    store, _ = build(None, users=({**NEEDLED_USER_ROW, "id": USER_ID.upper()},), **build_types)
+
+    with caplog.at_level("WARNING", logger="fastapi_better_auth"):
+        assert await store.fetch_user_by_id(USER_ID) is None
+    assert any(IDENTITY_REFUSED in record.getMessage() for record in caplog.records)
+    with broken_log_filter(), pytest.raises(RuntimeError) as caught:
+        await store.fetch_user_by_id(USER_ID)
+
+    assert str(caught.value) == BROKEN
+    assert "sqlalchemy_core.py:user_from" in library_frames(caught.value)
+    assert user_holders(caught.value) == NO_HOLDER
     assert token_holders(caught.value) == []
 
 
@@ -161,6 +199,11 @@ def close_fails(flavour: str, monkeypatch: pytest.MonkeyPatch) -> Callable[[], N
 async def test_an_outage_at_close_after_the_rows_were_read_leaves_the_user_in_no_frame(
     build: StoreFixture, close_fails: Callable[[], None], by_id: bool
 ) -> None:
+    """A guard, and no proof of a drop this package made: the close fails inside `_queried`
+    (async) or the worker's call (sync), before any frame on the refusal's traceback has bound
+    the rows, and the driver's error is not chained to the refusal. Undoing `fetch_user_by_id`'s
+    drop of `found` leaves this row green (measured); it would fail if a change bound the rows
+    above the close, or chained the driver's error back on."""
     store = seeded(build)
     await store.connect()
     close_fails()
@@ -169,7 +212,7 @@ async def test_an_outage_at_close_after_the_rows_were_read_leaves_the_user_in_no
         await looked_up(store, by_id)
 
     assert "session store lookup could not complete" in caught.value.reason
-    assert library_holders(caught.value) == []
+    assert user_holders(caught.value) == NO_HOLDER
     assert token_holders(caught.value) == []
 
 
@@ -225,7 +268,7 @@ class TestRedisStore:
             await store.fetch_session_by_token(TOKEN)
 
         assert "redis_store.py:_unless_revoked" in library_frames(caught.value)
-        assert library_holders(caught.value, [client]) == []
+        assert user_holders(caught.value, [client]) == NO_HOLDER
         assert token_holders(caught.value, [client]) == []
 
     @pytest.mark.anyio
@@ -240,5 +283,5 @@ class TestRedisStore:
 
         assert caught.error is not None
         assert "redis_store.py:_unless_revoked" in library_frames(caught.error)
-        assert library_holders(caught.error, [client]) == []
+        assert user_holders(caught.error, [client]) == NO_HOLDER
         assert token_holders(caught.error, [client]) == []
