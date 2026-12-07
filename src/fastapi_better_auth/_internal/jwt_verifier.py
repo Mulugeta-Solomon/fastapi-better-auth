@@ -425,17 +425,16 @@ def _check_lifetime(claims: Mapping[str, Any], ceiling: float, marker: str) -> N
 
 
 def _session(claims: Mapping[str, Any], user_model: type[UserModelT]) -> Session[UserModelT]:
-    # The claims are the user's personal data: `parse_user` is the last gate, and this frame
-    # holds none of them once it refuses or the model's own validator raises. `_expiry` reads a
-    # number already proven, so reading it first changes nothing a caller can see.
-    identified = _identified(claims)
-    expires_at = _expiry(claims)
+    # The claims are the user's personal data. `parse_user` is the last gate and runs before
+    # `_expiry`, as it always has, so a refused payload is the 401 it always was; whatever either
+    # raises, this frame no longer holds the claims, and neither do theirs.
     raw = claims
     del claims
     try:
+        identified = _identified(raw)
         return Session(
             user=parse_user(user_model, identified),
-            expires_at=expires_at,
+            expires_at=_expiry(raw),
             token=None,
             raw=raw,
         )
@@ -444,8 +443,14 @@ def _session(claims: Mapping[str, Any], user_model: type[UserModelT]) -> Session
 
 
 def _expiry(claims: Mapping[str, Any]) -> datetime:
-    """`exp` is already proven a number, and bounded by the lifetime ceiling above."""
-    expires = _numeric_date(claims.get("exp"))
+    """`exp` is already proven a number, and bounded by the lifetime ceiling above.
+
+    Read, then the claims dropped, before `fromtimestamp` can raise for a number no date holds.
+    """
+    try:
+        expires = _numeric_date(claims.get("exp"))
+    finally:
+        claims = {}
     assert expires is not None, "the lifetime check runs first"
     return datetime.fromtimestamp(expires, tz=timezone.utc)
 
@@ -458,9 +463,12 @@ def _identified(claims: Mapping[str, Any]) -> Mapping[str, Any]:
     Refusing an authentic, signed token because a field was renamed would be refusing the
     deployment, not the credential. `raw` still carries the claims exactly as they arrived.
     """
-    if claims.get("id") is not None:
-        return claims
-    return {**claims, "id": claims.get("sub")}
+    try:
+        if claims.get("id") is not None:
+            return claims
+        return {**claims, "id": claims.get("sub")}
+    finally:
+        claims = {}  # the answer is already computed; this frame keeps no copy (as `_expiry`)
 
 
 def _numeric_date(value: object) -> float | None:
