@@ -34,6 +34,53 @@ def test_every_pytest_run_in_the_test_workflow_names_its_skips() -> None:
     assert [run for run in runs if not REPORTS_SKIPS.search(run)] == []
 
 
+PYTEST_LINES = [
+    "run: uv run pytest -q -rs",
+    "run: uv run pytest -q -rs",
+    "run: uv run --frozen pytest -q -rs",
+    "run: uv run pytest -q -rs",
+    "run: uv run pytest -q -rs --cov=fastapi_better_auth --cov-append",
+    "run: uv run pytest -m e2e -q -rs --cov=fastapi_better_auth --cov-append --cov-fail-under=80",
+    "run: uv run --frozen pytest -m e2e -q -rs",
+]
+"""Each pytest run in `test.yml`, in file order: unit, os, floors, prerelease, then the e2e job's
+unit and conformance steps, then e2e-floors'. An option nobody noticed - `--collect-only`, `-k`,
+`--ignore=`, `--deselect` - turns a lane that proves something into one that runs nothing and
+stays green, and no other check reads a run's options."""
+WORKFLOW = TEST_WORKFLOW.read_text(encoding="utf-8")
+FLOORS_RUN = "run: uv run --frozen pytest -m e2e -q -rs"
+LEG_RUN = PYTEST_LINES[5]
+
+
+def test_every_pytest_run_in_the_test_workflow_is_held_to_its_exact_command_line() -> None:
+    runs = pytest_runs(WORKFLOW)
+
+    assert runs == PYTEST_LINES, (
+        "a pytest run in test.yml gained, lost or changed an option. Change PYTEST_LINES only when "
+        f"that is meant, and say in the pull request what the run no longer proves.\nfound: {runs}"
+    )
+
+
+@pytest.mark.parametrize("run", [FLOORS_RUN, LEG_RUN], ids=["floors-run", "leg-conformance-run"])
+@pytest.mark.parametrize(
+    "option",
+    [
+        "--collect-only",
+        "--co",
+        "-k 'not sqlalchemy'",
+        "--ignore=tests/e2e/test_store_cancellation_live.py",
+        "--deselect tests/e2e/test_store_cancellation_live.py::test_a_phase",
+        "-x --maxfail=1",
+    ],
+    ids=["collect-only", "co", "k-expression", "ignore", "deselect", "stops-early"],
+)
+def test_a_planted_option_on_a_pytest_run_is_named(run: str, option: str) -> None:
+    planted = WORKFLOW.replace(run, f"{run} {option}", 1)
+    assert planted != WORKFLOW, "the planted edit did not apply"
+
+    assert pytest_runs(planted) != PYTEST_LINES
+
+
 @pytest.mark.parametrize(
     "line",
     [
