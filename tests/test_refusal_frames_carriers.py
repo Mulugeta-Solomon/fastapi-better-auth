@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import collections
 import functools
+import weakref
 from collections.abc import Callable, Generator, Iterator, Mapping
 from dataclasses import dataclass
 
@@ -37,6 +38,8 @@ INNER = f"{FILE}:_refuse.inner"
 
 EMAIL = "someone@example.com"
 """A user's detail rather than a credential: nothing about it looks like a token."""
+
+ABSENT = "a needle on no traceback here"
 
 
 def _leaky(session_token: str) -> None:
@@ -522,11 +525,11 @@ def _two(deep: object, shallow: object) -> None:
     raise RuntimeError("refused")
 
 
-def _deep_then_shallow() -> tuple[object, object]:
-    """One `Opaque` holding `TOKEN`, first `MAX_DEPTH` lists down, then bare: the same object."""
+def _deep_then_shallow(lists: int = MAX_DEPTH) -> tuple[object, object]:
+    """One `Opaque` holding `TOKEN`, first `lists` lists down, then bare: the same object."""
     held = Opaque(TOKEN)
     deep: object = held
-    for _ in range(MAX_DEPTH):
+    for _ in range(lists):
         deep = [deep]
     return deep, held
 
@@ -541,6 +544,49 @@ class TestAnObjectMetTwice:
             _two(*_deep_then_shallow())
 
         assert holding(caught.value, TOKEN) == [f"{FILE}:_two.shallow"]
+
+    def test_one_met_past_the_limit_and_then_within_it_in_one_local_is_found(self) -> None:
+        """The same, inside one value: the object sits `MAX_DEPTH` levels down the first item,
+        searched there with no room left, and one level down as the second item."""
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(list(_deep_then_shallow(MAX_DEPTH - 1)))
+
+        assert holding(caught.value, TOKEN) == [INNER]
+
+    def test_one_inside_an_ignored_object_is_still_found_where_it_is_not(self) -> None:
+        """Reached first only through an object passed in `ignore`, so never searched there; the
+        same object held bare in the next local is searched and found."""
+        cover = [Opaque(TOKEN)]
+
+        with pytest.raises(RuntimeError) as caught:
+            _two(cover, cover[0])
+
+        assert holding(caught.value, TOKEN, ignore=[cover]) == [f"{FILE}:_two.shallow"]
+
+    def test_a_second_call_with_another_needle_is_not_answered_from_the_first(self) -> None:
+        """What one call searched without a hit says nothing about another needle. The absent
+        needle is a module constant, so no local of this frame (pytest's rewritten asserts keep
+        their operands in locals) holds it."""
+        with pytest.raises(RuntimeError) as caught:
+            _refuse([Opaque(TOKEN)])
+
+        absent = holding(caught.value, ABSENT)
+        present = holding(caught.value, TOKEN)
+
+        assert (absent, present) == ([], [INNER])
+
+    def test_a_second_call_with_another_ignore_is_not_answered_from_the_first(self) -> None:
+        """What one call searched without a hit, with an object out of scope, says nothing about
+        a call where that object is in scope, and the other way round."""
+        held = Opaque(TOKEN)
+
+        with pytest.raises(RuntimeError) as caught:
+            _refuse([held])
+
+        own = f"{FILE}:test_a_second_call_with_another_ignore_is_not_answered_from_the_first.held"
+        assert holding(caught.value, TOKEN, ignore=[held]) == []
+        assert holding(caught.value, TOKEN) == [INNER, own]
+        assert holding(caught.value, TOKEN, ignore=[held]) == []
 
 
 # ---------------------------------------------------------------- what is not read
@@ -566,7 +612,8 @@ async def _paused(kept: object) -> None:
 class TestKnownLimits:
     """Not read, on purpose; each case pins the limit, so a change to it is a decision.
 
-    No reporter's `repr` shows a closure cell or a suspended frame's locals. Measured on this
+    No reporter's `repr` shows a closure cell, a suspended frame's locals, or what a weak
+    reference points to. Measured on this
     package's starting commit, reading both found nothing in any library frame across the unit
     suite and added about 1.5 s to the files that use `holding` (`tests/refusal_frames.py` says
     more). A credential kept in one of these is not found by `holding`.
@@ -597,3 +644,16 @@ class TestKnownLimits:
 
         assert holding(caught.value, TOKEN) == []
         coroutine.close()
+
+    def test_a_known_limit_a_weak_reference_is_not_followed(self) -> None:
+        """`weakref.ref` is not followed: the frame that holds it does not keep its referent
+        alive, and its `repr` names only the referent's type. The referent here is this test's
+        own local, which is found; the weak reference in `_refuse` is not. A `weakref.proxy` is
+        read, because it hands over its referent's `__dict__`."""
+        kept = Keeper(TOKEN)
+
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(weakref.ref(kept))
+
+        own_local = f"{FILE}:test_a_known_limit_a_weak_reference_is_not_followed.kept"
+        assert holding(caught.value, TOKEN) == [own_local]
