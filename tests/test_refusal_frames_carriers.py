@@ -8,15 +8,35 @@ broken - so each case plants the credential in one carrier and asserts it is fou
 `self` is a frame local like any other: a reporter that captures locals serializes it. An object
 whose attribute carries the credential is found as its method's `self`, and the same object passed
 in `ignore` is not, which is how a row puts a test fake or an operator's object out of scope.
+
+Each carrier the walk reads is proved four ways: the credential in it is found; a `SecretStr` in
+it is not a hit; an object in it passed in `ignore` is not a hit; and it counts as one level of
+depth per container, found at the limit and not one past it. Each is also proved with a needle
+that is not a token at all - a plain email in a pydantic model, a dataclass or a mapping - because
+the refusals that must not hold a user's details are walked with the same instrument.
+
+`TestKnownLimits` pins what the walk does not read, by name, so that the next reader sees a limit
+and not a promise.
 """
 
 from __future__ import annotations
 
-import pytest
+import collections
+import functools
+from collections.abc import Callable, Generator
+from dataclasses import dataclass
 
-from tests.refusal_frames import MAX_DEPTH, TOKEN, buried, holding
+import pytest
+from pydantic import BaseModel, SecretStr
+
+from tests.refusal_frames import MAX_DEPTH, TOKEN, Opaque, buried, holding
 
 FILE = "test_refusal_frames_carriers.py"
+INNER = f"{FILE}:_refuse.inner"
+"""The one holder each carrier case expects: the frame local that holds the carrier."""
+
+EMAIL = "someone@example.com"
+"""A user's detail rather than a credential: nothing about it looks like a token."""
 
 
 def _leaky(session_token: str) -> None:
@@ -105,3 +125,266 @@ class TestSelf:
             ["(raised):KeptFailure", f"{FILE}:refuse.self", own_local, LEAKY]
         )
         assert holding(caught.value, TOKEN, ignore=[failure]) == [LEAKY]
+
+
+# ---------------------------------------------------------------- the carriers
+
+
+def _refuse(inner: object) -> None:
+    raise RuntimeError("refused")
+
+
+def _call(*args: object, **kwargs: object) -> None:
+    """A partial's function that keeps nothing itself."""
+
+
+class _Calling:
+    """A callable that keeps `held`: a partial's function, carrying the credential itself."""
+
+    def __init__(self, held: object) -> None:
+        self.held = held
+
+    def __call__(self) -> None:
+        return None
+
+
+class _Key:
+    """Hashes by identity whatever it holds, so that anything can key a dict."""
+
+    def __init__(self, held: object) -> None:
+        self.held = held
+
+
+class _Slotted:
+    __slots__ = ("kept",)
+
+
+class _SlottedWithSlots(_Slotted):
+    """Slots of its own as well: the base class's slot is not in `type(value).__slots__`."""
+
+    __slots__ = ("other",)
+
+
+class _SlottedWithDict(_Slotted):
+    """No `__slots__` of its own, so it has a `__dict__` beside its base class's slot."""
+
+    other: str = ""
+
+
+def _with_slots(held: object) -> object:
+    carrier = _SlottedWithSlots()
+    carrier.kept = held
+    carrier.other = "beside"
+    return carrier
+
+
+def _with_dict(held: object) -> object:
+    carrier = _SlottedWithDict()
+    carrier.kept = held
+    carrier.other = "beside"
+    return carrier
+
+
+@dataclass(frozen=True)
+class Carrier:
+    """How to put `held` in one carrier, and how many levels below the carrier it then sits."""
+
+    build: Callable[[object], object]
+    levels: int
+
+
+CARRIERS: dict[str, Carrier] = {
+    "a deque": Carrier(lambda held: collections.deque([held]), 1),
+    "a dict's keys view": Carrier(lambda held: {_Key(held): 0}.keys(), 2),
+    "a dict's values view": Carrier(lambda held: {"kept": held}.values(), 1),
+    "a dict's items view": Carrier(lambda held: {"kept": held}.items(), 2),
+    "a partial's positional argument": Carrier(lambda held: functools.partial(_call, held), 1),
+    "a partial's keyword argument": Carrier(lambda held: functools.partial(_call, kept=held), 1),
+    "a partial's function": Carrier(lambda held: functools.partial(_Calling(held)), 2),
+    "a base class's slot under a subclass's slots": Carrier(_with_slots, 1),
+    "a base class's slot beside a subclass's dict": Carrier(_with_dict, 1),
+    "a bound method's object": Carrier(lambda held: Keeper(held).refuse, 2),
+}
+"""Every carrier the walk reads beyond a list, a tuple, a set, a mapping and an attribute.
+
+A dict's keys view keys a `_Key`, which hashes by identity whatever it holds: one level for the
+view and one for the key. An items view is a view of tuples, so the same."""
+
+
+class Profile(BaseModel):
+    email: str
+
+
+@dataclass
+class Account:
+    email: str
+
+
+SHAPES: dict[str, Callable[[], object]] = {
+    "a pydantic model field": lambda: Profile(email=EMAIL),
+    "a dataclass field": lambda: Account(email=EMAIL),
+    "a mapping value": lambda: {"email": EMAIL},
+}
+"""Where a user's details sit in this library: a parsed model, a record, a mapping."""
+
+
+class TestCarriers:
+    @pytest.mark.parametrize("name", CARRIERS)
+    def test_the_credential_in_it_is_found(self, name: str) -> None:
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(CARRIERS[name].build(TOKEN))
+
+        assert holding(caught.value, TOKEN) == [INNER]
+
+    @pytest.mark.parametrize("name", CARRIERS)
+    def test_a_secret_str_in_it_is_not_a_hit(self, name: str) -> None:
+        """The precondition is the same carrier with a bare `str`, found."""
+        with pytest.raises(RuntimeError) as bare:
+            _refuse(CARRIERS[name].build(TOKEN))
+        with pytest.raises(RuntimeError) as masked:
+            _refuse(CARRIERS[name].build(SecretStr(TOKEN)))
+
+        assert holding(bare.value, TOKEN) == [INNER]
+        assert holding(masked.value, TOKEN) == []
+
+    @pytest.mark.parametrize("name", CARRIERS)
+    def test_an_ignored_object_in_it_is_not_a_hit(self, name: str) -> None:
+        """This test's own `held` local is on the traceback too, so the precondition names both."""
+        held = Opaque(TOKEN)
+
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(CARRIERS[name].build(held))
+
+        own_local = f"{FILE}:test_an_ignored_object_in_it_is_not_a_hit.held"
+        assert holding(caught.value, TOKEN) == [INNER, own_local]
+        assert holding(caught.value, TOKEN, ignore=[held]) == []
+
+    @pytest.mark.parametrize("name", CARRIERS)
+    def test_it_counts_as_one_level_of_depth_per_container(self, name: str) -> None:
+        carrier = CARRIERS[name]
+        within = MAX_DEPTH - carrier.levels
+
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(carrier.build(buried(TOKEN, within)))
+        with pytest.raises(RuntimeError) as beyond:
+            _refuse(carrier.build(buried(TOKEN, within + 1)))
+
+        assert holding(caught.value, TOKEN) == [INNER]
+        assert holding(beyond.value, TOKEN) == []
+
+    @pytest.mark.parametrize("shape", SHAPES)
+    @pytest.mark.parametrize("name", CARRIERS)
+    def test_a_user_s_plain_detail_in_it_is_found(self, name: str, shape: str) -> None:
+        """The needle need not look like a token: an email in a user's shape, in the carrier."""
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(CARRIERS[name].build(SHAPES[shape]()))
+
+        assert holding(caught.value, EMAIL) == [INNER]
+
+
+class TestMemoryview:
+    """A `memoryview` is compared like the bytes it shows. It holds no object, so a `SecretStr`
+    cannot sit inside one; it is put out of scope by passing the view itself in `ignore`."""
+
+    def test_the_credential_it_shows_is_found(self) -> None:
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(memoryview(TOKEN.encode()))
+
+        assert holding(caught.value, TOKEN) == [INNER]
+
+    def test_a_user_s_plain_detail_it_shows_is_found(self) -> None:
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(memoryview(bytearray(EMAIL.encode())))
+
+        assert holding(caught.value, EMAIL) == [INNER]
+
+    def test_an_ignored_view_is_not_a_hit(self) -> None:
+        view = memoryview(TOKEN.encode())
+
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(view)
+
+        own_local = f"{FILE}:test_an_ignored_view_is_not_a_hit.view"
+        assert holding(caught.value, TOKEN) == [INNER, own_local]
+        assert holding(caught.value, TOKEN, ignore=[view]) == []
+
+    def test_it_is_read_at_the_depth_limit_and_not_one_past_it(self) -> None:
+        def nested(depth: int) -> object:
+            held: object = memoryview(TOKEN.encode())
+            for _ in range(depth):
+                held = [held]
+            return held
+
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(nested(MAX_DEPTH))
+        with pytest.raises(RuntimeError) as beyond:
+            _refuse(nested(MAX_DEPTH + 1))
+
+        assert holding(caught.value, TOKEN) == [INNER]
+        assert holding(beyond.value, TOKEN) == []
+
+    def test_a_released_view_shows_nothing_and_ends_nothing(self) -> None:
+        """Reading a released view raises; the walk treats it as showing no bytes."""
+        view = memoryview(TOKEN.encode())
+        view.release()
+
+        with pytest.raises(RuntimeError) as caught:
+            _refuse([view, TOKEN])
+
+        assert holding(caught.value, TOKEN) == [INNER]
+
+
+# ---------------------------------------------------------------- what is not read
+
+
+def _closing_over(held: object) -> Callable[[], object]:
+    return lambda: held
+
+
+def _kept_by(kept: object) -> Generator[None, None, None]:
+    yield None
+
+
+class _Pause:
+    def __await__(self) -> Generator[None, None, None]:
+        yield None
+
+
+async def _paused(kept: object) -> None:
+    await _Pause()
+
+
+class TestKnownLimits:
+    """Not read, on purpose; each case pins the limit, so a change to it is a decision.
+
+    No reporter's `repr` shows a closure cell or a suspended frame's locals. Measured on this
+    package's starting commit, reading both found nothing in any library frame across the unit
+    suite and added about 1.5 s to the files that use `holding` (`tests/refusal_frames.py` says
+    more). A credential kept in one of these is not found by `holding`.
+    """
+
+    def test_a_known_limit_a_closure_cell_is_not_read(self) -> None:
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(_closing_over(TOKEN))
+
+        assert holding(caught.value, TOKEN) == []
+
+    def test_a_known_limit_a_suspended_generator_s_local_is_not_read(self) -> None:
+        generator = _kept_by(TOKEN)
+        next(generator)
+
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(generator)
+
+        assert holding(caught.value, TOKEN) == []
+        generator.close()
+
+    def test_a_known_limit_a_suspended_coroutine_s_local_is_not_read(self) -> None:
+        coroutine = _paused(TOKEN)
+        coroutine.send(None)
+
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(coroutine)
+
+        assert holding(caught.value, TOKEN) == []
+        coroutine.close()
