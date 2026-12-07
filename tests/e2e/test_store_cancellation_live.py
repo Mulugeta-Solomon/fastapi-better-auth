@@ -500,8 +500,10 @@ def _last_query(query: str) -> str:
 # what SQLAlchemy 2.1.9 and asyncpg 0.32.0 put on the wire, not a contract of either library:
 # `BEGIN` goes out alone and is answered before the transaction's first statement, and with
 # `statement_timeout=` the settings statement is sent in every transaction. Where another version
-# differs, a phase fails: measure again before changing one. No CI job runs this module at the
-# declared floors (SQLAlchemy 2.0.38, asyncpg 0.30.0).
+# differs, a phase fails: measure again before changing one. The job `e2e (declared floors,
+# postgres-18-redis-8.10)` runs this module at the declared floors on the default backend line;
+# its first run (test workflow run 47759399652, 2026-12-07) held every phase at SQLAlchemy 2.0.38
+# and asyncpg 0.30.0 on Postgres 18.7.
 
 SILENT_FROM_THE_START = Phase(
     [], 0, settings_held=False, begin_held=True, lookup_held=False, rollback_held=False

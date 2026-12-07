@@ -246,9 +246,11 @@ was 46366887889 of 2026-11-30; canary runs before it used Postgres 17.5 and Redi
 
 ## Dependency floors
 
-Declared in `pyproject.toml` and *installed* by one lane — `unit (declared floors, py3.10)`
-resolves every direct dependency to its declared minimum, because every other lane installs the
-lockfile and would never exercise a floor.
+Declared in `pyproject.toml` and *installed* by two lanes — `unit (declared floors, py3.10)`
+and `e2e (declared floors, postgres-18-redis-8.10)` resolve every direct dependency to its
+declared minimum, because every other lane installs the lockfile and would never exercise a
+floor. The second runs the live tests on the default backend line only; the other two backend
+lines run them on the lockfile's versions.
 
 | Requirement | Floor |
 |---|---|

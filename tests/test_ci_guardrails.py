@@ -67,10 +67,11 @@ JOB_TIMEOUT = re.compile(r"^    timeout-minutes: (?P<minutes>\d+)\s*$", re.MULTI
 """A job-level bound: four spaces deep, beside `runs-on:`, not a step's own six-space one."""
 MAX_JOB_MINUTES = 60
 RUNS_ON = re.compile(r"^    runs-on:", re.MULTILINE)
-MIN_RUNNER_JOBS = 16
-"""test.yml's seven, release.yml's three and canary.yml's six: a locator that found fewer is broken."""
-UNLOCKED_SYNC_JOBS = {"floors"}
-"""`floors` re-locks with `--resolution lowest-direct` on purpose and then syncs `--frozen`."""
+MIN_RUNNER_JOBS = 17
+"""test.yml's eight, release.yml's three and canary.yml's six: a locator that found fewer is broken."""
+UNLOCKED_SYNC_JOBS = {"floors", "e2e-floors"}
+"""`floors` and `e2e-floors` re-lock with `--resolution lowest-direct` on purpose and then sync
+`--frozen`."""
 
 
 def workflow_files() -> list[pathlib.Path]:
@@ -736,9 +737,10 @@ COMPOSE_MENTION = re.compile(r"^(?!\s*#).*\bdocker[ -]compose\s", re.MULTILINE)
 or wrapped in `sh -c` is a call the locator above would not see."""
 PROFILE_FLAG = re.compile(r"--profile (\S+)")
 PROFILED_FILES = (TEST, CANARY, ROOT / "CONTRIBUTING.md", ROOT / "harness" / "README.md")
-PROFILED_CALLS = 12
-"""test.yml's up, logs and down, canary.yml's two ups and two logs, CONTRIBUTING.md's up, down and
-override up, and harness/README.md's up and override up: a locator that found fewer is broken."""
+PROFILED_CALLS = 15
+"""test.yml's up, logs and down for the e2e job and again for e2e-floors, canary.yml's two ups and
+two logs, CONTRIBUTING.md's up, down and override up, and harness/README.md's up and override up:
+a locator that found fewer is broken."""
 
 
 def declared_profiles() -> set[str]:
