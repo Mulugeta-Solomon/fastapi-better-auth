@@ -185,6 +185,24 @@ def _with_dict(held: object) -> object:
     return carrier
 
 
+class _Private:
+    """A private slot: stored under the mangled name `_Private__kept`."""
+
+    __slots__ = ("__kept",)
+
+    def __init__(self, held: object) -> None:
+        self.__kept = held
+
+
+class _Single:
+    """`__slots__` as one bare string, which names one slot and is not a list of letters."""
+
+    __slots__ = "kept"  # noqa: PLC0205 - the legal shape under test, which code elsewhere may use
+
+    def __init__(self, held: object) -> None:
+        self.kept = held
+
+
 @dataclass(frozen=True)
 class Carrier:
     """How to put `held` in one carrier, and how many levels below the carrier it then sits."""
@@ -203,7 +221,10 @@ CARRIERS: dict[str, Carrier] = {
     "a partial's function": Carrier(lambda held: functools.partial(_Calling(held)), 2),
     "a base class's slot under a subclass's slots": Carrier(_with_slots, 1),
     "a base class's slot beside a subclass's dict": Carrier(_with_dict, 1),
+    "a private slot": Carrier(_Private, 1),
+    "a slot named by a bare string": Carrier(_Single, 1),
     "a bound method's object": Carrier(lambda held: Keeper(held).refuse, 2),
+    "a builtin's bound method's object": Carrier(lambda held: [held].append, 2),
 }
 """Every carrier the walk reads beyond a list, a tuple, a set, a mapping and an attribute.
 
@@ -332,6 +353,34 @@ class TestMemoryview:
             _refuse([view, TOKEN])
 
         assert holding(caught.value, TOKEN) == [INNER]
+
+
+# ---------------------------------------------------------------- an object met twice
+
+
+def _two(deep: object, shallow: object) -> None:
+    raise RuntimeError("refused")
+
+
+def _deep_then_shallow() -> tuple[object, object]:
+    """One `Opaque` holding `TOKEN`, first `MAX_DEPTH` lists down, then bare: the same object."""
+    held = Opaque(TOKEN)
+    deep: object = held
+    for _ in range(MAX_DEPTH):
+        deep = [deep]
+    return deep, held
+
+
+class TestAnObjectMetTwice:
+    def test_one_met_past_the_limit_is_still_found_where_it_is_within_it(self) -> None:
+        """The walk does not search an object again at a depth it already searched it at, or a
+        deeper one. Met first with no room left (`_two.deep`), the object is searched again
+        where it has room (`_two.shallow`), in the same `holding` call. A plain visited set
+        would skip it there and report nothing."""
+        with pytest.raises(RuntimeError) as caught:
+            _two(*_deep_then_shallow())
+
+        assert holding(caught.value, TOKEN) == [f"{FILE}:_two.shallow"]
 
 
 # ---------------------------------------------------------------- what is not read

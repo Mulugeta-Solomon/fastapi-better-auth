@@ -28,7 +28,10 @@ and a `dict`'s keys, values and items views; a `functools.partial`'s function, p
 keyword arguments; a bound method's object; an object's `__dict__` and every slot its class and
 bases declare, both; and an exception as above. Nothing else is iterated: not a `range`, a file, a
 generator, a view over any other mapping or any other iterable, which may be unbounded or lazy. A
-property is not read. `reaches` is the same check on one object, for a row that holds no traceback.
+`collections.abc` view keeps its mapping in a slot (`_mapping`), so that mapping is still read,
+through the slot. A property is not read, and neither is a C-level member or getset of an object
+that is not an exception: only an exception's are fields here. `reaches` is the same check on one
+object, for a row that holds no traceback.
 
 Known limits, measured on WP-71's starting commit and left out on purpose: a closure cell, and the
 locals of a suspended generator or coroutine. No reporter's `repr` shows either. Reading both found
@@ -174,7 +177,8 @@ _SEQUENCES = cast(
     ),
 )
 """The containers `_entries` iterates, each bounded by what it holds. A `dict`'s views are named
-by their concrete types, so a lazy view over some other mapping is not iterated."""
+by their concrete types, so a view over some other mapping is not iterated (one built on
+`collections.abc` is still read, through the mapping in its slot)."""
 
 Searched = dict[int, tuple[object, int]]
 """Each object searched without a hit, by id: the object itself, kept so that its id cannot be

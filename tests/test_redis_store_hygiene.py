@@ -218,3 +218,15 @@ class TestTheWalkerSeesTheseFrames:
         error = await failed_read(store)
 
         assert any("get.name" in site for site in holding(error, TOKEN))
+
+    @pytest.mark.anyio
+    async def test_a_token_kept_on_the_store_itself_is_found_through_self(self) -> None:
+        """The rows ignore the fake client and never the store: a token the store kept on itself
+        is reported in its own frame's `self`. Planted here, since the shipped store keeps none."""
+        client = Failing({}, TOKEN)
+        store = RedisSessionStore(client=client)
+        vars(store)["kept"] = TOKEN
+
+        error = await failed_read(store)
+
+        assert ours(error, TOKEN, client) == ["redis_store.py:fetch_session_by_token.self"]
