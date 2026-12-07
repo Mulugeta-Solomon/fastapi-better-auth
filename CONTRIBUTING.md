@@ -139,8 +139,10 @@ not print one.
 - **`main` is protected.** Every change arrives through a pull request, and nobody can push to
   `main` directly. A pull request is merged with a merge commit (squash and rebase are switched
   off), and only when the required checks pass: every unit lane on a released Python version,
-  `pyright`, the lowest-versions lane and the live conformance lane. If you rename or remove a CI
-  job, the list of required checks in the repository settings must change in the same sitting.
+  `pyright`, the lowest-versions lane and the live conformance lane (which includes one run of
+  the live tests with the declared floors installed, on the default backend line). If you rename
+  or remove a CI job, the list of required checks in the repository settings must change in the
+  same sitting.
 - **Security problems** are reported privately; see [SECURITY.md](SECURITY.md).
 
 ## When Better Auth changes a file this library reads
