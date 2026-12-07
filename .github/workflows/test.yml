@@ -179,6 +179,46 @@ jobs:
         if: always()
         run: docker compose --profile redis --profile strict --profile throttled --profile postures down -v
 
+  e2e-floors:
+    # The live tests once, with the declared floors installed instead of the lockfile's
+    # versions, on the default backend line. The three legs above only ever see the lockfile,
+    # and one floor (sqlalchemy) is stated as measured against a live Postgres. This is the e2e
+    # job's steps on one line and Python 3.10, with the install of the floors lane. It runs no
+    # unit lane and no coverage figure: the locked lanes own both. tests/test_backend_lines.py
+    # holds this job to the default line's files and to the install below.
+    name: e2e (declared floors, postgres-18-redis-8.10)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      COMPOSE_FILE: harness/docker-compose.yml
+      BACKEND_LINE: postgres-18-redis-8.10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: pyproject.toml
+          python-version: "3.10"
+      - name: Start harness (every posture)
+        # The same postures as the e2e job: the live tests need every server it starts.
+        run: docker compose --profile redis --profile strict --profile throttled --profile postures up --build -d --wait
+      - name: Check the backend line
+        # Fails before any test unless the running Postgres and Redis are the default line's.
+        run: python3 .github/scripts/harness_backend_versions.py --line "$BACKEND_LINE"
+      - name: Resolve every direct dependency to its declared floor
+        run: uv lock --resolution lowest-direct
+      - name: Sync (dev group)
+        run: uv sync --frozen
+      - name: Conformance lane (declared floors, no coverage gate)
+        run: uv run --frozen pytest -m e2e -q -rs
+      - name: Harness logs
+        if: failure()
+        run: docker compose --profile redis --profile strict --profile throttled --profile postures logs
+      - name: Teardown
+        if: always()
+        run: docker compose --profile redis --profile strict --profile throttled --profile postures down -v
+
   e2e-gate:
     # The required check. A job whose needs failed is skipped, and GitHub reports a skipped job
     # as "Success" for a required check, so this runs on always() and fails unless every leg of

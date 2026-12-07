@@ -734,16 +734,15 @@ def test_a_planted_floors_job_that_installs_the_lockfile_or_skips_the_live_tests
     assert any(expected in problem for problem in problems), problems
 
 
-@pytest.mark.parametrize(
-    "rename",
-    [
-        lambda text: re.sub(r"^  e2e-floors:\n", "  e2e-floor:\n", text, flags=re.MULTILINE),
-        lambda text: re.sub(
-            r"^  e2e-floors:\n.*?(?=^  e2e-gate:\n)", "", text, flags=re.MULTILINE | re.DOTALL
-        ),
-    ],
-    ids=["renamed", "removed"],
-)
+FLOORS_JOB_EDITS: list[Edit] = [
+    lambda text: re.sub(r"^  e2e-floors:\n", "  e2e-floor:\n", text, flags=re.MULTILINE),
+    lambda text: re.sub(
+        r"^  e2e-floors:\n.*?(?=^  e2e-gate:\n)", "", text, flags=re.MULTILINE | re.DOTALL
+    ),
+]
+
+
+@pytest.mark.parametrize("rename", FLOORS_JOB_EDITS, ids=["renamed", "removed"])
 def test_a_workflow_that_lost_the_floors_job_is_named(tmp_path: pathlib.Path, rename: Edit) -> None:
     text = TEST.read_text(encoding="utf-8")
     planted = tmp_path / "test.yml"
