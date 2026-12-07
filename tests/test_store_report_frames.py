@@ -160,11 +160,14 @@ class TestRedisStore:
     @pytest.mark.parametrize("planted", list(REDIS_RECORDS))
     async def test_a_raising_warning_leaves_the_token_in_no_store_frame(self, planted: str) -> None:
         refusing, values = REDIS_RECORDS[planted]
-        store = RedisSessionStore(client=RecordingRedis(values))
+        client = RecordingRedis(values)
+        store = RedisSessionStore(client=client)
 
         error = await failed_report(store)
 
-        seen = walked(error, Looking((TOKEN, OTHER_TOKEN)))
+        # The fake holds the planted record by construction, and the store's frames reach it
+        # through `self`: out of scope, as in `tests/refusal_frames.py`. The store is not.
+        seen = walked(error, Looking((TOKEN, OTHER_TOKEN), (client,)))
         assert str(error) == BROKEN
         assert "diagnostics.py:unusable" in seen.library_frames
         assert refusing in seen.library_frames

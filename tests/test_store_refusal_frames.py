@@ -180,7 +180,10 @@ def reaches(value: object, needle: str, seen: set[int], depth: int = 0) -> bool:
 
 
 def reached_in_library(exc: BaseException, needle: str) -> tuple[str, ...]:
-    """Every `file:function.local` of a library frame that `reaches` the needle; names only."""
+    """Every `file:function.local` of a library frame that `reaches` the needle; names only.
+
+    `self` is a local like any other: a reporter that captures locals serializes it.
+    """
     return tuple(
         sorted(
             {
@@ -189,7 +192,7 @@ def reached_in_library(exc: BaseException, needle: str) -> tuple[str, ...]:
                 for frame in traceback_frames(current)
                 if is_library(frame)
                 for local, value in list(frame.f_locals.items())
-                if local != "self" and reaches(value, needle, set())
+                if reaches(value, needle, set())
             }
         )
     )

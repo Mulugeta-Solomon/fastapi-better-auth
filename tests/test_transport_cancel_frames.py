@@ -141,7 +141,10 @@ def deployed(transport: Transport) -> RemoteVerifier:
 
 
 def reached_in_library(exc: BaseException) -> dict[str, list[str]]:
-    """Per credential part, every `file:function.local` of a library frame that reaches it."""
+    """Per credential part, every `file:function.local` of a library frame that reaches it.
+
+    `self` is a local like any other: a reporter that captures locals serializes it.
+    """
     found: dict[str, list[str]] = {}
     for name, needle in NEEDLES.items():
         hits = {
@@ -150,9 +153,7 @@ def reached_in_library(exc: BaseException) -> dict[str, list[str]]:
             for frame in traceback_frames(current)
             if is_library(frame)
             for local, value in list(frame.f_locals.items())
-            if local != "self"
-            and not isinstance(value, HTTPConnection)
-            and reaches(value, needle, set())
+            if not isinstance(value, HTTPConnection) and reaches(value, needle, set())
         }
         if hits:
             found[name] = sorted(hits)

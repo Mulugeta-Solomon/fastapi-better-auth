@@ -8,17 +8,18 @@ credential.
 
 `holding` is the one walk, and the strict one. It reaches an exception's cause and context, a
 group's members at any nesting, and any exception a frame local holds, entered through its own
-traceback. Every local, and every exception it enters, is also checked as a value: a reporter
-writes the message of each exception in the chain, so an exception's `args`, attributes, the
-fields its type keeps outside `__dict__` (`OSError.filename`, `ImportError.name`, a base class's
-slot) and its own text are read, an exception that is also a mapping included. The depth limit
-applies to an exception and to what it holds, read one level deeper than the exception. The text
-is `str(exc)`, read whole for every exception at the exception's own depth: the limit does not
-cut a message short, and `ignore` skips an object as a value without editing a message, so an
-ignored object whose `repr` shows the credential, held in an exception, is a hit through the
-text. A hit on a local is `file:function.local`; a hit on an exception entered is `(raised):`
-and the type's name, with nothing from its text. Each exception is walked once, so a cycle
-ends. An exception inside a list or a dict is read as a value but its traceback is not entered.
+traceback. Every local, `self` included, and every exception it enters, is also checked as a
+value: a reporter writes the message of each exception in the chain, so an exception's `args`,
+attributes, the fields its type keeps outside `__dict__` (`OSError.filename`, `ImportError.name`,
+a base class's slot) and its own text are read, an exception that is also a mapping included.
+The depth limit applies to an exception and to what it holds, read one level deeper than the
+exception. The text is `str(exc)`, read whole for every exception at the exception's own depth:
+the limit does not cut a message short, and `ignore` skips an object as a value without editing
+a message, so an ignored object whose `repr` shows the credential, held in an exception, is a hit
+through the text. A hit on a local is `file:function.local`; a hit on an exception entered is
+`(raised):` and the type's name, with nothing from its text. Each exception is walked once, so a
+cycle ends. An exception inside a list or a dict is read as a value but its traceback is not
+entered.
 
 Two objects are deliberately out of scope, and each row passes them to `holding(ignore=...)`:
 
@@ -27,6 +28,11 @@ Two objects are deliberately out of scope, and each row passes them to `holding(
   it would make the assertion unfalsifiable rather than strict.
 * **The store.** It is the operator's object; the fakes here hold the seeded record in memory by
   construction, which is a property of the test fixture and not of any code under test.
+
+A fake client a row hands a shipped store (the Redis rows' fakes) is the same case as the store:
+it holds the seeded keys by construction, and the shipped store's frames reach it through `self`.
+Those rows pass the client in `ignore` and never the shipped store, so anything the store itself
+kept is still found.
 
 A plain module rather than a test file - the peer of `tests/tokens.py` and `tests/stores.py` - so
 that the cookie matrix, the bearer matrix and the dispatcher rows all walk the same instrument.
@@ -277,8 +283,8 @@ def _frames(exc: BaseException) -> Iterator[tuple[str, object]]:
     that is itself an exception, and that local is entered whatever its name. Each exception
     entered is yielded as a value, named `(raised):` and its type's name: a reporter writes the
     message of every exception in the chain, and the name carries nothing from that message. Each
-    frame local is yielded as `file:function.local`, except `self`: the object a method runs on is
-    not a value the method took.
+    frame local is yielded as `file:function.local`, `self` included: a reporter that captures
+    locals serializes the object a method runs on like any other local.
     """
     seen: set[int] = set()
     pending: list[BaseException] = [exc]
@@ -292,8 +298,7 @@ def _frames(exc: BaseException) -> Iterator[tuple[str, object]]:
         for file, function, key, value in _locals(current):
             if isinstance(value, BaseException):
                 pending.append(value)
-            if key != "self":
-                yield f"{file}:{function}.{key}", value
+            yield f"{file}:{function}.{key}", value
 
 
 def holding(exc: BaseException, needle: str, *, ignore: Sequence[object] = ()) -> list[str]:
@@ -301,8 +306,10 @@ def holding(exc: BaseException, needle: str, *, ignore: Sequence[object] = ()) -
 
     The one walk. It covers the frames of `exc` and of everything it reaches: its cause and
     context, a group's members at any nesting, and an exception that a frame local holds, followed
-    into that exception's own traceback, chain and members. A local is checked as a value as well
-    as followed, and so is every exception entered, `exc` itself included. An exception is read
+    into that exception's own traceback, chain and members. A local, `self` included, is checked
+    as a value as well as followed, and so is every exception entered, `exc` itself included. A
+    `self` that reaches a test fake or an operator's object (a client the test built) is put out
+    of scope by passing that object in `ignore`, never the library object. An exception is read
     as a value for its `args`, its attributes, the fields its type declares outside `__dict__`
     (`OSError.filename`, `ImportError.name`, a slot on a base class) and its `str()`, whole, at the
     exception's own depth: the depth limit does not cut the message short, and `ignore` does not

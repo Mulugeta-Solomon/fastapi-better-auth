@@ -10,7 +10,10 @@ unless those frames scrub them on the way out (D-094). Walked with `holding()` f
 
 Only this package's frames are asserted. The client's own frames are not ours: the fakes below,
 like redis-py's `execute_command`, hold the key they were asked for, and nothing a store does
-can reach into them.
+can reach into them. The store's frames reach the fake through `self` too (`self._client`), so
+each row passes its fake in `ignore`, as `tests/refusal_frames.py` does for a store: the fake
+holds the seeded keys by construction. The store itself is never ignored, so a key, token or
+document the store kept on itself would still be found in its frames' `self`.
 """
 
 from __future__ import annotations
@@ -44,8 +47,9 @@ class Failing:
         return None if found is None else found.encode()
 
 
-def ours(exc: BaseException, needle: str) -> list[str]:
-    return [site for site in holding(exc, needle) if site.startswith(OURS)]
+def ours(exc: BaseException, needle: str, client: object) -> list[str]:
+    """Every holder in this package's frames, with the row's fake client out of scope."""
+    return [site for site in holding(exc, needle, ignore=[client]) if site.startswith(OURS)]
 
 
 async def failed_read(store: RedisSessionStore) -> ConnectionError:
@@ -58,11 +62,12 @@ class TestTheSessionReadFails:
     @pytest.mark.anyio
     @pytest.mark.parametrize("prefix", ["", "ba:"], ids=["unprefixed", "prefixed"])
     async def test_no_frame_of_ours_holds_the_token_or_the_key(self, prefix: str) -> None:
-        store = RedisSessionStore(client=Failing({}, f"{prefix}{TOKEN}"), key_prefix=prefix)
+        client = Failing({}, f"{prefix}{TOKEN}")
+        store = RedisSessionStore(client=client, key_prefix=prefix)
 
         error = await failed_read(store)
 
-        assert ours(error, TOKEN) == []
+        assert ours(error, TOKEN, client) == []
         assert TOKEN not in str(error)
 
 
@@ -84,11 +89,12 @@ class TestTheWatermarkReadFails:
     async def test_no_frame_of_ours_holds_the_token_the_key_or_the_document(
         self, needle: str
     ) -> None:
-        store = RedisSessionStore(client=Failing({TOKEN: stored()}, WATERMARK_KEY))
+        client = Failing({TOKEN: stored()}, WATERMARK_KEY)
+        store = RedisSessionStore(client=client)
 
         error = await failed_read(store)
 
-        assert ours(error, needle) == []
+        assert ours(error, needle, client) == []
         assert needle not in str(error)
 
 
@@ -179,10 +185,11 @@ class TestALookupCancelledInsideAGet:
 
     @pytest.mark.anyio
     async def test_in_the_session_get_no_frame_of_ours_holds_the_token_or_the_key(self) -> None:
-        cut = await cancelled_inside(Holding({TOKEN: stored()}, TOKEN))
+        client = Holding({TOKEN: stored()}, TOKEN)
+        cut = await cancelled_inside(client)
 
         (cancelled,) = cut.raised
-        assert ours(cancelled, TOKEN) == []
+        assert ours(cancelled, TOKEN, client) == []
         # The instrument, on this traceback: the client's own frame holds the key it was asked.
         assert any("get.name" in site for site in holding(cancelled, TOKEN))
 
@@ -193,10 +200,11 @@ class TestALookupCancelledInsideAGet:
     async def test_in_the_watermark_get_no_frame_of_ours_holds_the_session(
         self, needle: str
     ) -> None:
-        cut = await cancelled_inside(Holding({TOKEN: stored()}, WATERMARK_KEY))
+        client = Holding({TOKEN: stored()}, WATERMARK_KEY)
+        cut = await cancelled_inside(client)
 
         (cancelled,) = cut.raised
-        assert ours(cancelled, needle) == []
+        assert ours(cancelled, needle, client) == []
         assert any("get.name" in site for site in holding(cancelled, WATERMARK_KEY))
 
 
