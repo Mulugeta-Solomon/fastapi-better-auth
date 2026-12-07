@@ -21,6 +21,7 @@ import pytest
 
 from fastapi_better_auth import Httpx2Transport, HttpxTransport
 from fastapi_better_auth._internal.transport import TransportFailure
+from tests.conftest import exempt_loopback_from_proxies, no_proxy_with_loopback
 from tests.scripted_server import replying, scripted_server
 
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -76,6 +77,47 @@ def test_a_child_process_inherits_the_loopback_exemption() -> None:
     )
 
     assert finished.returncode == 0
+
+
+def test_the_loopback_names_are_added_after_what_the_machine_already_holds() -> None:
+    merged = no_proxy_with_loopback("example.com, 10.0.0.0/8")
+
+    assert merged == "example.com,10.0.0.0/8,127.0.0.1,localhost,::1"
+
+
+def test_a_name_held_under_either_spelling_is_kept_once() -> None:
+    merged = no_proxy_with_loopback("localhost,a.example", "b.example,localhost")
+
+    assert merged == "localhost,a.example,b.example,127.0.0.1,::1"
+
+
+@pytest.mark.parametrize("held", [(), ("",), (" , ,",)])
+def test_nothing_held_gives_the_loopback_names_alone(held: tuple[str, ...]) -> None:
+    assert no_proxy_with_loopback(*held) == ",".join(LOOPBACK)
+
+
+def test_adding_the_loopback_names_twice_changes_nothing() -> None:
+    once = no_proxy_with_loopback("example.com")
+
+    assert no_proxy_with_loopback(once, once) == once
+
+
+def test_the_session_keeps_what_each_spelling_held_and_writes_both(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On Linux the two spellings are two variables and the lowercase one wins, so each must
+    end up holding the union. On Windows they are one variable and the union is what it holds."""
+    monkeypatch.setenv("NO_PROXY", "upper.example")
+    monkeypatch.setenv("no_proxy", "lower.example")
+    kept = ["lower.example"]
+    if os.environ["NO_PROXY"] != os.environ["no_proxy"]:
+        kept.append("upper.example")
+
+    exempt_loopback_from_proxies()
+
+    for spelling in SPELLINGS:
+        names = _names_in(spelling)
+        assert all(name in names for name in [*kept, *LOOPBACK])
 
 
 @pytest.mark.anyio
