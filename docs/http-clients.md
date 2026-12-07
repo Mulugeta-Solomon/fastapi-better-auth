@@ -44,8 +44,8 @@ deployment behind an egress proxy or a private CA wants; if it is not, pass your
 `HttpxTransport(client=httpx.AsyncClient(trust_env=False))`. Either way the client never follows a
 redirect and never keeps a cookie.
 
-`trust_env=False` does not cover everything. `httpx2` checks certificates against the operating
-system's certificate store, where `httpx` uses the `certifi` bundle, and on `httpx` 0.29 Python
+`trust_env=False` does not cover everything. `httpx2` checks certificates against the ones the
+operating system provides, where `httpx` uses the `certifi` bundle, and on `httpx` 0.29 Python
 itself honours `SSLKEYLOGFILE`. [SECURITY.md](../SECURITY.md) spells out both.
 
 A proxy is used for a loopback `base_url` too. If your auth server is on `http://localhost` or

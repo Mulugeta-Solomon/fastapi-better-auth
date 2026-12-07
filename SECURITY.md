@@ -50,13 +50,15 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
 - **`SSLKEYLOGFILE`, which `trust_env=False` does not always stop.** The variable makes a TLS
   client write its session keys to the named file; with them, a recording of the connection can be
   read. Which switch stops the client reading it depends on the client: `trust_env=False` does on
-  `httpx` 0.27 and on `httpx2`, and starting Python with `-E` or `-I` does on `httpx` 0.29, where
-  Python's own `ssl` module reads it. If the file must never be written, keep the variable out of
-  the process's environment.
-- **The certificate store the client checks against.** `httpx` checks the auth server's
-  certificate against the `certifi` bundle installed beside it. `httpx2` checks it against the
-  operating system's certificate store, so a certificate authority added to that store is trusted
-  too. `trust_env=False` changes neither: pass a client built with your own `verify=` to choose.
+  `httpx` 0.27 and on `httpx2`; on `httpx` 0.29, where Python's own `ssl` module reads it, only
+  starting Python with `-E` or `-I` does. If the file must never be written, keep the variable out
+  of the process's environment.
+- **The certificates the client checks against.** `httpx` checks the auth server's certificate
+  against the `certifi` bundle installed beside it. `httpx2` checks it against the certificates
+  the operating system provides (the system store on Windows and macOS, the system's CA bundle
+  elsewhere), so a certificate authority added there is trusted too. `trust_env=False` stops
+  `SSL_CERT_FILE` and `SSL_CERT_DIR` replacing that choice and changes nothing else about it: pass
+  a client built with your own `verify=` to choose.
 - **On Windows and macOS, the system's proxy setting, through the same client.** When no proxy
   variable at all is set (any `*_PROXY`, `NO_PROXY` included), the default client takes its proxy
   from the operating system's own setting. Do not rely on that setting's list of exceptions: on
