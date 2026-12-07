@@ -8,17 +8,50 @@ credential.
 
 `holding` is the one walk, and the strict one. It reaches an exception's cause and context, a
 group's members at any nesting, and any exception a frame local holds, entered through its own
-traceback. Every local, and every exception it enters, is also checked as a value: a reporter
-writes the message of each exception in the chain, so an exception's `args`, attributes, the
-fields its type keeps outside `__dict__` (`OSError.filename`, `ImportError.name`, a base class's
-slot) and its own text are read, an exception that is also a mapping included. The depth limit
-applies to an exception and to what it holds, read one level deeper than the exception. The text
-is `str(exc)`, read whole for every exception at the exception's own depth: the limit does not
-cut a message short, and `ignore` skips an object as a value without editing a message, so an
-ignored object whose `repr` shows the credential, held in an exception, is a hit through the
-text. A hit on a local is `file:function.local`; a hit on an exception entered is `(raised):`
-and the type's name, with nothing from its text. Each exception is walked once, so a cycle
-ends. An exception inside a list or a dict is read as a value but its traceback is not entered.
+traceback. Every local, `self` included, and every exception it enters, is also checked as a
+value: a reporter writes the message of each exception in the chain, so an exception's `args`,
+attributes, the fields its type keeps outside `__dict__` (`OSError.filename`, `ImportError.name`,
+a base class's slot) and its own text are read, an exception that is also a mapping included.
+The depth limit applies to an exception and to what it holds, read one level deeper than the
+exception. The text is `str(exc)`, read whole for every exception at the exception's own depth:
+the limit does not cut a message short, and `ignore` skips an object as a value without editing
+a message, so an ignored object whose `repr` shows the credential, held in an exception, is a hit
+through the text. A hit on a local is `file:function.local`; a hit on an exception entered is
+`(raised):` and the type's name, with nothing from its text. Each exception is walked once, so a
+cycle ends. An exception inside a list or a dict is read as a value but its traceback is not
+entered.
+
+What the value check reads, named, because a carrier it cannot see makes every assertion resting
+on it pass while the promise is broken: a `str`, `bytes`, a `bytearray` and a `memoryview` (as the
+bytes it shows); a mapping's keys and values; a list, tuple, set, frozenset, `collections.deque`
+and a `dict`'s keys, values and items views; a `functools.partial`'s function, positional and
+keyword arguments; a bound method's object and its function's attributes; and an exception as
+above. Every object that is not an exception, a class or a module also gives up its `__dict__`
+and every slot its class and bases declare, whether or not it is one of those containers: a
+`dict`, `list`, `tuple`, `set`, `frozenset`, `deque` or `Mapping` subclass is read through its
+entries, its `__dict__` and its slots, all three. The `__dict__` is read through the C-level
+descriptor that stores it, getset or member (a `SimpleNamespace`'s is a member), never through a
+property: a `__dict__` property a class declares is never run. A class's own attributes and a
+module's globals are not read: an instance's attributes are, a class-level default is not.
+Nothing else is iterated: not a `range`, a file, a generator, a view over any other mapping or
+any other iterable, which may be unbounded or lazy. A `collections.abc` view keeps its mapping in
+a slot (`_mapping`), so that mapping is still read, through the slot. A property is not read, and
+neither is any other C-level member or getset of an object that is not an exception: only an
+exception's are fields here. `reaches` is the same check on one object, for a row that holds no
+traceback.
+
+Known limits, left out on purpose: a `weakref.ref`'s referent, which the frame does not keep
+alive and whose `repr` names only its type (a `weakref.proxy` is the same: its referent's
+`__dict__` and slots are not read, though a proxy to a container still gives up its entries,
+as `isinstance` sees the referent's class through it); an instance's attributes when the class
+body that first gives instances their dict is the one that declares the `__dict__` property
+(CPython then adds no descriptor for that dict, so it has no accessor short of `gc` or
+`ctypes`; its entries and slots are still read); and, measured on WP-71's starting commit, a
+closure cell and the locals of a suspended generator or coroutine. No reporter's `repr` shows
+any of them. Reading the last two found nothing in any library frame across the unit suite (7910
+tests; its one new hit was a test fixture's statement log, through a closure in SQLAlchemy's
+frame), and took the nineteen files that use the walk from 12.9 s to 14.4 s on one machine.
+`test_refusal_frames_carriers.py::TestKnownLimits` pins each, so a change is a decision.
 
 Two objects are deliberately out of scope, and each row passes them to `holding(ignore=...)`:
 
@@ -28,19 +61,27 @@ Two objects are deliberately out of scope, and each row passes them to `holding(
 * **The store.** It is the operator's object; the fakes here hold the seeded record in memory by
   construction, which is a property of the test fixture and not of any code under test.
 
+A fake client a row hands a shipped store (the Redis rows' fakes) is the same case as the store:
+it holds the seeded keys by construction, and the shipped store's frames reach it through `self`.
+Those rows pass the client in `ignore` and never the shipped store, so anything the store itself
+kept is still found.
+
 A plain module rather than a test file - the peer of `tests/tokens.py` and `tests/stores.py` - so
 that the cookie matrix, the bearer matrix and the dispatcher rows all walk the same instrument.
-`test_refusal_frames_cookie.py` proves it before using it.
+`test_refusal_frames_cookie.py` proves the walk before using it, and
+`test_refusal_frames_carriers.py` proves `self` and every carrier above.
 """
 
 from __future__ import annotations
 
 import base64
+import collections
+import functools
 import hashlib
 import hmac
 import inspect
 import types
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 
@@ -133,8 +174,37 @@ def buried(token: str, depth: int) -> object:
 
 # ---------------------------------------------------------------- the walker
 
+_NO_ENTRIES: dict[object, object] = {}
 
-def _holds(value: object, needle: str, excluded: frozenset[int], depth: int = 0) -> bool:
+_SEQUENCES = cast(
+    "tuple[type[object], ...]",
+    (
+        list,
+        tuple,
+        set,
+        frozenset,
+        collections.deque,
+        type(_NO_ENTRIES.keys()),
+        type(_NO_ENTRIES.values()),
+        type(_NO_ENTRIES.items()),
+    ),
+)
+"""The containers `_entries` iterates, each bounded by what it holds. A `dict`'s views are named
+by their concrete types, so a view over some other mapping is not iterated (one built on
+`collections.abc` is still read, through the mapping in its slot)."""
+
+Searched = dict[int, tuple[object, int]]
+"""Each object searched without a hit, by id: the object itself, kept so that its id cannot be
+reused while the walk runs, and the shallowest depth it was searched at."""
+
+
+def _holds(
+    value: object,
+    needle: str,
+    excluded: frozenset[int],
+    depth: int = 0,
+    searched: Searched | None = None,
+) -> bool:
     """Whether `value` carries `needle` as readable text, `MAX_DEPTH` containers deep.
 
     A `SecretStr` is not a hit: its `repr` and `str` are the mask, so a reporter that serializes
@@ -143,14 +213,17 @@ def _holds(value: object, needle: str, excluded: frozenset[int], depth: int = 0)
 
     `excluded` is checked at every level, not only at the frame local: the store is reached
     through the verifier as readily as it is held directly, and an exclusion that only held at
-    the top would be one the recursion walked around.
+    the top would be one the recursion walked around. `excluded`, `SecretStr` and the depth limit
+    come first, for every object and every carrier, and each carrier counts as one level.
+
+    A `memoryview` is compared like the bytes it shows. What else is read, and what is not, is
+    in `_contents` and the module docstring.
 
     An exception is read for what a reporter writes of it, whatever else it is (a mapping, say):
     its `args`, its instance attributes, the fields its class and bases declare as slots or
     C-level members outside `__dict__` (`OSError.filename`, `ImportError.name`, a base class's
-    slot), and its text, `str(exc)`, whole. Each object goes through this function, so `excluded`,
-    `SecretStr` and the depth limit apply to it. The limit applies to an exception itself and to
-    what it holds, which is read one level deeper than the exception. The text is read at the
+    slot), and its text, `str(exc)`, whole. The limit applies to an exception itself and to what
+    it holds, which is read one level deeper than the exception. The text is read at the
     exception's own depth and not one deeper, and it is a string: the limit does not cut it
     short, and `excluded` does not edit it, so an excluded object whose `repr` shows the
     credential, held in an exception, is a hit through the text. A property is not a field, and
@@ -162,21 +235,49 @@ def _holds(value: object, needle: str, excluded: frozenset[int], depth: int = 0)
         return needle in value
     if isinstance(value, (bytes, bytearray)):
         return needle.encode("utf-8", "replace") in value
+    if isinstance(value, memoryview):
+        return _shows(cast("memoryview[int]", value), needle)
     if isinstance(value, BaseException) and any(needle in text for text in _text(value)):
         return True
+    return _holds_within(value, needle, excluded, depth, {} if searched is None else searched)
+
+
+def _holds_within(
+    value: object, needle: str, excluded: frozenset[int], depth: int, searched: Searched
+) -> bool:
+    """Whether anything `value` holds carries `needle`, each item read one level deeper.
+
+    An object already searched without a hit, at this depth or a shallower one, is not searched
+    again: it had at least the room it has now, so a second search would find nothing the first
+    did not. Without that, a `self` and its slots are read again on every path that reaches them.
+    """
+    before = searched.get(id(value))
+    if before is not None and before[1] <= depth:
+        return False
     contents = _contents(value)
-    return contents is not None and any(
-        _holds(item, needle, excluded, depth + 1) for item in contents
+    found = contents is not None and any(
+        _holds(item, needle, excluded, depth + 1, searched) for item in contents
     )
+    if not found:
+        searched[id(value)] = (value, depth)
+    return found
+
+
+def _shows(view: memoryview[int], needle: str) -> bool:
+    """`needle`, encoded, in the bytes `view` shows, compared as `bytes` are."""
+    try:
+        return needle.encode("utf-8", "replace") in view.tobytes()
+    except ValueError:  # a released view shows nothing, and the walk goes on
+        return False
 
 
 def _entries(value: object) -> list[object] | None:
-    """The entries of a mapping (keys and values) or of a list, tuple or set; else `None`."""
+    """The entries of a mapping (keys and values) or of a `_SEQUENCES` container; else `None`."""
     if isinstance(value, Mapping):
         mapping = cast("Mapping[object, object]", value)
         return [*mapping.keys(), *mapping.values()]
-    if isinstance(value, (list, tuple, set, frozenset)):
-        return list(cast("Collection[object]", value))
+    if isinstance(value, _SEQUENCES):
+        return list(cast("Iterable[object]", value))
     return None
 
 
@@ -184,19 +285,100 @@ def _contents(value: object) -> list[object] | None:
     """What `value` holds that a reporter could write, or `None` for a class or a module.
 
     An exception's payload is read whatever else the object is, so an exception that is also a
-    mapping gives up its `args` and attributes as well as its entries.
+    mapping gives up its `args` and attributes as well as its entries. Any other object gives up
+    its entries if it is a mapping or a `_SEQUENCES` container, what a `partial` or a bound method
+    keeps (`_parts`), its `__dict__`, and every slot its class and bases declare (`_slots`), all
+    of them: one does not stand in for another, so a subclass of `dict` or `deque` that keeps
+    something on an attribute or in a slot is read there as well as through its entries.
     """
     held = _entries(value)
     if isinstance(value, BaseException):
         return [*(held or []), *_payload(value)]
-    if held is not None:
-        return held
     if inspect.isclass(value) or inspect.ismodule(value):
-        return None
-    if hasattr(value, "__dict__"):
-        return list(vars(value).values())
-    slots = getattr(type(value), "__slots__", ())
-    return [getattr(value, name, None) for name in slots]
+        return held
+    return [*(held or []), *_parts(value), *_attributes(value), *_slots(value)]
+
+
+_DICT_DESCRIPTORS = (types.GetSetDescriptorType, types.MemberDescriptorType)
+_DictDescriptor = types.GetSetDescriptorType | types.MemberDescriptorType
+
+
+def _attributes(value: object) -> list[object]:
+    """The values in `value`'s instance dict, read through the descriptor that stores it.
+
+    The first class in the MRO whose own `__dict__` is a C-level descriptor, getset (a plain class,
+    a function) or member (`SimpleNamespace`), is the one that gave instances their dict, so a
+    `__dict__` property a subclass declares is never run: it may raise, or answer another dict,
+    and the real attributes are still read. An object whose class has no such descriptor keeps no
+    attributes here, a proxy included, and so does one whose class body declares the property
+    where the dict first comes in (the module docstring names that limit).
+    """
+    for kind in type(value).__mro__:
+        storage = vars(kind).get("__dict__")
+        if isinstance(storage, _DICT_DESCRIPTORS):
+            return _stored(value, storage)
+    return []
+
+
+def _stored(value: object, storage: _DictDescriptor) -> list[object]:
+    try:
+        held = storage.__get__(value, type(value))
+    except (AttributeError, TypeError):  # the descriptor does not apply to this object
+        return []
+    return list(cast("dict[str, object]", held).values()) if isinstance(held, dict) else []
+
+
+def _parts(value: object) -> list[object]:
+    """What a `partial` and a bound method keep outside `__dict__` and slots.
+
+    A `partial`'s function, positional arguments and keyword arguments (names and values), as its
+    `repr` shows them; a bound method's object, Python's or a builtin's (`[].append`), and a
+    Python method's function's own attributes, which the method forwards to.
+    """
+    if isinstance(value, functools.partial):
+        bound = cast("functools.partial[object]", value)
+        return [bound.func, *bound.args, *bound.keywords.keys(), *bound.keywords.values()]
+    if isinstance(value, types.MethodType):
+        return [value.__self__, *_attributes(value.__func__)]
+    if isinstance(value, types.BuiltinMethodType):
+        return [value.__self__]
+    return []
+
+
+def _slots(value: object) -> list[object]:
+    """Every slot `type(value)` and its bases declare that is set, read through its descriptor.
+
+    Through the descriptor and not `getattr`, so a property a subclass declares under the same
+    name is never run in its place. An unset slot holds nothing.
+    """
+    kinds = type(value).__mro__
+    declared = [vars(kind).get(name) for kind in kinds for name in _slot_names(kind)]
+    return [
+        held
+        for descriptor in declared
+        if isinstance(descriptor, types.MemberDescriptorType)
+        for held in _slot_value(value, descriptor)
+    ]
+
+
+def _slot_names(kind: type) -> list[str]:
+    """The slots `kind` itself declares, a private name mangled as `kind` mangles it."""
+    declared: object = vars(kind).get("__slots__", ())
+    names = [declared] if isinstance(declared, str) else list(cast("Iterable[str]", declared))
+    return [
+        f"_{kind.__name__.lstrip('_')}{name}"
+        if name.startswith("__") and not name.endswith("__")
+        else name
+        for name in names
+        if name not in ("__dict__", "__weakref__")
+    ]
+
+
+def _slot_value(value: object, descriptor: types.MemberDescriptorType) -> list[object]:
+    try:
+        return [descriptor.__get__(value, type(value))]
+    except AttributeError:  # an unset slot
+        return []
 
 
 def _payload(exc: BaseException) -> list[object]:
@@ -208,7 +390,7 @@ def _payload(exc: BaseException) -> list[object]:
     `ignore` edits a message.
     """
     declared = [_field(exc, name) for name in declared_fields(type(exc))]
-    return [*exc.args, *vars(exc).values(), *declared]
+    return [*exc.args, *_attributes(exc), *declared]
 
 
 def _field(exc: BaseException, name: str) -> object:
@@ -277,8 +459,8 @@ def _frames(exc: BaseException) -> Iterator[tuple[str, object]]:
     that is itself an exception, and that local is entered whatever its name. Each exception
     entered is yielded as a value, named `(raised):` and its type's name: a reporter writes the
     message of every exception in the chain, and the name carries nothing from that message. Each
-    frame local is yielded as `file:function.local`, except `self`: the object a method runs on is
-    not a value the method took.
+    frame local is yielded as `file:function.local`, `self` included: a reporter that captures
+    locals serializes the object a method runs on like any other local.
     """
     seen: set[int] = set()
     pending: list[BaseException] = [exc]
@@ -292,8 +474,7 @@ def _frames(exc: BaseException) -> Iterator[tuple[str, object]]:
         for file, function, key, value in _locals(current):
             if isinstance(value, BaseException):
                 pending.append(value)
-            if key != "self":
-                yield f"{file}:{function}.{key}", value
+            yield f"{file}:{function}.{key}", value
 
 
 def holding(exc: BaseException, needle: str, *, ignore: Sequence[object] = ()) -> list[str]:
@@ -301,26 +482,42 @@ def holding(exc: BaseException, needle: str, *, ignore: Sequence[object] = ()) -
 
     The one walk. It covers the frames of `exc` and of everything it reaches: its cause and
     context, a group's members at any nesting, and an exception that a frame local holds, followed
-    into that exception's own traceback, chain and members. A local is checked as a value as well
-    as followed, and so is every exception entered, `exc` itself included. An exception is read
+    into that exception's own traceback, chain and members. A local, `self` included, is checked
+    as a value as well as followed, and so is every exception entered, `exc` itself included. A
+    `self` that reaches a test fake or an operator's object (a client the test built) is put out
+    of scope by passing that object in `ignore`, never the library object. An exception is read
     as a value for its `args`, its attributes, the fields its type declares outside `__dict__`
     (`OSError.filename`, `ImportError.name`, a slot on a base class) and its `str()`, whole, at the
     exception's own depth: the depth limit does not cut the message short, and `ignore` does not
-    edit it. A field whose read
-    raises, and a `__str__` that raises, are skipped and end nothing. A group's `.exceptions` is
-    entered on a group only. A group is entered for its members, and is itself listed when its
-    `args` or fields carry the member that holds the credential, which a real group's `args` do.
+    edit it. A field whose read raises, and a `__str__` that raises, are skipped and end nothing.
+    A group's `.exceptions` is entered on a group only. A group is entered for its members, and is
+    itself listed when its `args` or fields carry the member that holds the credential, which a
+    real group's `args` do. Every other carrier read as a value is listed in the module docstring.
 
     A hit on a frame local is `file:function.local`. A hit on an exception entered is
     `(raised):` and the type's name, such as `(raised):ValueError`: stable, and never a value.
 
     Not covered: an exception inside a list or a dict in a local is read as a value but its
-    traceback is not entered. `ignore` skips an object as a value at every depth, an exception
-    included, text and all; it does not stop the walk entering that exception's frames.
+    traceback is not entered; a `weakref.ref`'s referent and a `weakref.proxy`'s are not read at
+    all (a proxy over a container still gives up its entries); nor is an instance dict behind a
+    `__dict__` property in the class that first stores it, a closure cell or a suspended
+    generator's or coroutine's locals (the module docstring has the numbers).
+    `ignore` skips an object as a value at every depth, an exception included, text and all; it
+    does not stop the walk entering that exception's frames.
     """
     excluded = frozenset(id(item) for item in ignore)
-    found = {entry for entry, value in _frames(exc) if _holds(value, needle, excluded)}
+    searched: Searched = {}
+    found = {entry for entry, value in _frames(exc) if _holds(value, needle, excluded, 0, searched)}
     return sorted(found)
+
+
+def reaches(value: object, needle: str, *, ignore: Sequence[object] = ()) -> bool:
+    """Whether `value` carries `needle`, by exactly the rule `holding` applies to each local.
+
+    For a row that holds an object rather than a traceback: what a thread runner was handed, the
+    response a client keeps. `ignore` is as for `holding`.
+    """
+    return _holds(value, needle, frozenset(id(item) for item in ignore))
 
 
 # ---------------------------------------------------------------- fixtures

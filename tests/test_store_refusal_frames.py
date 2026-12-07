@@ -21,19 +21,9 @@ directly, as `test_store_lookup_warning.py` explains); the sync adapter runs on 
 from __future__ import annotations
 
 import functools
-import inspect
 import pathlib
-import types
-from collections.abc import (
-    AsyncIterator,
-    Awaitable,
-    Callable,
-    Collection,
-    Iterable,
-    Iterator,
-    Mapping,
-)
-from typing import Any, cast
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any
 
 import anyio
 import pytest
@@ -73,7 +63,7 @@ from tests.emit_frames import (
     where,
 )
 from tests.fakes import resolver_of
-from tests.refusal_frames import COOKIE_NAME, MAX_DEPTH, SECRET, holding, request, signed
+from tests.refusal_frames import COOKIE_NAME, SECRET, holding, reaches, request, signed
 from tests.stores import TOKEN, DeniedError, DriverFault, StoreFixture
 
 COOKIE_VALUE = signed(TOKEN)
@@ -133,54 +123,14 @@ def in_library(seen: Emitted) -> dict[str, tuple[str, ...]]:
     return {"held": seen.held_in_library, "shown": seen.shown.in_library}
 
 
-def _hidden_parts(value: object) -> tuple[object, ...]:
-    """A `partial` keeps its parts and a bound method its instance outside `__dict__` and slots."""
-    if isinstance(value, functools.partial):
-        bound = cast("functools.partial[object]", value)
-        return (bound.func, bound.args, bound.keywords)
-    if isinstance(value, types.MethodType):
-        return (value.__self__,)
-    return ()
-
-
-def _attributes(value: object) -> Iterator[object]:
-    yield from _hidden_parts(value)
-    names: list[str] = list(vars(value)) if hasattr(value, "__dict__") else []
-    for klass in type(value).__mro__:
-        slots: object = vars(klass).get("__slots__", ())
-        names += [slots] if isinstance(slots, str) else list(cast("Iterable[str]", slots))
-    for name in dict.fromkeys(names):
-        try:
-            yield getattr(value, name)
-        except Exception:  # noqa: BLE001, S112 - an unset slot or a raising property holds nothing
-            continue
-
-
-def reaches(value: object, needle: str, seen: set[int], depth: int = 0) -> bool:
-    """`holding`'s rule, reading an object's slots as well as its `__dict__`.
-
-    `tests/refusal_frames.py` reads the slots only of an object with no `__dict__`. SQLAlchemy's
-    `CursorResult` has both, and keeps the statement it ran, parameters and all, in a slot.
-    """
-    if depth > MAX_DEPTH or id(value) in seen or inspect.isclass(value) or inspect.ismodule(value):
-        return False
-    seen.add(id(value))
-    if isinstance(value, str):
-        return needle in value
-    if isinstance(value, (bytes, bytearray)):
-        return needle.encode() in value
-    if isinstance(value, Mapping):
-        mapping = cast("Mapping[object, object]", value)
-        children: list[object] = [*mapping.keys(), *mapping.values()]
-    elif isinstance(value, (list, tuple, set, frozenset)):
-        children = list(cast("Collection[object]", value))
-    else:
-        children = list(_attributes(value))
-    return any(reaches(child, needle, seen, depth + 1) for child in children)
-
-
 def reached_in_library(exc: BaseException, needle: str) -> tuple[str, ...]:
-    """Every `file:function.local` of a library frame that `reaches` the needle; names only."""
+    """Every `file:function.local` of a library frame that `reaches` the needle; names only.
+
+    `reaches` is the instrument's own value check (`tests/refusal_frames.py`), which reads an
+    object's slots beside its `__dict__`: SQLAlchemy's `CursorResult` has both, and keeps the
+    statement it ran, parameters and all, in a slot. `self` is a local like any other: a reporter
+    that captures locals serializes it.
+    """
     return tuple(
         sorted(
             {
@@ -189,7 +139,7 @@ def reached_in_library(exc: BaseException, needle: str) -> tuple[str, ...]:
                 for frame in traceback_frames(current)
                 if is_library(frame)
                 for local, value in list(frame.f_locals.items())
-                if local != "self" and reaches(value, needle, set())
+                if reaches(value, needle)
             }
         )
     )
@@ -434,13 +384,13 @@ class TestSyncAdapterQueue:
         await limiter.acquire_on_behalf_of(slot)
         ran: list[str] = []
         slot.hold(functools.partial(ran.append, TOKEN))
-        assert reaches(slot, TOKEN, set()), "the walk does not see the call the slot holds"
+        assert reaches(slot, TOKEN), "the walk does not see the call the slot holds"
 
         slot.settle()
 
         assert {
-            "slot": reaches(slot, TOKEN, set()),
-            "start": reaches(slot.start, TOKEN, set()),
+            "slot": reaches(slot, TOKEN),
+            "start": reaches(slot.start, TOKEN),
         } == {"slot": False, "start": False}
         with pytest.raises(thread_handoff.AbandonedBeforeStartError):
             slot.start()
@@ -534,7 +484,7 @@ async def test_an_unexpected_exception_while_rows_are_read_leaves_no_token(
     build: StoreFixture, flavour: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The statement ran; reading its rows fails. The result being read keeps the statement it
-    ran, parameters and all, in a slot only `reaches` reads (`holding` does not)."""
+    ran, parameters and all, in a slot beside its `__dict__`, which the walk reads."""
     store = await connected(build)
 
     def broken(self: MappingResult, size: int | None = None) -> Any:
@@ -552,7 +502,7 @@ async def test_an_unexpected_exception_while_rows_are_read_leaves_no_token(
     assert nothing_anywhere(seen, caught.value) == CLEAN_EVERYWHERE
 
 
-# ---------------------------------------------------------------- the slot-reading walk itself
+# ---------------------------------------------------------------- the walk, on these shapes
 
 
 class _Slotted:
@@ -563,7 +513,9 @@ class _SlottedWithDict(_Slotted):
     """No `__slots__` of its own, so it has a `__dict__` beside its parent's slot."""
 
 
-def test_the_slot_reading_walk_sees_a_slot_that_holding_does_not() -> None:
+def test_the_walk_sees_a_slot_beside_a_dict_as_a_cursor_result_keeps_one() -> None:
+    """`CursorResult`'s shape: a `__dict__`, and the statement in a slot a base class declares.
+    Read by `reaches` and by `holding` alike, since they are one check."""
     carrier = _SlottedWithDict()
     carrier.kept = {"token": TOKEN}
     empty = _SlottedWithDict()
@@ -573,9 +525,12 @@ def test_the_slot_reading_walk_sees_a_slot_that_holding_does_not() -> None:
     except RuntimeError as exc:
         error = exc
 
-    assert holding(error, TOKEN) == []
-    assert reaches(carrier, TOKEN, set())
-    assert not reaches(empty, TOKEN, set())
+    own_local = "test_store_refusal_frames.py:" + (
+        "test_the_walk_sees_a_slot_beside_a_dict_as_a_cursor_result_keeps_one.carrier"
+    )
+    assert holding(error, TOKEN) == [own_local]
+    assert reaches(carrier, TOKEN)
+    assert not reaches(empty, TOKEN)
 
 
 class _Holder:
@@ -590,10 +545,10 @@ class _Holder:
 
 def test_the_walk_follows_a_partial_and_a_bound_method_into_what_they_keep() -> None:
     """What a thread runner is handed: a `partial`'s arguments, and a bound method's instance."""
-    assert reaches(functools.partial(print, {"token": TOKEN}), TOKEN, set())
-    assert reaches(_Holder({"token": TOKEN}).run, TOKEN, set())
-    assert not reaches(functools.partial(print, {"token": "nothing"}), TOKEN, set())
-    assert not reaches(_Holder(None).run, TOKEN, set())
+    assert reaches(functools.partial(print, {"token": TOKEN}), TOKEN)
+    assert reaches(_Holder({"token": TOKEN}).run, TOKEN)
+    assert not reaches(functools.partial(print, {"token": "nothing"}), TOKEN)
+    assert not reaches(_Holder(None).run, TOKEN)
 
 
 # ---------------------------------------------------------------- RedisSessionStore
@@ -603,6 +558,17 @@ class FailingRedis:
     """Answers nothing, and raises on every read: Redis gone away mid-lookup."""
 
     async def get(self, name: str) -> Any:
+        raise ConnectionError("redis went away mid-read")
+
+
+class KeepingRedis:
+    """Keeps the key it was asked for, then raises: a client that holds it by construction."""
+
+    def __init__(self) -> None:
+        self.asked = ""
+
+    async def get(self, name: str) -> Any:
+        self.asked = name
         raise ConnectionError("redis went away mid-read")
 
 
@@ -626,3 +592,16 @@ class TestRedisStore:
         seen = walked(caught.value, Looking((TOKEN,)))
         assert "redis_store.py:fetch_session_by_token" in seen.library_frames
         assert in_library(seen) == CLEAN
+
+    @pytest.mark.anyio
+    async def test_the_walk_checks_a_store_frame_s_self(self) -> None:
+        """`reached_in_library`, proved on `self`: a client that keeps the key it was asked for is
+        reached through the store the frame runs on, so a store that kept it would be too."""
+        store = RedisSessionStore(client=KeepingRedis())
+
+        with pytest.raises(ConnectionError) as caught:
+            await store.fetch_session_by_token(TOKEN)
+
+        assert reached_in_library(caught.value, TOKEN) == (
+            "redis_store.py:fetch_session_by_token.self",
+        )

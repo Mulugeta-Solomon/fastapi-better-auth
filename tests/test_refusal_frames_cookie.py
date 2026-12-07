@@ -349,22 +349,23 @@ class TestTheOneWalk:
         assert holding(caught.value, TOKEN) == [LEAKY]
 
     def test_it_follows_an_exception_that_is_the_self_of_a_frame(self) -> None:
-        """`self` is not checked as a value, but an exception in it is followed like any other.
+        """`self` is checked as a value, and an exception in it is followed like any other.
 
-        The failure also carries the token as an attribute: a walk that read `self` as a value
-        would report `refuse.self` as well, and the exact list below says it does not. The
-        failure is entered, so its attribute is a hit as an exception, not as `self`.
+        The failure carries the token as an attribute, so it is a hit twice: as `refuse.self`,
+        the frame local, and as `(raised):Failure`, the exception entered. Its own traceback is
+        followed to `_leaky`.
         """
         with pytest.raises(RuntimeError) as caught:
             _failure().refuse()
 
-        assert holding(caught.value, TOKEN) == ["(raised):Failure", LEAKY]
+        assert holding(caught.value, TOKEN) == ["(raised):Failure", LEAKY, f"{FILE}:refuse.self"]
 
-    def test_a_local_named_self_is_not_checked_as_a_value(self) -> None:
+    def test_a_local_named_self_is_checked_as_a_value(self) -> None:
+        """A reporter that captures frame locals serializes `self` like any other local."""
         with pytest.raises(ValueError) as caught:
             Holder().refuse()
 
-        assert holding(caught.value, TOKEN) == []
+        assert holding(caught.value, TOKEN) == [f"{FILE}:refuse.self"]
 
     def test_it_checks_an_exception_in_a_local_as_a_value(self) -> None:
         """The instance attribute of an exception a frame holds is read, as it is for any object."""

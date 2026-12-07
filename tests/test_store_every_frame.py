@@ -44,6 +44,7 @@ from tests.deadlines import (
     every_slot_returned,
 )
 from tests.emit_frames import chained, traceback_frames
+from tests.refusal_frames import reaches
 from tests.stores import TOKEN, DeniedError, DriverFault, StoreFixture
 from tests.test_store_refusal_frames import (
     CASES,
@@ -54,7 +55,6 @@ from tests.test_store_refusal_frames import (
     connected,
     held_driver,
     presented,
-    reaches,
     resolver,
 )
 
@@ -156,7 +156,7 @@ def runner_reach(exc: BaseException) -> tuple[str, ...]:
                 for frame in _frames(exc)
                 if _module(frame).startswith(RUNNERS)
                 for local in ("func", "args")
-                if local in frame.f_locals and reaches(frame.f_locals[local], TOKEN, set())
+                if local in frame.f_locals and reaches(frame.f_locals[local], TOKEN)
             }
         )
     )

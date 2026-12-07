@@ -39,7 +39,7 @@ from tests import remote_fixtures
 from tests.deadlines import GUARD
 from tests.emit_frames import chained, is_library, library_frames, traceback_frames, where
 from tests.fakes import resolver_of
-from tests.test_store_refusal_frames import reaches
+from tests.refusal_frames import reaches
 
 NEEDLES = {
     "token": remote_fixtures.TOKEN,
@@ -141,7 +141,10 @@ def deployed(transport: Transport) -> RemoteVerifier:
 
 
 def reached_in_library(exc: BaseException) -> dict[str, list[str]]:
-    """Per credential part, every `file:function.local` of a library frame that reaches it."""
+    """Per credential part, every `file:function.local` of a library frame that reaches it.
+
+    `self` is a local like any other: a reporter that captures locals serializes it.
+    """
     found: dict[str, list[str]] = {}
     for name, needle in NEEDLES.items():
         hits = {
@@ -150,9 +153,7 @@ def reached_in_library(exc: BaseException) -> dict[str, list[str]]:
             for frame in traceback_frames(current)
             if is_library(frame)
             for local, value in list(frame.f_locals.items())
-            if local != "self"
-            and not isinstance(value, HTTPConnection)
-            and reaches(value, needle, set())
+            if not isinstance(value, HTTPConnection) and reaches(value, needle)
         }
         if hits:
             found[name] = sorted(hits)
@@ -197,6 +198,25 @@ async def test_a_fetch_cancelled_mid_body_leaves_the_cookie_in_no_library_frame(
     assert reached_in_library(cancelled) == {}
 
 
+@pytest.mark.anyio
+async def test_the_walk_checks_an_adapter_frame_s_self() -> None:
+    """`reached_in_library`, proved on `self`: a client built with the cookie among its default
+    headers is reached through the adapter each frame runs on. A cap below one refuses before any
+    request is sent, so nothing but `self` carries the cookie."""
+
+    def answer(request: httpx.Request) -> httpx.Response:  # pragma: no cover - never sent
+        return httpx.Response(200)
+
+    cookie = {"cookie": f"n={NEEDLES['cookie']}"}
+    async with httpx.AsyncClient(headers=cookie, transport=httpx.MockTransport(answer)) as http:
+        adapter = HttpxTransport(client=http)
+        with pytest.raises(ValueError, match="max_bytes") as caught:
+            await adapter.get(remote_fixtures.URI, max_bytes=0)
+
+    expected = ["httpx_transports.py:_fetch.self", "httpx_transports.py:get.self"]
+    assert reached_in_library(caught.value) == {name: expected for name in NEEDLES}
+
+
 def test_the_walk_reaches_the_cookie_through_a_response_the_adapter_was_handed() -> None:
     """The instrument, proved: a client response reaches the forwarded cookie by its request,
     which is the path the row above holds every library frame to."""
@@ -205,5 +225,5 @@ def test_the_walk_reaches_the_cookie_through_a_response_the_adapter_was_handed()
     )
     response = httpx.Response(200, request=request)
 
-    assert all(reaches(response, needle, set()) for needle in NEEDLES.values())
-    assert not reaches(httpx.Response(200), NEEDLES["cookie"], set())
+    assert all(reaches(response, needle) for needle in NEEDLES.values())
+    assert not reaches(httpx.Response(200), NEEDLES["cookie"])
