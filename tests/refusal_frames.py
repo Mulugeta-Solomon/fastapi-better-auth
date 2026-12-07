@@ -29,22 +29,26 @@ keyword arguments; a bound method's object; and an exception as above. Every obj
 an exception, a class or a module also gives up its `__dict__` and every slot its class and
 bases declare, whether or not it is one of those containers: a `dict`, `list`, `tuple`, `set`,
 `frozenset`, `deque` or `Mapping` subclass is read through its entries, its `__dict__` and its
-slots, all three. A class's own attributes and a module's globals are not read: an instance's
-attributes are, a class-level default is not. Nothing else is iterated: not a `range`, a file,
-a generator, a view over any other mapping or any other iterable, which may be unbounded or
-lazy. A `collections.abc` view keeps its mapping in a slot (`_mapping`), so that mapping is
-still read, through the slot. A property is not read, and neither is a C-level member or getset
-of an object that is not an exception: only an exception's are fields here. `reaches` is the
-same check on one object, for a row that holds no traceback.
+slots, all three. The `__dict__` is read through the descriptor that stores it, and a `__dict__`
+property a class declares is never run. A class's own attributes and a module's globals are not
+read: an instance's attributes are, a class-level default is not. Nothing else is iterated: not
+a `range`, a file, a generator, a view over any other mapping or any other iterable, which may
+be unbounded or lazy. A `collections.abc` view keeps its mapping in a slot (`_mapping`), so that
+mapping is still read, through the slot. A property is not read, and neither is a C-level member
+or getset of an object that is not an exception: only an exception's are fields here. `reaches`
+is the same check on one object, for a row that holds no traceback.
 
 Known limits, left out on purpose: a `weakref.ref`'s referent, which the frame does not keep
-alive and whose `repr` names only its type (a `weakref.proxy` to an object that has a
-`__dict__` is read, as it hands over that `__dict__`; one to an object with slots only is
-not); and, measured on WP-71's starting commit, a closure cell and the locals of a suspended
-generator or coroutine. No reporter's `repr` shows any of them. Reading the last two found
-nothing in any library frame across the unit suite (7910 tests; its one new hit was a test
-fixture's statement log, through a closure in SQLAlchemy's frame), and took the nineteen files
-that use the walk from 12.9 s to 14.4 s on one machine.
+alive and whose `repr` names only its type (a `weakref.proxy` is the same: its referent's
+`__dict__` and slots are not read, though a proxy to a container still gives up its entries,
+as `isinstance` sees the referent's class through it); an instance's attributes when the class
+body that first gives instances their dict is the one that declares the `__dict__` property
+(CPython then adds no descriptor for that dict, so it has no accessor short of `gc` or
+`ctypes`; its entries and slots are still read); and, measured on WP-71's starting commit, a
+closure cell and the locals of a suspended generator or coroutine. No reporter's `repr` shows
+any of them. Reading the last two found nothing in any library frame across the unit suite (7910
+tests; its one new hit was a test fixture's statement log, through a closure in SQLAlchemy's
+frame), and took the nineteen files that use the walk from 12.9 s to 14.4 s on one machine.
 `test_refusal_frames_carriers.py::TestKnownLimits` pins each, so a change is a decision.
 
 Two objects are deliberately out of scope, and each row passes them to `holding(ignore=...)`:
@@ -484,8 +488,10 @@ def holding(exc: BaseException, needle: str, *, ignore: Sequence[object] = ()) -
     `(raised):` and the type's name, such as `(raised):ValueError`: stable, and never a value.
 
     Not covered: an exception inside a list or a dict in a local is read as a value but its
-    traceback is not entered; a `weakref.ref`'s referent, a closure cell and a suspended
-    generator's or coroutine's locals are not read (the module docstring has the numbers).
+    traceback is not entered; a `weakref.ref`'s or `weakref.proxy`'s referent attributes, an
+    instance dict behind a `__dict__` property in the class that first stores it, a closure cell
+    and a suspended generator's or coroutine's locals are not read (the module docstring has
+    the numbers).
     `ignore` skips an object as a value at every depth, an exception included, text and all; it
     does not stop the walk entering that exception's frames.
     """

@@ -825,9 +825,8 @@ class TestKnownLimits:
     def test_a_known_limit_a_weak_reference_is_not_followed(self) -> None:
         """`weakref.ref` is not followed: the frame that holds it does not keep its referent
         alive, and its `repr` names only the referent's type. The referent here is this test's
-        own local, which is found; the weak reference in `_refuse` is not. A `weakref.proxy` to
-        an object that has a `__dict__` is read, because it hands over that `__dict__`; one to an
-        object with slots only is not."""
+        own local, which is found; the weak reference in `_refuse` is not. A `weakref.proxy` is
+        pinned separately: its referent's attributes are not read either."""
         kept = Keeper(TOKEN)
 
         with pytest.raises(RuntimeError) as caught:
