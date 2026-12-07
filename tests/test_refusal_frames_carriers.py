@@ -359,6 +359,36 @@ def _unfinished_future() -> tuple[asyncio.AbstractEventLoop, asyncio.Future[obje
     return loop, loop.create_future()
 
 
+_PROXIED: list[tuple[asyncio.AbstractEventLoop, asyncio.Future[object]]] = []
+"""The futures a proxy points at, held here so that a test's frame holds the proxy and nothing else:
+a `weakref.proxy` does not keep its referent alive, and a future a test also held as a local would
+be found there instead."""
+
+FUTURE_KINDS = ("pending", "finished with a result", "finished with an exception")
+
+
+def _proxy_to_future(kind: str) -> asyncio.Future[object]:
+    """A `weakref.proxy` to a future of `kind`, its referent and loop kept in `_PROXIED`."""
+    loop = asyncio.new_event_loop()
+    future: asyncio.Future[object] = loop.create_future()
+    if kind == "finished with a result":
+        future.set_result(Opaque(TOKEN))
+    elif kind == "finished with an exception":
+        future.set_exception(LookupError(Opaque(TOKEN)))
+    _PROXIED.append((loop, future))
+    return weakref.proxy(future)
+
+
+@pytest.fixture(autouse=True)
+def _release_proxied() -> Iterator[None]:
+    yield
+    for loop, future in _PROXIED:
+        if future.done() and not future.cancelled():
+            future.exception()  # retrieved here, so asyncio reports nothing when it is collected
+        loop.close()
+    _PROXIED.clear()
+
+
 class TestAFuture:
     """A finished `asyncio.Future` or `Task` keeps its result, or its exception, in C-level
     storage that is neither a `__dict__` nor a slot: the hand-off a shipped store awaits a database
@@ -420,6 +450,19 @@ class TestAFuture:
 
         assert holding(caught.value, TOKEN) == []
         assert future.cancelled()
+
+    @pytest.mark.parametrize("kind", FUTURE_KINDS)
+    def test_a_weak_proxy_to_one_as_a_frame_local_is_walked_and_not_read(self, kind: str) -> None:
+        """`isinstance` sees the future's class through the proxy, but the C-level descriptors
+        refuse a proxy with `TypeError`: the walk must answer, and read nothing through it."""
+        with pytest.raises(RuntimeError) as caught:
+            _refuse(_proxy_to_future(kind))
+
+        assert holding(caught.value, TOKEN) == []
+
+    @pytest.mark.parametrize("kind", FUTURE_KINDS)
+    def test_a_weak_proxy_to_one_as_a_value_is_read_without_raising(self, kind: str) -> None:
+        assert reaches(_proxy_to_future(kind), TOKEN) is False
 
 
 # ------------------------------------------------------------ a container that is also an object
