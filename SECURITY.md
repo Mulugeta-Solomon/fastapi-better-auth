@@ -50,9 +50,9 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
 - **`SSLKEYLOGFILE`, which `trust_env=False` does not always stop.** The variable makes a TLS
   client write its session keys to the named file; with them, a recording of the connection can be
   read. Which switch stops the client reading it depends on the client: `trust_env=False` does on
-  `httpx` 0.27 and on `httpx2`; on `httpx` 0.29, where Python's own `ssl` module reads it, only
-  starting Python with `-E` or `-I` does. If the file must never be written, keep the variable out
-  of the process's environment.
+  `httpx` 0.27 and on `httpx2`; on `httpx` 0.28 and 0.29, where Python's own `ssl` module reads it,
+  only starting Python with `-E` or `-I` does. If the file must never be written, keep the variable
+  out of the process's environment.
 - **The certificates the client checks against.** `httpx` checks the auth server's certificate
   against the `certifi` bundle installed beside it. `httpx2` checks it against the certificates
   the operating system provides (the system store on Windows and macOS, the system's CA bundle
@@ -67,12 +67,14 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
 - **A proxy is used for a loopback auth server too.** `http` is accepted only for a loopback
   `base_url`, because that traffic is expected to stay on the machine. With a proxy it does not:
   unless `NO_PROXY` names the host exactly as your `base_url` writes it (`localhost` does not cover
-  `127.0.0.1`, and `httpx` does not match a range such as `127.0.0.0/8`), the default client sends
-  the JWKS fetch and Mode C's `get-session` call, which carries the caller's session credential,
-  to the proxy in clear text. The proxy can read the credential, and it can answer in the auth
-  server's place. An `https` origin is tunnelled: the proxy relays the encrypted connection, and
-  the client still checks the server's certificate. The injected client above
-  (`trust_env=False`) takes a proxy from neither the variables nor the system setting.
+  `127.0.0.1`; `httpx` does not match a range such as `127.0.0.0/8`; and the one host not copied
+  as written is `[::1]`, entered as `::1`, because `httpx` refuses to build its client on the
+  bracketed form), the default client sends the JWKS fetch and Mode C's `get-session` call, which
+  carries the caller's session credential, to the proxy in clear text. The proxy can read the
+  credential, and it can answer in the auth server's place. An `https` origin is tunnelled: the
+  proxy relays the encrypted connection, and the client still checks the server's certificate. The
+  injected client above (`trust_env=False`) takes a proxy from neither the variables nor the
+  system setting.
 - **An upstream `Set-Cookie` is never stored or replayed** (the client's cookie jar is disabled on
   construction, for owned and injected clients alike). It matters most in Mode C, whose transport
   talks to a server that sets session cookies: a jar that kept one would replay it on a later
