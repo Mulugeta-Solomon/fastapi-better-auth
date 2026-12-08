@@ -23,9 +23,9 @@ interval until it ends. That second cancellation is the forced close - bounded, 
 The call's outcome is always consumed and never shown. A driver error's text can embed the bound
 parameters, a session token among them (A1), and asyncio prints a task's unretrieved exception -
 from the task's finalizer, or at `asyncio.run` shutdown for a task that ends with one after being
-cancelled there. So the task never ends with an exception at all: the call's error is returned to
-it as a value and raised again in the caller's task, where the store translates it. An abandoned
-call's outcome is dropped unread.
+cancelled there. So the task never ends with an `Exception`: the call's error is the task's
+result, as a value, and is raised again in the caller's task, where the store translates it. An
+abandoned call's outcome is dropped unread.
 """
 
 from __future__ import annotations
@@ -47,10 +47,11 @@ clean-up finishes it cleanly - the statement cancelled on the server - before an
 TASK_NAME = "fastapi-better-auth store call"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class _Returned(Generic[T]):
-    """What the call returned. Slotted: an instance has no dictionary for `__init__`, the one
-    frame of this class that holds the value, to allocate."""
+    """What the call returned. Slotted and not frozen, so `__init__`, the one frame of this
+    class that holds the value, is a single store into a slot: it has no instance dictionary
+    to allocate and makes no call."""
 
     value: T
 
