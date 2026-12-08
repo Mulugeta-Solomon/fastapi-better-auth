@@ -113,6 +113,8 @@ HOSTS = {
     "127.255.255.254": True,
     "localhost": True,
     "LOCALHOST": True,
+    "localhost.": True,
+    "127.0.0.1.": True,
     "[::1]": True,
     "[0:0:0:0:0:0:0:1]": True,
     "128.0.0.1": False,
@@ -567,3 +569,63 @@ async def test_the_lookup_stub_ends_the_fetch_of_a_name_at_the_lookup(
             await transport.get(url_on(OUTSIDE), max_bytes=CAP)
 
     assert set(lookups.take_refused()) == {OUTSIDE}
+
+
+@pytest.mark.parametrize("host", ["localhost.", "127.0.0.1."])
+def test_a_trailing_dot_does_not_make_a_loopback_host_something_else(host: str) -> None:
+    """The libraries read `localhost.` as it is written, so the rule is handed the dot. (The
+    table rows of `normalize_base_url` never reach it: that function drops the dot itself and
+    returns `http://localhost`, which the same table accepts.)"""
+    assert is_loopback_host(host) is True
+
+
+@pytest.mark.parametrize("host", ["LOCALHOST", "LocalHost"])
+def test_the_rule_reads_a_host_in_any_case(host: str) -> None:
+    """The libraries lower-case a host before the rule sees it, so only a direct call pins this:
+    the rule is public to the adapters and `normalize_base_url`, and a caller may hand it any."""
+    assert is_loopback_host(host) is True
+
+
+@pytest.mark.parametrize(
+    ("host", "loopback"),
+    [
+        ("::ffff:127.0.0.1", True),
+        ("::ffff:127.255.255.254", True),
+        ("::ffff:128.0.0.1", False),
+        ("::ffff:192.0.2.1", False),
+    ],
+)
+def test_an_ipv4_mapped_address_is_decided_by_the_address_it_maps(
+    host: str, loopback: bool
+) -> None:
+    """Python answers `is_loopback` for a mapped address differently before and after 3.13, so the
+    rule reads the mapped IPv4 address itself and means the same on every interpreter."""
+    assert is_loopback_host(host) is loopback
+
+
+class FirstCloseFailed(Exception):
+    """What the first client's `aclose` raises in `test_aclose_closes_the_second_client_...`."""
+
+
+@pytest.mark.anyio
+async def test_aclose_closes_the_second_client_when_the_first_one_fails_to_close(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No real network: the first close raises, the second client is closed all the same, and the
+    error is the caller's to see."""
+    transport = library.build()
+    main = transport._client
+    direct = transport._loopback
+    assert direct is not None, "the adapter built no second client"
+    close_for_real = main.aclose
+
+    async def fail_to_close() -> None:
+        raise FirstCloseFailed
+
+    monkeypatch.setattr(main, "aclose", fail_to_close)
+    try:
+        with pytest.raises(FirstCloseFailed):
+            await transport.aclose()
+        assert direct.client.is_closed
+    finally:
+        await close_for_real()
