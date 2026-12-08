@@ -6,6 +6,7 @@ import http.cookiejar
 import math
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
 from types import MappingProxyType, TracebackType
 from typing import TYPE_CHECKING, Protocol, TypeVar
 
@@ -20,6 +21,7 @@ from .transport import (
     TransportResponse,
     UntrustedResponse,
 )
+from .urls import is_loopback_host
 
 if TYPE_CHECKING:
     import httpx
@@ -28,6 +30,12 @@ if TYPE_CHECKING:
 DEADLINE_GRACE = 0.5
 DEFAULT_TIMEOUT = 5.0
 REQUEST_HEADERS: Mapping[str, str] = MappingProxyType({"accept-encoding": "identity"})
+NO_PROXY_MOUNTS: Mapping[str, None] = MappingProxyType(
+    {"all://": None, "http://": None, "https://": None}
+)
+"""Every scheme routed to the client's own connection pool. Both libraries lay `mounts` over the
+routes they built from the environment's proxies, and those take no other proxy keys, so these
+three replace every one of them; `trust_env` stays on, for `SSL_CERT_FILE` and `SSL_CERT_DIR`."""
 
 MISSING = (
     "{adapter} needs the {library} package, which is not installed. Install it with:"
@@ -242,6 +250,15 @@ def _shut_the_cookie_jar(client: _Client) -> None:
     client.cookies.jar.clear()
 
 
+@dataclass(frozen=True)
+class _LoopbackRoute:
+    """The client a loopback URL is sent through, which uses no proxy, and the library's own
+    reading of a URL's host - the same reading its routing makes, so the two cannot disagree."""
+
+    client: _Client
+    host_of: Callable[[str], str]
+
+
 class _HttpxFamilyTransport:
     """Everything the two adapters share, which is everything except one import."""
 
@@ -252,12 +269,27 @@ class _HttpxFamilyTransport:
         timeout: float,
         timeout_error: Callable[[], type[BaseException]],
         owned: bool,
+        loopback: _LoopbackRoute | None = None,
     ) -> None:
         self._client = client
         self._timeout = timeout
         self._timeouts = _timeout_types(timeout_error)
         self._owned = owned
+        self._loopback = loopback
         _shut_the_cookie_jar(client)
+        if loopback is not None:
+            _shut_the_cookie_jar(loopback.client)
+
+    def _client_for(self, url: str) -> _Client:
+        """The loopback client for a loopback host, when this adapter built one (F84).
+
+        `http` is accepted for loopback only because that traffic stays on the machine, and a
+        proxy from the environment or the system would carry it off in clear text. Raises what
+        the library raises for a URL it cannot parse, inside `_fetch`'s translation.
+        """
+        if self._loopback is not None and is_loopback_host(self._loopback.host_of(url)):
+            return self._loopback.client
+        return self._client
 
     async def _fetch(
         self,
@@ -276,7 +308,7 @@ class _HttpxFamilyTransport:
             _validate_cap(max_bytes)
             try:
                 with anyio.fail_after(self._timeout + DEADLINE_GRACE):
-                    async with self._client.stream(
+                    async with self._client_for(url).stream(
                         method,
                         url,
                         headers=_request_headers(headers),
@@ -332,10 +364,15 @@ class _HttpxFamilyTransport:
             content = b""
 
     async def aclose(self) -> None:
-        """Close the client this adapter built. An injected one is left alone: its lifetime
+        """Close the clients this adapter built. An injected one is left alone: its lifetime
         belongs to whoever built it, and closing a shared pool is an outage well beyond us."""
-        if self._owned:
+        if not self._owned:
+            return
+        try:
             await self._client.aclose()
+        finally:
+            if self._loopback is not None:
+                await self._loopback.client.aclose()
 
     # `typing.Self` is 3.11+, and typing-extensions is not a runtime dependency of this
     # library; the TypeVar is the 3.10-compatible spelling of the same thing.
@@ -374,7 +411,17 @@ class HttpxTransport(_HttpxFamilyTransport):
 
     Those two are the whole of what this adapter overrules. Everything else about an injected
     client - proxies, TLS verification, the connection pool, and its own timeout
-    configuration - is left exactly as it was handed over.
+    configuration - is left exactly as it was handed over. So a loopback request through an
+    injected client that trusts the environment still goes to the environment's proxy: build it
+    with `trust_env=False` if that is not wanted.
+
+    **A loopback host is never sent through a proxy by the client this adapter builds.** `http`
+    is accepted for `localhost`, 127.0.0.0/8 and ::1 only because that traffic stays on the
+    machine, and a proxy named by `HTTP_PROXY` or the system setting would carry the key-set
+    fetch and the session lookup off it in clear text, and could answer in the auth server's
+    place. So the adapter builds a second client, alike in every other way, that uses no proxy,
+    and sends each request whose host is loopback through it. Every other host takes the
+    environment's proxy as before, and `SSL_CERT_FILE` and `SSL_CERT_DIR` are honoured by both.
 
     The cap counts *wire* bytes: the undecoded stream is read, so a server that answers with a
     `Content-Encoding` we did not ask for cannot decompress a gzip bomb past the cap. Such a
@@ -400,7 +447,7 @@ class HttpxTransport(_HttpxFamilyTransport):
 
     Args:
         timeout: Seconds. The deadline for one fetch, and the client's per-phase budget when
-            this adapter builds the client. Must be positive and finite.
+            this adapter builds its clients. Must be positive and finite.
         client: An `httpx.AsyncClient` to borrow instead of building one. When given, this
             adapter never closes it, and the `[httpx]` extra is not needed: the extra buys
             the client, not the adapter.
@@ -416,10 +463,21 @@ class HttpxTransport(_HttpxFamilyTransport):
     ) -> None:
         checked = _validated_timeout(timeout)
         owned = client is None
+        loopback = None
         if client is None:
             module = _import_httpx()
             client = module.AsyncClient(timeout=module.Timeout(checked), follow_redirects=False)
-        super().__init__(client, timeout=checked, timeout_error=_httpx_timeout_error, owned=owned)
+            direct = module.AsyncClient(
+                timeout=module.Timeout(checked), follow_redirects=False, mounts=NO_PROXY_MOUNTS
+            )
+            loopback = _LoopbackRoute(direct, lambda url: module.URL(url).host)
+        super().__init__(
+            client,
+            timeout=checked,
+            timeout_error=_httpx_timeout_error,
+            owned=owned,
+            loopback=loopback,
+        )
 
 
 def default_transport(verifier: str) -> HttpxTransport:
@@ -463,14 +521,15 @@ class Httpx2Transport(_HttpxFamilyTransport):
     Every guarantee is `HttpxTransport`'s, and for the same reasons: redirects are refused
     per request as well as per client, so an injected client cannot turn them back on; the
     client's cookie jar is shut at construction, injected or not, so an upstream `Set-Cookie`
-    is neither stored nor replayed; the cap counts wire bytes and a `Content-Encoding` is
+    is neither stored nor replayed; a loopback host is never sent through a proxy by the client
+    this adapter builds, while an injected client keeps its own proxies; the cap counts wire bytes and a `Content-Encoding` is
     refused as `ContentEncodingRejected`; `timeout` bounds the whole exchange and surfaces as
     a builtin `TimeoutError` whichever clock fired; and every other failure is translated to a
     `TransportFailure`, raised outside the failing `except` so no outbound header rides out.
 
     Args:
         timeout: Seconds. The deadline for one fetch, and the client's per-phase budget when
-            this adapter builds the client. Must be positive and finite.
+            this adapter builds its clients. Must be positive and finite.
         client: An `httpx2.AsyncClient` to borrow instead of building one. When given, this
             adapter never closes it, and the `[httpx2]` extra is not needed.
 
@@ -485,7 +544,18 @@ class Httpx2Transport(_HttpxFamilyTransport):
     ) -> None:
         checked = _validated_timeout(timeout)
         owned = client is None
+        loopback = None
         if client is None:
             module = _import_httpx2()
             client = module.AsyncClient(timeout=module.Timeout(checked), follow_redirects=False)
-        super().__init__(client, timeout=checked, timeout_error=_httpx2_timeout_error, owned=owned)
+            direct = module.AsyncClient(
+                timeout=module.Timeout(checked), follow_redirects=False, mounts=NO_PROXY_MOUNTS
+            )
+            loopback = _LoopbackRoute(direct, lambda url: module.URL(url).host)
+        super().__init__(
+            client,
+            timeout=checked,
+            timeout_error=_httpx2_timeout_error,
+            owned=owned,
+            loopback=loopback,
+        )

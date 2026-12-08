@@ -142,7 +142,7 @@ def _canonical_host(split: SplitResult, field: str) -> tuple[str, bool]:
         )
     if ":" in raw:
         address = ip_literal(raw, field)
-        return f"[{address.compressed}]", address.is_loopback
+        return f"[{address.compressed}]", is_loopback_host(raw)
     if not raw.isascii():
         raise ConfigurationError(
             f"{field} must have an ASCII host. Several Unicode characters are IDNA label"
@@ -157,8 +157,26 @@ def _canonical_host(split: SplitResult, field: str) -> tuple[str, bool]:
                 f"{field} has an unusable host {host!r}. A host is letters, digits, hyphens"
                 f" and dots, or an IP literal. Pass an origin such as {EXAMPLE!r}."
             )
-        return host, host == "localhost"
-    return address.compressed, address.is_loopback
+        return host, is_loopback_host(host)
+    return address.compressed, is_loopback_host(host)
+
+
+def is_loopback_host(host: str) -> bool:
+    """Whether `host` is this machine: `localhost`, an address in 127.0.0.0/8, or ::1.
+
+    The one rule for loopback, used by `normalize_base_url` to allow `http` and by the shipped
+    adapters to send a request past any proxy. `host` is bare, as a URL parser returns it: no
+    brackets, no port. An IPv4-mapped address is decided by the IPv4 address it maps, here and not
+    by `is_loopback`, which answers for it differently before and after Python 3.13.
+    """
+    name = host.lower().removesuffix(".")
+    address = _ip_address(name)
+    if address is None:
+        return name == "localhost"
+    mapped = getattr(address, "ipv4_mapped", None)
+    if isinstance(mapped, ipaddress.IPv4Address):
+        return mapped.is_loopback
+    return address.is_loopback
 
 
 def _ip_address(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
