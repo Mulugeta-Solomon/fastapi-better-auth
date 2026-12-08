@@ -21,6 +21,14 @@ walk every frame, the runner's included (`everywhere`), not only the library's. 
 the walk sees the posted result depends on the order trio runs its woken tasks in, which it picks
 at random, so there those rows are guards rather than proof. `TestTheSlotOnItsOwn` drives the
 slot directly, the caller leaving in each gap the worker's side could leave.
+
+Which of the worker-thread rows prove and which guard. Red before the fix: the asyncio params of the rows for a caller
+cancelled as its call completes or raising as it is cancelled, and the row for an error's own
+traceback. Guards, green before the fix: the trio params of those rows (ids `trio, a guard`),
+the abandoned-call rows, the driver refusal, the answers of nothing, and the slot on its own;
+each says what makes it fail. The row for a call that raises what is no `Exception` guards
+`except BaseException` in `_Slot.start` (it fails with `except Exception`); the `StopIteration`
+row pins what the module did and does.
 """
 
 from __future__ import annotations
@@ -59,6 +67,9 @@ ROWS: list[dict[str, Any]] = [{"session_token": TOKEN, "user_id": USER_ID, **USE
 """What a call answers in the rows through `run` itself: the joined row's three needles."""
 
 NEEDLES = (TOKEN, USER_EMAIL, USER_NAME)
+
+BACKENDS = ["asyncio", pytest.param("trio", id="trio, a guard")]
+"""For the rows whose trio param is a guard, not proof: see `_behind_the_result_on_trio`."""
 
 
 @pytest.fixture
@@ -366,7 +377,10 @@ class TestTheSyncAdapter:
         self, sync_store: SyncStore, monkeypatch: pytest.MonkeyPatch, lookup: str
     ) -> None:
         """Walked at the cancellation, while the thread is still inside the call, and again once
-        the thread has ended and its slot is back, the cancellation still held."""
+        the thread has ended and its slot is back, the cancellation still held.
+
+        A guard, green before the fix: the runner never carried an abandoned call's outcome. It
+        fails if `start` keeps the outcome for a caller that already left."""
         store, engine = sync_store
         kept = answered_rows(store, monkeypatch)
         gate = DriverGate(engine, monkeypatch)
@@ -394,6 +408,7 @@ class TestTheSyncAdapter:
         assert [reaches(kept, needle) for needle in USER] == [True, True]
 
     @pytest.mark.anyio
+    @pytest.mark.parametrize("anyio_backend", BACKENDS)
     @pytest.mark.parametrize("lookup", list(LOOKUPS))
     async def test_a_caller_cancelled_as_its_call_completes_holds_no_row(
         self,
@@ -402,6 +417,9 @@ class TestTheSyncAdapter:
         anyio_backend: str,
         lookup: str,
     ) -> None:
+        """The asyncio param is the proof: red before the fix. The trio param is a guard: it was
+        never seen red on `main`, for the order trio runs its woken tasks in is picked at random
+        (`_behind_the_result_on_trio`)."""
         store, engine = sync_store
         posts = WorkerPosts(anyio_backend, monkeypatch)
         settled = settled_states(monkeypatch)
@@ -425,6 +443,7 @@ class TestTheSyncAdapter:
         assert [reaches(kept, needle) for needle in USER] == [True, True]
 
     @pytest.mark.anyio
+    @pytest.mark.parametrize("anyio_backend", BACKENDS)
     @pytest.mark.parametrize("lookup", list(LOOKUPS))
     async def test_a_call_that_raises_its_rows_as_its_caller_is_cancelled_is_reached_by_no_frame(
         self,
@@ -433,6 +452,9 @@ class TestTheSyncAdapter:
         anyio_backend: str,
         lookup: str,
     ) -> None:
+        """The asyncio param is the proof: red before the fix. The trio param is a guard: on
+        `main` it was red only in some runs, for the order trio runs its woken tasks in is picked
+        at random (`_behind_the_result_on_trio`)."""
         store, engine = sync_store
         posts = WorkerPosts(anyio_backend, monkeypatch)
         settled = settled_states(monkeypatch)
@@ -456,7 +478,10 @@ class TestTheSyncAdapter:
     async def test_a_driver_refusal_reaches_its_caller_as_itself(
         self, sync_store: SyncStore, monkeypatch: pytest.MonkeyPatch, lookup: str
     ) -> None:
-        """The refusal the worker raised is the one the caller gets, chain and all."""
+        """The refusal the worker raised is the one the caller gets, chain and all.
+
+        A guard, green before the fix: the runner carried the same object. It fails if `answer`
+        raises a stand-in for the error instead of the error."""
         store, engine = sync_store
         DriverFault(engine, monkeypatch).error = DeniedError
         sent = refusals_sent(store, monkeypatch)
@@ -471,6 +496,8 @@ class TestTheSyncAdapter:
 
     @pytest.mark.anyio
     async def test_an_answer_of_nothing_answers_nothing(self, sync_store: SyncStore) -> None:
+        """A guard, green before the fix. What the worker answers here is an empty list of rows,
+        never a bare `None`; it fails if an empty answer reads as no outcome in the slot."""
         store, _ = sync_store
 
         assert await store.fetch_session_by_token("no-such-session-token") is None
@@ -762,6 +789,19 @@ async def raised_by(call: Callable[[], Awaitable[object]]) -> Exception:
     pytest.fail("the call raised nothing")
 
 
+async def raised_whatever(call: Callable[[], Awaitable[object]]) -> BaseException:
+    """What `call` raised, even what is no `Exception`. Caught here, as `raised_by` does."""
+    try:
+        await call()
+    except BaseException as exc:  # noqa: BLE001 - the rows below send what is no Exception
+        return exc
+    pytest.fail("the call raised nothing")
+
+
+class CallStopped(BaseException):
+    """Raised by a call, and no `Exception`: what an `except Exception` in the worker misses."""
+
+
 class TestRunInWorker:
     """`run_in_worker` itself, on both backends: however a call ends, what the caller receives
     holds the call's answer only where the caller receives it."""
@@ -773,9 +813,13 @@ class TestRunInWorker:
         return value
 
     @pytest.mark.anyio
+    @pytest.mark.parametrize("anyio_backend", BACKENDS)
     async def test_a_caller_cancelled_as_its_call_completes_holds_no_answer(
         self, anyio_backend: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """The asyncio param is the proof: red before the fix. The trio param is a guard: on
+        `main` it was red only in some runs, for the order trio runs its woken tasks in is picked
+        at random (`_behind_the_result_on_trio`)."""
         posts = WorkerPosts(anyio_backend, monkeypatch)
         settled = settled_states(monkeypatch)
         call = HeldCall(posts, ANSWER)
@@ -791,9 +835,13 @@ class TestRunInWorker:
         assert (walked.found, everywhere(walked.caught)) == ([], [])
 
     @pytest.mark.anyio
+    @pytest.mark.parametrize("anyio_backend", BACKENDS)
     async def test_a_call_that_raises_as_its_caller_is_cancelled_is_reached_by_no_frame(
         self, anyio_backend: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """The asyncio param is the proof: red before the fix. The trio param is a guard: on
+        `main` it was red only in some runs, for the order trio runs its woken tasks in is picked
+        at random (`_behind_the_result_on_trio`)."""
         posts = WorkerPosts(anyio_backend, monkeypatch)
         settled = settled_states(monkeypatch)
         call = HeldCall(posts, needled_error())
@@ -812,7 +860,10 @@ class TestRunInWorker:
         self, anyio_backend: str
     ) -> None:
         """Walked at the cancellation, while the thread is still inside the call, and again once
-        the thread has ended and its slot is back, the cancellation still held."""
+        the thread has ended and its slot is back, the cancellation still held.
+
+        A guard, green before the fix: the runner never carried an abandoned call's outcome. It
+        fails if `start` keeps the outcome for a caller that already left."""
         call = HeldCall(None, ANSWER)
         limiter = anyio.CapacityLimiter(1)
         walked = Walked()
@@ -857,7 +908,47 @@ class TestRunInWorker:
         assert limiter.borrowed_tokens == 0
 
     @pytest.mark.anyio
+    async def test_a_call_that_raises_what_is_no_exception_reaches_its_caller_and_frees_the_slot(
+        self,
+    ) -> None:
+        """The worker keeps whatever the call raised, `BaseException`s included, for its caller.
+        Narrowed to `Exception`, it would leave `_Slot.start` before the slot is marked done: the
+        caller still gets the object, from the runner, but `settle` finds the call running and
+        hands the slot to a thread that has already ended, so nobody gives the token back."""
+        stopped = CallStopped("the call's own stop")
+        call = HeldCall(None, stopped)
+        call.release()
+        limiter = anyio.CapacityLimiter(1)
+
+        received = await raised_whatever(lambda: run_in_worker(limiter, call))
+
+        assert received is stopped
+        assert limiter.borrowed_tokens == 0, "the token was never given back"
+
+    @pytest.mark.anyio
+    async def test_a_call_that_raises_stop_iteration_reaches_its_caller_as_a_runtime_error(
+        self,
+    ) -> None:
+        """A coroutine cannot raise `StopIteration` (PEP 479): `run_in_worker` raises it out of
+        `answer`, so the caller gets a `RuntimeError` with the `StopIteration` as its cause, as it
+        does on `main`, where the runner carries it. Either way the slot is given back.
+
+        A guard: green on `main` and at the head, and under every mutant tried. It pins what
+        both modules do."""
+        stopped = StopIteration("the call ran out")
+        call = HeldCall(None, stopped)
+        call.release()
+        limiter = anyio.CapacityLimiter(1)
+
+        received = await raised_whatever(lambda: run_in_worker(limiter, call))
+
+        assert (type(received), received.__cause__ is stopped) == (RuntimeError, True)
+        assert limiter.borrowed_tokens == 0, "the token was never given back"
+
+    @pytest.mark.anyio
     async def test_an_answer_of_nothing_answers_nothing(self) -> None:
+        """A guard, green before the fix. It fails if a bare `None` answer reads as no outcome in
+        the slot, which is an error."""
         limiter = anyio.CapacityLimiter(1)
 
         assert await run_in_worker(limiter, lambda: None) is None
@@ -917,7 +1008,11 @@ class TestTheSlotOnItsOwn:
     ) -> None:
         """The caller leaves before the `at`th acquisition after the call returned, or after the
         thread's side is done if there is none. Either way the slot keeps nothing, and its token
-        comes back exactly once."""
+        comes back exactly once.
+
+        A guard, green before the fix: it drives the slot's cell, which `main`'s slot lacks. It
+        fails if `settle` leaves the outcome in the cell (`at` 2 and 3), or if `start` keeps it
+        for a caller that left (`at` 1)."""
         limiter = anyio.CapacityLimiter(1)
         posted: list[Callable[[], object]] = []
         slot = thread_handoff._Slot(limiter, posted.append)  # pyright: ignore[reportPrivateUsage]
