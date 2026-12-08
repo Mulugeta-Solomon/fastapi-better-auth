@@ -6,10 +6,13 @@ the same traceback an error reporter reads, and keep what the library handed the
 walk every frame on what propagates, and on what it chains to, and look at each local's `repr`;
 only the test's own frames (every file under `tests/`) are left out.
 
-Each row first pins the frame it is about: for the sync adapter, a frame of the thread runner (or
-of the limiter, for a lookup still queued for a slot), so a traceback that stopped passing through
-it cannot pass silently. And once the call has ended, nothing the thread runner holds as `func` or
-`args` reaches the parameters through attributes either (`reaches`).
+Each row first pins the frame it is about, so a traceback that stopped passing through it cannot
+pass silently. For the sync adapter's cancellation, a frame of the thread runner (or of the
+limiter, for a lookup still queued for a slot); and once the call has ended, nothing the thread
+runner holds as `func` or `args` reaches the parameters through attributes either (`reaches`).
+For what the sync adapter raises, the worker thread's own `_Slot.start`, which keeps the call's
+error for the caller to raise again, and no thread runner frame at all: a call's outcome never
+travels through the runner (F88).
 
 Where a third party's frame holds the token and the library cannot help it, the row says which
 package that is instead of asserting nothing: the driver layer's own frames keep the parameters a
@@ -182,6 +185,26 @@ def expected(flavour: str) -> str:
     return THREAD_RUNNER if flavour == "sync" else STORE
 
 
+WORKER = "fastapi_better_auth._internal.stores.thread_handoff:start"
+"""Where a sync adapter's call raises from: the worker thread's `_Slot.start`, which keeps the error
+for the caller (`module:function`)."""
+
+
+def raised_through(flavour: str, exc: BaseException) -> str:
+    """The frame each flavour's raised row is about: the worker thread's own, with no thread runner
+    frame anywhere on the way, or the async store itself."""
+    if flavour != "sync":
+        return passed_through(flavour, exc)
+    if any(module.startswith(RUNNERS) for module in walked_modules(exc)):
+        return "a thread runner frame was walked"
+    walked = {f"{_module(frame)}:{frame.f_code.co_name}" for frame in _frames(exc)}
+    return WORKER if WORKER in walked else f"no {WORKER} frame was walked"
+
+
+def raised_expected(flavour: str) -> str:
+    return WORKER if flavour == "sync" else STORE
+
+
 # ---------------------------------------------------------------- the rows
 
 
@@ -195,7 +218,7 @@ async def test_a_driver_failure_shows_the_token_in_no_frame(
     with pytest.raises(AuthServiceUnavailable) as caught:
         await store.fetch_session_by_token(TOKEN)
 
-    assert passed_through(flavour, caught.value) == expected(flavour)
+    assert raised_through(flavour, caught.value) == raised_expected(flavour)
     assert anywhere(caught.value) == NOTHING
 
 
@@ -211,7 +234,7 @@ async def test_the_refusal_fastapi_gets_by_default_shows_the_token_in_no_frame(
         await resolver(store)(connection)
 
     assert type(caught.value) is AuthServiceUnavailable
-    assert passed_through(flavour, caught.value) == expected(flavour)
+    assert raised_through(flavour, caught.value) == raised_expected(flavour)
     assert anywhere(caught.value, (TOKEN, COOKIE_VALUE, *USER), (connection,)) == NOTHING
 
 
@@ -315,7 +338,7 @@ async def test_the_autocommit_refusal_shows_the_token_in_no_frame(
     with pytest.raises(ConfigurationError) as caught:
         await store.fetch_session_by_token(TOKEN)
 
-    assert passed_through(flavour, caught.value) == expected(flavour)
+    assert raised_through(flavour, caught.value) == raised_expected(flavour)
     assert anywhere(caught.value) == NOTHING
 
 
@@ -333,7 +356,7 @@ async def test_an_unexpected_error_while_rows_are_read_shows_the_token_in_no_fra
     with pytest.raises(RuntimeError) as caught:
         await store.fetch_session_by_token(TOKEN)
 
-    assert passed_through(flavour, caught.value) == expected(flavour)
+    assert raised_through(flavour, caught.value) == raised_expected(flavour)
     assert anywhere(caught.value) == NOTHING
 
 
@@ -352,7 +375,7 @@ async def test_an_unexpected_driver_error_shows_the_token_only_in_the_driver_lay
 
     walk = anywhere(caught.value)
     outside = tuple(name for name in walk["shown"] if not name.startswith(DRIVER_LAYER))
-    assert passed_through(flavour, caught.value) == expected(flavour)
+    assert raised_through(flavour, caught.value) == raised_expected(flavour)
     assert walk["shown"] != (), "the driver layer no longer keeps the parameters: pin nothing"
     assert {"outside the driver layer": outside, "runner reaches": walk["runner reaches"]} == {
         "outside the driver layer": (),
