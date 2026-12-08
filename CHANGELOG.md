@@ -18,8 +18,8 @@ notes". The full release notes for each version are on the
   routing. A `NO_PROXY` entry for that host is no longer needed with the default client.
 - **An adapter that builds its own `httpx` client takes about twice as long to build.** It now
   builds a second client beside the first, for loopback hosts. The cost is paid once per adapter,
-  at start-up. Measured on a Windows machine: about 0.35 s became about 0.7 s with no proxy in
-  effect, and about 1.2 s became about 2.5 s with three proxy variables set. `Httpx2Transport`
+  at start-up. As a rough size: on a busy Windows development machine the extra time was about
+  0.3 s with no proxy in effect and about 1.2 s with three proxy variables set. `Httpx2Transport`
   builds in a few milliseconds either way, and a client you pass in is not affected.
 
 ### Security
