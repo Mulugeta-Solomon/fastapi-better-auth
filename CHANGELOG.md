@@ -10,6 +10,18 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **The default HTTP client no longer uses a proxy for a loopback auth server.** If your
+  `base_url` is on `localhost`, `127.0.0.0/8` or `[::1]` and you relied on a proxy in front of it,
+  pass your own client: `HttpxTransport(client=httpx.AsyncClient())` keeps the environment's
+  routing. A `NO_PROXY` entry for that host is no longer needed with the default client.
+- **An adapter that builds its own `httpx` client takes about twice as long to build.** It now
+  builds a second client beside the first, for loopback hosts. The cost is paid once per adapter,
+  at start-up. Measured on a Windows machine: about 0.35 s became about 0.7 s with no proxy in
+  effect, and about 1.2 s became about 2.5 s with three proxy variables set. `Httpx2Transport`
+  builds in a few milliseconds either way, and a client you pass in is not affected.
+
 ### Security
 
 - **A lookup cancelled as its database call finished left the rows it had read in a store
@@ -31,17 +43,23 @@ notes". The full release notes for each version are on the
   `banExpires` values included when an unexpected error leaves a store's parser, and when your
   own user model's validator raises, the validation library's frames hold the payload it was
   validating.
+- **The default HTTP client sent a loopback auth server's traffic to a proxy.** Up to 0.8.1, when
+  a proxy variable or, on Windows and macOS, the system's proxy setting named a proxy, the client
+  the library builds used it for a loopback `base_url` too unless `NO_PROXY` named that host. On
+  an `http` origin, the only kind `http` is accepted for, the key-set fetch and Mode C's
+  `get-session` call, session credential included, reached the proxy in clear text, and the proxy
+  could answer in the auth server's place. The default client now reaches `localhost`,
+  `127.0.0.0/8` and `[::1]` directly and takes no proxy for them. A client you pass in is not
+  changed.
 
 ### Documentation
 
 - `SECURITY.md` and [HTTP clients](docs/http-clients.md#proxies-and-the-environment) now say
   exactly what the default HTTP client takes from its surroundings. It reads `ALL_PROXY` beside the
   proxy variables already listed. On Windows and macOS, when no proxy variable is set, it uses the
-  system's proxy setting. A proxy from either source is used for a loopback `base_url` too, unless
-  `NO_PROXY` names that host, and an `http` call then reaches the proxy in clear text. `~/.netrc`
-  is off the list: no supported `httpx` or `httpx2` version reads it for the default client. Two
-  things `trust_env=False` does not cover are named: `SSLKEYLOGFILE` on `httpx` 0.28 and 0.29, and
-  which certificates each client checks against. Nothing in the library changed.
+  system's proxy setting. `~/.netrc` is off the list: no supported `httpx` or `httpx2` version
+  reads it for the default client. Two things `trust_env=False` does not cover are named:
+  `SSLKEYLOGFILE` on `httpx` 0.28 and 0.29, and which certificates each client checks against.
 
 ## [0.8.1] - 2026-12-04
 

@@ -41,9 +41,9 @@ and two configured verifiers each found theirs. Send one credential per request.
 ## Mode C: the application does not start
 
 `prepare()` raised `ConfigurationError`, which names the URL it tried. A `404` or `405` usually
-means `base_path` is wrong. A body that is not JSON `null` usually means a proxy answered instead of
-Better Auth. With a loopback `base_url` that can be a proxy named by the environment or, on Windows
-and macOS, by the system's proxy setting: see
+means `base_path` is wrong. A body that is not JSON `null` usually means something else answered
+instead of Better Auth: a proxy, or another server on that address. The default client reaches a
+loopback `base_url` directly, so there a proxy can answer only through a client you passed in: see
 [Proxies and the environment](http-clients.md#proxies-and-the-environment). Under
 `refuse_unsigned_bearer=True`, the server's `bearer` plugin is at
 `requireSignature: false`. An unreachable server, or a `408`, `425`, `429` or `5xx` answer, also

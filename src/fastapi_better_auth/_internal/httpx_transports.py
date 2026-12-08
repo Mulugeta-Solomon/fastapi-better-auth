@@ -522,10 +522,11 @@ class Httpx2Transport(_HttpxFamilyTransport):
     per request as well as per client, so an injected client cannot turn them back on; the
     client's cookie jar is shut at construction, injected or not, so an upstream `Set-Cookie`
     is neither stored nor replayed; a loopback host is never sent through a proxy by the client
-    this adapter builds, while an injected client keeps its own proxies; the cap counts wire bytes and a `Content-Encoding` is
-    refused as `ContentEncodingRejected`; `timeout` bounds the whole exchange and surfaces as
-    a builtin `TimeoutError` whichever clock fired; and every other failure is translated to a
-    `TransportFailure`, raised outside the failing `except` so no outbound header rides out.
+    this adapter builds, while an injected client keeps its own proxies; the cap counts wire
+    bytes and a `Content-Encoding` is refused as `ContentEncodingRejected`; `timeout` bounds the
+    whole exchange and surfaces as a builtin `TimeoutError` whichever clock fired; and every
+    other failure is translated to a `TransportFailure`, raised outside the failing `except` so
+    no outbound header rides out.
 
     Args:
         timeout: Seconds. The deadline for one fetch, and the client's per-phase budget when

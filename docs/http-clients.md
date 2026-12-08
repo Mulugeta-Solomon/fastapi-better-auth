@@ -48,8 +48,14 @@ redirect and never keeps a cookie.
 operating system provides, where `httpx` uses the `certifi` bundle, and on `httpx` 0.28 and 0.29
 Python itself honours `SSLKEYLOGFILE`. [SECURITY.md](../SECURITY.md) spells out both.
 
-A proxy is used for a loopback `base_url` too. If your auth server is on `http://localhost` or
-`http://127.0.0.1` and a proxy applies, name that host in `NO_PROXY` exactly as `base_url` writes
+A loopback `base_url` is the exception. The client the adapter builds reaches `localhost`, any
+address in `127.0.0.0/8` and `[::1]` directly, and takes no proxy for them from the variables or
+from the system's setting, so that host needs no `NO_PROXY` entry. Up to 0.8.1 a proxy applied to
+it too, and an `http` call reached the proxy in clear text. The rest of the environment still
+applies to a loopback origin as to any other.
+
+A client you pass in is not changed: it keeps its own routing. If it takes a proxy, a loopback
+`base_url` goes through that proxy unless `NO_PROXY` names the host exactly as `base_url` writes
 it: `localhost` does not cover `127.0.0.1`, and `httpx` does not match a range such as
 `127.0.0.0/8`. The one exception is `http://[::1]`: its entry is `::1`, without the brackets,
 because `httpx` refuses to build its client when `NO_PROXY` holds `[::1]`. Otherwise the key-set

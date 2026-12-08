@@ -64,17 +64,20 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   from the operating system's own setting. Do not rely on that setting's list of exceptions: on
   Windows it is not applied. On Windows the setting is per user, so any program running as that
   user can change it. On other systems only the variables are read.
-- **A proxy is used for a loopback auth server too.** `http` is accepted only for a loopback
-  `base_url`, because that traffic is expected to stay on the machine. With a proxy it does not:
-  unless `NO_PROXY` names the host exactly as your `base_url` writes it (`localhost` does not cover
-  `127.0.0.1`; `httpx` does not match a range such as `127.0.0.0/8`; and the one host not copied
-  as written is `[::1]`, entered as `::1`, because `httpx` refuses to build its client on the
-  bracketed form), the default client sends the JWKS fetch and Mode C's `get-session` call, which
-  carries the caller's session credential, to the proxy in clear text. The proxy can read the
-  credential, and it can answer in the auth server's place. An `https` origin is tunnelled: the
-  proxy relays the encrypted connection, and the client still checks the server's certificate. The
-  injected client above (`trust_env=False`) takes a proxy from neither the variables nor the
-  system setting.
+- **A loopback auth server is reached directly by the client the library builds; a client you
+  inject keeps its own proxy.** `http` is accepted only for a loopback `base_url`, because that
+  traffic is expected to stay on the machine. The default client therefore takes no proxy, from
+  the variables or from the system's setting, when the host is `localhost`, in `127.0.0.0/8` or
+  `::1`. Up to 0.8.1 it did, and on an `http` origin it sent the JWKS fetch and Mode C's
+  `get-session` call, which carries the caller's session credential, to the proxy in clear text.
+  An injected client is left as you built it: if it takes a proxy, a loopback origin goes to
+  that proxy unless `NO_PROXY` names the host exactly as your `base_url` writes it (`localhost`
+  does not cover `127.0.0.1`; `httpx` does not match a range such as `127.0.0.0/8`; and the one
+  host not copied as written is `[::1]`, entered as `::1`, because `httpx` refuses to build its
+  client on the bracketed form). That proxy can read the credential, and it can answer in the
+  auth server's place. An `https` origin is tunnelled: the proxy relays the encrypted connection,
+  and the client still checks the server's certificate. An injected client built with
+  `trust_env=False` takes a proxy from neither the variables nor the system setting.
 - **An upstream `Set-Cookie` is never stored or replayed** (the client's cookie jar is disabled on
   construction, for owned and injected clients alike). It matters most in Mode C, whose transport
   talks to a server that sets session cookies: a jar that kept one would replay it on a later
