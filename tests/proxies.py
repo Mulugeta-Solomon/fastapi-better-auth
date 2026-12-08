@@ -22,6 +22,14 @@ def plant_proxy(monkeypatch: pytest.MonkeyPatch, origin: str) -> None:
         monkeypatch.setenv(name.lower(), origin)
 
 
+def clear_proxies(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Name no proxy at all, so a client built after this reaches every host itself."""
+    # `NO_PROXY` stays: a non-empty one keeps Python from reading the system's setting instead.
+    for name in PROXY_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+
+
 def clear_no_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
     """Take the session's loopback exemption (`tests/conftest.py`) away for one test."""
     # Deleted outright, not edited: a `*` left on some machine would switch every proxy off and

@@ -10,6 +10,15 @@ A client the application hands over is left exactly as it was.
 Every row plants its own proxy through the environment (`tests/proxies.py`) and builds its client
 after the plant: a client reads the environment once, when it is built. The machine's own proxy
 setting is never read.
+
+No row can send a packet beyond this machine, whatever becomes of the rule under test. A row that
+fetches uses a host that cannot leave (`localhost`, a numeric loopback address, or a name), and
+builds its URL through `url_on`, which refuses any other. A name is looked up through
+`socket.getaddrinfo`, which every backend and both libraries call (asyncio through the loop's
+`getaddrinfo`, trio through `trio.socket.getaddrinfo`), and an autouse stub refuses all but
+`localhost` at once. A numeric address is not looked up on asyncio at all, so `url_on` and the
+static row `test_every_host_a_fetching_row_can_use_cannot_leave_the_machine` are what keep one
+out. The whole host table is run through rows that open no socket.
 """
 
 from __future__ import annotations
@@ -17,13 +26,15 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import os
+import re
 import socket
 import ssl
-from collections.abc import AsyncGenerator, Callable
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator, Callable, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import anyio
 import httpx
 import httpx2
 import pytest
@@ -34,8 +45,8 @@ from fastapi_better_auth._internal.transport import (
     TransportFailure,
     TransportResponse,
 )
-from fastapi_better_auth._internal.urls import normalize_base_url
-from tests.proxies import clear_no_proxy, plant_proxy
+from fastapi_better_auth._internal.urls import is_loopback_host, normalize_base_url
+from tests.proxies import clear_no_proxy, clear_proxies, plant_proxy
 from tests.scripted_server import Responder, Served, replying, scripted_server
 from tests.skips import platform_lacks
 
@@ -47,14 +58,13 @@ POSTED = b'{"token": "t"}'
 SHORT = 0.3
 """The timeout of a row whose loopback fetch must fail: a refused connection takes two seconds
 on Windows, and the row only needs to know where the request went."""
-PATIENT = 5.0
-"""The timeout of a row whose fetch is answered: long enough for `localhost` to fall back from a
-refused ::1 to the 127.0.0.1 a row listens on."""
 UNREACHED_PORT = 1
-OUTSIDE = "http://auth.test"
-"""A host that is not loopback and resolves nowhere, so only a proxy can answer it."""
+OUTSIDE = "auth.test"
+"""A name that is not loopback and resolves nowhere, so only a proxy can answer it."""
+MAPPED = "[::ffff:127.0.0.1]"
 UNSENT = (TimeoutError, TransportFailure)
 """How a fetch to a loopback port nothing listens on ends: refused, or out of time first."""
+REFUSED_LOOKUP = socket.EAI_NONAME
 
 Loaded = tuple[str | None, str | None]
 
@@ -116,8 +126,86 @@ HOSTS = {
     "127.0.0.1.test": False,
     "xlocalhost": False,
 }
-"""The loopback rule as one table: each host, and whether it is loopback. `normalize_base_url`
-and the adapter's choice of client are both run against it, so the two cannot drift apart."""
+"""The loopback rule as one table: each host, and whether it is loopback. `is_loopback_host`
+on what each library reads, `normalize_base_url` and the adapter's choice of client are all run
+against it by rows that open no socket, so the three cannot drift apart. No fetching row uses it:
+most of its hosts would leave the machine if the rule broke."""
+
+FETCHED_HOSTS = (
+    *(each.in_url for each in SPELLINGS.values()),
+    *(each.listen_on for each in SPELLINGS.values()),
+    "127.0.0.1",
+    MAPPED,
+    OUTSIDE,
+)
+"""Every host a row that fetches can put in a URL or listen on. `url_on` refuses any other."""
+
+
+def _is_name(host: str) -> bool:
+    """A name, as a resolver reads it: its last label starts with a letter, so no spelling of a
+    number (`2130706433`, `0x7f.1`) passes for one."""
+    return re.fullmatch(r"(?:[a-z0-9-]+\.)*[a-z][a-z0-9-]*", host) is not None
+
+
+def _numeric_loopback(host: str) -> bool:
+    """An address literal in 127.0.0.0/8 or `::1`, read here and not by the rule under test, so a
+    broken rule cannot switch the guard off. An IPv4-mapped address is read by what it maps."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped.is_loopback
+    return address.is_loopback
+
+
+def cannot_leave(host: str) -> bool:
+    """Whether a fetch to `host` stays on this machine or ends at the lookup stub: `localhost`, a
+    numeric loopback address, or a name. A trailing dot makes a name of `localhost.`, which is
+    refused, so it is no loopback spelling here."""
+    bare = host.removeprefix("[").removesuffix("]")
+    return bare == "localhost" or _numeric_loopback(bare) or _is_name(bare)
+
+
+def url_on(host: str, port: int | None = None, *, scheme: str = "http") -> str:
+    """The URL of a fetching row. Refuses a host that is not in `FETCHED_HOSTS` or can leave."""
+    assert host in FETCHED_HOSTS, f"{host!r} is not in FETCHED_HOSTS, which the static row checks"
+    assert cannot_leave(host), f"{host!r} could leave this machine"
+    return f"{scheme}://{host}{'' if port is None else f':{port}'}{PATH}"
+
+
+@dataclass
+class Lookups:
+    """What the lookup stub was asked, and what it refused."""
+
+    asked: list[str] = field(default_factory=list[str])
+    refused: list[str] = field(default_factory=list[str])
+
+    def take_refused(self) -> list[str]:
+        taken = list(self.refused)
+        self.refused.clear()
+        return taken
+
+
+@pytest.fixture(autouse=True)
+def lookups(monkeypatch: pytest.MonkeyPatch) -> Iterator[Lookups]:
+    """No name leaves this machine to be resolved: `localhost` and numeric loopback hosts go to
+    the real function, everything else raises `gaierror` at once. A refusal the row did not
+    expect fails the row at its end, with the names the stub refused."""
+    real = socket.getaddrinfo
+    seen = Lookups()
+
+    def refuse_beyond_loopback(host: bytes | str | None, *args: Any, **kwargs: Any) -> Any:
+        name = host.decode("ascii") if isinstance(host, bytes) else host
+        seen.asked.append(str(name))
+        if name is not None and (name == "localhost" or _numeric_loopback(name)):
+            return real(host, *args, **kwargs)
+        seen.refused.append(str(name))
+        raise socket.gaierror(REFUSED_LOOKUP, "a lookup beyond loopback, refused by the test")
+
+    monkeypatch.setattr(socket, "getaddrinfo", refuse_beyond_loopback)
+    yield seen
+    assert not seen.refused, f"the lookup stub refused {seen.refused}"
 
 
 def can_listen_on(address: str) -> bool:
@@ -159,7 +247,7 @@ async def test_a_loopback_request_goes_to_its_address_and_never_to_the_proxy(
     direct = scripted_server(replying(200, body=DIRECT), host=spelling.listen_on)
 
     async with planted(monkeypatch) as proxy, direct as served, library.build() as transport:
-        response = await send(transport, method, f"http://{spelling.in_url}:{served.port}{PATH}")
+        response = await send(transport, method, url_on(spelling.in_url, served.port))
 
     assert proxy.requests == []
     assert response.content == DIRECT
@@ -181,7 +269,7 @@ async def test_a_loopback_https_request_is_not_tunnelled_through_the_proxy(
         library.build(timeout=SHORT) as transport,
     ):
         with pytest.raises(UNSENT):
-            await transport.get(f"https://127.0.0.1:{served.port}{PATH}", max_bytes=CAP)
+            await transport.get(url_on("127.0.0.1", served.port, scheme="https"), max_bytes=CAP)
 
     assert proxy.requests == []
 
@@ -193,7 +281,7 @@ async def test_an_ipv4_mapped_loopback_address_is_loopback_too(
     """`normalize_base_url` refuses this spelling, but the adapter is public and other callers
     hand it URLs. Python answers `is_loopback` for it differently before and after 3.13; the rule
     decides it itself, so this row means the same on every interpreter."""
-    url = f"http://[::ffff:127.0.0.1]:{UNREACHED_PORT}{PATH}"
+    url = url_on(MAPPED, UNREACHED_PORT)
     async with planted(monkeypatch) as proxy, library.build(timeout=SHORT) as transport:
         with pytest.raises(UNSENT):
             await transport.get(url, max_bytes=CAP)
@@ -206,12 +294,13 @@ async def test_an_ipv4_mapped_loopback_address_is_loopback_too(
 async def test_any_other_host_still_takes_the_environment_s_proxy(
     library: Library, method: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A name, so that a broken rule ends at the lookup stub and no packet leaves the machine."""
     async with planted(monkeypatch) as proxy, library.build() as transport:
-        response = await send(transport, method, f"{OUTSIDE}{PATH}")
+        response = await send(transport, method, url_on(OUTSIDE))
 
     assert response.content == PROXIED
     [request] = proxy.requests
-    assert (request.method, request.target) == (method, f"{OUTSIDE}{PATH}")
+    assert (request.method, request.target) == (method, url_on(OUTSIDE))
 
 
 @pytest.mark.anyio
@@ -260,8 +349,8 @@ async def test_the_client_that_takes_the_proxy_replays_no_cookie_either(
     own row fetches from a loopback address."""
     answer = replying(200, headers={"Set-Cookie": "a=b; Path=/"}, body=b"{}")
     async with planted(monkeypatch, answer) as proxy, library.build() as transport:
-        await transport.get(f"{OUTSIDE}{PATH}", max_bytes=CAP)
-        await transport.get(f"{OUTSIDE}{PATH}", max_bytes=CAP)
+        await transport.get(url_on(OUTSIDE), max_bytes=CAP)
+        await transport.get(url_on(OUTSIDE), max_bytes=CAP)
 
     assert len(proxy.requests) == 2, "the second fetch never happened; this proves nothing"
     assert "cookie" not in proxy.requests[1].headers
@@ -275,7 +364,7 @@ async def test_closing_the_adapter_closes_the_client_of_each_route(
     async with planted(monkeypatch) as proxy:
         transport = library.build()
         await transport.aclose()
-        for url in (f"http://127.0.0.1:{UNREACHED_PORT}{PATH}", f"{OUTSIDE}{PATH}"):
+        for url in (url_on("127.0.0.1", UNREACHED_PORT), url_on(OUTSIDE)):
             with pytest.raises(TransportFailure) as caught:
                 await transport.get(url, max_bytes=CAP)
             assert "RuntimeError" in caught.value.reason
@@ -381,36 +470,100 @@ def test_normalize_base_url_accepts_http_for_exactly_the_loopback_hosts(
         normalize_base_url(f"http://{host}")
 
 
-def listen_address(host: str) -> str:
-    """Where a server for the loopback `host` of the table listens."""
-    bare = host.strip("[]").lower()
-    return "127.0.0.1" if bare == "localhost" else ipaddress.ip_address(bare).compressed
+@pytest.mark.parametrize(("host", "loopback"), HOSTS.items(), ids=HOSTS.keys())
+def test_is_loopback_host_answers_the_table_for_the_host_each_library_reads(
+    library: Library, host: str, loopback: bool
+) -> None:
+    """The rule is handed the host as the library's own URL type reads it, which is what the
+    adapter does with a URL it is about to fetch. No socket is opened."""
+    read = library.module.URL(f"http://{host}:{UNREACHED_PORT}{PATH}").host
+
+    assert is_loopback_host(read) is loopback
+
+
+@dataclass(frozen=True)
+class Idle:
+    """An adapter built once for its library, to be asked which client it would use."""
+
+    library: Library
+    transport: HttpxTransport | Httpx2Transport
+
+
+@pytest.fixture(scope="module", params=LIBRARIES, ids=[each.name for each in LIBRARIES])
+def idle(request: pytest.FixtureRequest) -> Iterator[Idle]:
+    chosen = request.param
+    assert isinstance(chosen, Library)
+    transport = chosen.build()
+    yield Idle(chosen, transport)
+    anyio.run(transport.aclose)
+
+
+@pytest.mark.parametrize(("host", "loopback"), HOSTS.items(), ids=HOSTS.keys())
+def test_the_adapter_chooses_the_client_that_uses_no_proxy_for_exactly_the_loopback_hosts(
+    idle: Idle, host: str, loopback: bool
+) -> None:
+    """The choice, made from the whole table and the library's own reading of the URL, with no
+    request sent: a host that would leave the machine if the choice broke is never fetched."""
+    transport = idle.transport
+    direct = transport._loopback  # pyright: ignore[reportPrivateUsage]
+    assert direct is not None, "the adapter built no second client"
+    main = transport._client  # pyright: ignore[reportPrivateUsage]
+    assert direct.client is not main
+
+    chosen = transport._client_for(  # pyright: ignore[reportPrivateUsage]
+        f"http://{host}:{UNREACHED_PORT}{PATH}"
+    )
+
+    assert chosen is (direct.client if loopback else main)
+
+
+NOT_LOOPBACK = ("128.0.0.1", "126.255.255.255", "192.0.2.1", "10.0.0.1", "0.0.0.0", "[::2]", "[::]")
+
+
+@pytest.mark.parametrize("host", NOT_LOOPBACK)
+def test_a_numeric_address_that_is_not_loopback_is_no_host_for_a_fetching_row(host: str) -> None:
+    """The guard itself: the hosts the rule's own table calls outside, and a few more."""
+    assert not cannot_leave(host)
+    with pytest.raises(AssertionError, match="is not in FETCHED_HOSTS"):
+        url_on(host, 80)
+
+
+def test_every_host_a_fetching_row_can_use_cannot_leave_the_machine() -> None:
+    """The static proof. A numeric address is never looked up on asyncio, so the stub cannot stop
+    one: what a fetching row may name is held here, and `url_on` refuses the rest."""
+    can_leave = [host for host in FETCHED_HOSTS if not cannot_leave(host)]
+
+    assert FETCHED_HOSTS, "no host registered: this proves nothing"
+    assert can_leave == [], f"a fetching row can reach {can_leave}"
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(("host", "loopback"), HOSTS.items(), ids=HOSTS.keys())
-async def test_the_adapter_sends_the_proxy_exactly_what_is_not_loopback(
-    library: Library, host: str, loopback: bool, monkeypatch: pytest.MonkeyPatch
+async def test_the_lookup_stub_sees_a_direct_fetch_of_localhost(
+    library: Library, lookups: Lookups
 ) -> None:
-    """A loopback host is answered at its address, where this machine can listen on it, and is
-    kept from the proxy where it cannot (macOS configures 127.0.0.1 alone): a fetch that must be
-    refused gets a short timeout, since Windows takes two seconds to refuse one."""
-    listening = loopback and can_listen_on(listen_address(host))
-    async with contextlib.AsyncExitStack() as stack:
-        proxy = await stack.enter_async_context(planted(monkeypatch))
-        port = UNREACHED_PORT
-        if listening:
-            direct = scripted_server(replying(200, body=DIRECT), host=listen_address(host))
-            port = (await stack.enter_async_context(direct)).port
-        unsent = loopback and not listening
-        timeout = SHORT if unsent else PATIENT
-        transport = await stack.enter_async_context(library.build(timeout=timeout))
-        url = f"http://{host}:{port}{PATH}"
-        if unsent:
-            with pytest.raises(UNSENT):
-                await transport.get(url, max_bytes=CAP)
-        else:
-            response = await transport.get(url, max_bytes=CAP)
-            assert response.content == (DIRECT if loopback else PROXIED)
+    """The stub is on the path: `localhost` is looked up through it, passed to the real function,
+    and the request is answered by the server this row listens with. Nothing is sent anywhere
+    else, and nothing was refused."""
+    async with (
+        scripted_server(replying(200, body=DIRECT)) as served,
+        library.build() as transport,
+    ):
+        response = await transport.get(url_on("localhost", served.port), max_bytes=CAP)
 
-    assert len(proxy.requests) == (0 if loopback else 1)
+    assert response.content == DIRECT
+    assert "localhost" in lookups.asked
+    assert lookups.refused == []
+
+
+@pytest.mark.anyio
+async def test_the_lookup_stub_ends_the_fetch_of_a_name_at_the_lookup(
+    library: Library, lookups: Lookups, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no proxy named, a name is looked up by the client itself: refused at once, so nothing
+    leaves the machine, and the adapter reports a failed fetch."""
+    clear_proxies(monkeypatch)
+    async with library.build() as transport:
+        with pytest.raises(TransportFailure):
+            await transport.get(url_on(OUTSIDE), max_bytes=CAP)
+
+    assert set(lookups.take_refused()) == {OUTSIDE}
