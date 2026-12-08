@@ -17,6 +17,7 @@ regression that stops cancelling it fails the test in seconds and leaves the loo
 from __future__ import annotations
 
 import asyncio
+import dis
 import gc
 import weakref
 from collections.abc import Callable, Coroutine
@@ -471,6 +472,15 @@ async def test_a_returned_value_s_wrapper_has_no_instance_dictionary() -> None:
         assert await TaskHandoff().run(answers) == 7
     (task,) = kept
     assert not hasattr(task.result(), "__dict__")
+
+
+def test_building_a_returned_value_s_wrapper_makes_no_call() -> None:
+    """The wrapper's `__init__` is one store into a slot. A call inside it (a frozen dataclass
+    sets its field through `object.__setattr__`) can allocate its arguments, and an allocation
+    that fails there leaves from inside `__init__`, the one frame that holds the value."""
+    init = vars(task_handoff._Returned)["__init__"]  # pyright: ignore[reportPrivateUsage]
+
+    assert [step.opname for step in dis.get_instructions(init) if "CALL" in step.opname] == []
 
 
 @pytest.mark.anyio
