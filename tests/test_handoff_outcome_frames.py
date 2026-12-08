@@ -9,9 +9,18 @@ result (`tests/refusal_frames.py`), so each row here finds it wherever a library
 The cancellation is delivered from inside the call itself, never by a timer: the call cancels its
 caller and returns in the same step, or waits for a cancellation it then swallows. Every row runs
 through `run` itself and through `SqlAlchemySessionStore`'s two lookups, whose rows carry the
-session token and `tests/user_half.py`'s needles. `TestTheSyncAdapter` measures one shape of it
-for `SyncStoreAdapter`, whose call runs on a worker thread instead: a caller that leaves while the
-call runs.
+session token and `tests/user_half.py`'s needles.
+
+`SyncStoreAdapter`'s call runs on a worker thread instead, through anyio's thread runner, which
+keeps what the worker returns in its own frames (F88). `TestRunInWorker` and `TestTheSyncAdapter`
+measure every way its caller can leave, on asyncio and trio: while the call runs (walked at the
+cancellation and again once the thread has ended), and in the loop turn in which the call's
+result or error comes back. That turn is reached by events, not timers: the loop is held until the
+worker has posted its result (`WorkerPosts`), and the cancellation is queued behind it. Those rows
+walk every frame, the runner's included (`everywhere`), not only the library's. On trio, whether
+the walk sees the posted result depends on the order trio runs its woken tasks in, which it picks
+at random, so there those rows are guards rather than proof. `TestTheSlotOnItsOwn` drives the
+slot directly, the caller leaving in each gap the worker's side could leave.
 """
 
 from __future__ import annotations
