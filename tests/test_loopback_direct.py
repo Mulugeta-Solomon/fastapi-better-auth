@@ -603,6 +603,28 @@ def test_an_ipv4_mapped_address_is_decided_by_the_address_it_maps(
     assert is_loopback_host(host) is loopback
 
 
+def only_the_one_address(address: ipaddress.IPv6Address) -> bool:
+    """`IPv6Address.is_loopback` as interpreters without the fix answer it: true for ::1 alone."""
+    return int(address) == 1
+
+
+def test_an_ipv4_mapped_address_is_decided_the_same_where_the_interpreter_answers_otherwise(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An interpreter without the fix says a mapped loopback address is not loopback. That answer
+    is planted here, on whatever interpreter runs the row, and the rule still reads the mapped
+    IPv4 address.
+
+    Every interpreter the suite runs on has the fix, so the row above passes with or without the
+    rule's own branch for a mapped address. This row is the one that fails without it."""
+    monkeypatch.setattr(ipaddress.IPv6Address, "is_loopback", property(only_the_one_address))
+    assert ipaddress.ip_address("::ffff:127.0.0.1").is_loopback is False, "the plant did not take"
+
+    answers = [is_loopback_host(host) for host in ("::ffff:127.0.0.1", "::ffff:128.0.0.1", "::1")]
+
+    assert answers == [True, False, True]
+
+
 class FirstCloseFailed(Exception):
     """What the first client's `aclose` raises in `test_aclose_closes_the_second_client_...`."""
 
