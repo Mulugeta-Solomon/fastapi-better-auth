@@ -7,9 +7,10 @@ in the auth server's place. So the client an adapter builds goes straight to a l
 whatever the proxy variables say, and every other host takes the environment's proxy as before.
 A client the application hands over is left exactly as it was.
 
-Every row plants its own proxy through the environment (`tests/proxies.py`) and builds its client
-after the plant: a client reads the environment once, when it is built. The machine's own proxy
-setting is never read.
+Every row plants its own proxy and builds its client after the plant: a client reads its proxies
+once, when it is built. Most rows plant through the environment (`tests/proxies.py`); one plants
+the operating system's setting, with no variable set, by replacing the function that reads it.
+The machine's own proxy setting is never read.
 
 No row can send a packet beyond this machine, whatever becomes of the rule under test. A row that
 fetches uses a host that cannot leave (`localhost`, a numeric loopback address, or a name), and
@@ -29,6 +30,7 @@ import os
 import re
 import socket
 import ssl
+import sys
 from collections.abc import AsyncGenerator, Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,9 +48,16 @@ from fastapi_better_auth._internal.transport import (
     TransportResponse,
 )
 from fastapi_better_auth._internal.urls import is_loopback_host, normalize_base_url
-from tests.proxies import clear_no_proxy, clear_proxies, plant_proxy
+from tests.proxies import (
+    SYSTEM_SOURCES,
+    SystemSource,
+    clear_no_proxy,
+    clear_proxies,
+    plant_proxy,
+    plant_system_proxy,
+)
 from tests.scripted_server import Responder, Served, replying, scripted_server
-from tests.skips import platform_lacks
+from tests.skips import platform_lacks, platform_lacks_if
 
 CAP = 4096
 PATH = "/api/auth/jwks"
@@ -303,6 +312,49 @@ async def test_any_other_host_still_takes_the_environment_s_proxy(
     assert response.content == PROXIED
     [request] = proxy.requests
     assert (request.method, request.target) == (method, url_on(OUTSIDE))
+
+
+@contextlib.asynccontextmanager
+async def system_planted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> AsyncGenerator[tuple[Served, SystemSource], None]:
+    """A proxy that answers everything, named by the operating system's setting alone: no proxy
+    variable is set, and the function that reads the real setting is replaced before it is called."""
+    async with scripted_server(replying(200, body=PROXIED)) as proxy:
+        yield proxy, plant_system_proxy(monkeypatch, proxy.origin())
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("spelling", SPELLINGS.values(), ids=SPELLINGS.keys())
+@platform_lacks_if(
+    sys.platform not in SYSTEM_SOURCES,
+    reason="no operating-system proxy setting to plant here: only Windows and macOS have one",
+)
+async def test_a_loopback_request_goes_direct_when_the_proxy_comes_from_the_system_setting(
+    library: Library, spelling: Spelling, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The half of F84 the variables cannot reach: with no proxy variable set at all, Python asks
+    the system for its proxy, and the client built from that answer must still skip loopback. The
+    plant is proven first, by a name that only the proxy can answer."""
+    if not can_listen_on(spelling.listen_on):
+        platform_lacks(f"this machine cannot listen on {spelling.listen_on}")
+    direct = scripted_server(replying(200, body=DIRECT), host=spelling.listen_on)
+
+    async with (
+        system_planted(monkeypatch) as (proxy, system),
+        direct as served,
+        library.build() as transport,
+    ):
+        outside = await transport.get(url_on(OUTSIDE), max_bytes=CAP)
+        assert system.reads >= 1, "the system setting was never read; the plant did nothing"
+        assert outside.content == PROXIED, "the plant did nothing"
+        assert [each.target for each in proxy.requests] == [url_on(OUTSIDE)]
+
+        response = await transport.get(url_on(spelling.in_url, served.port), max_bytes=CAP)
+
+    assert [each.target for each in proxy.requests] == [url_on(OUTSIDE)]
+    assert response.content == DIRECT
+    assert [each.target for each in served.requests] == [PATH]
 
 
 @pytest.mark.anyio
