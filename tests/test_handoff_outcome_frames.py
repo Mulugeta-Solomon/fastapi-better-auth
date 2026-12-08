@@ -25,8 +25,8 @@ slot directly, the caller leaving in each gap the worker's side could leave.
 Which of the worker-thread rows prove and which guard. Red before the fix: the asyncio params of the rows for a caller
 cancelled as its call completes or raising as it is cancelled, and the row for an error's own
 traceback. Guards, green before the fix: the trio params of those rows (ids `trio, a guard`),
-the abandoned-call rows, the driver refusal, the answers of nothing, and the slot on its own;
-each says what makes it fail. The row for a call that raises what is no `Exception` guards
+the abandoned-call rows, the driver refusal, the answers of nothing, and the slot on its own
+(its row for what `start` returns included); each says what makes it fail. The row for a call that raises what is no `Exception` guards
 `except BaseException` in `_Slot.start` (it fails with `except Exception`); the `StopIteration`
 row pins what the module did and does.
 """
@@ -1033,4 +1033,40 @@ class TestTheSlotOnItsOwn:
             release()
 
         assert not reaches(slot, ANSWER)
+        assert limiter.borrowed_tokens == 0
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("raises", [False, True], ids=["returns a value", "raises an error"])
+    async def test_start_returns_nothing_and_answer_gives_the_caller_the_outcome(
+        self, raises: bool
+    ) -> None:
+        """`start` returns `None` and raises nothing, whether the held call returns or raises:
+        the thread runner is handed back exactly that, so the outcome is not in what it keeps.
+        `answer` then gives the caller that same value, or raises that same error object.
+
+        Deterministic and needs no backend: no thread, no cancellation, the slot on its own. A
+        proof of `start`'s return, which the asyncio walk rows only catch through a traceback.
+        It fails if `start` returns the call's value as well as keeping it, and if it re-raises
+        the call's error as well as keeping it."""
+        limiter = anyio.CapacityLimiter(1)
+        slot = thread_handoff._Slot(limiter, lambda _callback: None)  # pyright: ignore[reportPrivateUsage]
+        await limiter.acquire_on_behalf_of(slot)
+        value = object()
+        error = needled_error()
+
+        def call() -> object:
+            if raises:
+                raise error
+            return value
+
+        slot.hold(call)
+        returned = slot.start()
+        assert returned is None, "start must hand the thread runner nothing"
+
+        if raises:
+            with pytest.raises(LookupError) as caught:
+                slot.answer()
+            assert caught.value is error
+        else:
+            assert slot.answer() is value
         assert limiter.borrowed_tokens == 0
