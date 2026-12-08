@@ -26,9 +26,15 @@ Which of the worker-thread rows prove and which guard. Red before the fix: the a
 cancelled as its call completes or raising as it is cancelled, and the row for an error's own
 traceback. Guards, green before the fix: the trio params of those rows (ids `trio, a guard`),
 the abandoned-call rows, the driver refusal, the answers of nothing, and the slot on its own
-(its row for what `start` returns included); each says what makes it fail. The row for a call that raises what is no `Exception` guards
-`except BaseException` in `_Slot.start` (it fails with `except Exception`); the `StopIteration`
+(its row for what `start` returns included); each says what makes it fail. The `StopIteration`
 row pins what the module did and does.
+
+An outcome that cannot be wrapped (WP-81's second round). Red at `e31ac46`, both params of each:
+the rows for a waiting caller, for a caller gone mid-call, and for what `start` hands the runner.
+Guards, green at `e31ac46`: the slot's rows for what is no `Exception` (it fails with
+`except Exception` in `_Slot.start`) and for an exception the call returns. `run_in_worker`'s row
+for what is no `Exception` failed with `except Exception` only while the swap to done came after
+the `try`; it is a guard of the token's return now.
 """
 
 from __future__ import annotations
@@ -802,6 +808,75 @@ class CallStopped(BaseException):
     """Raised by a call, and no `Exception`: what an `except Exception` in the worker misses."""
 
 
+WRAPPERS = ("_Returned", "_Raised")
+"""Every outcome wrapper `thread_handoff` has had, by name. Planted with `raising=False`, so a
+row still means something once a name is gone."""
+
+
+def unbuildable_outcomes(monkeypatch: pytest.MonkeyPatch) -> list[MemoryError]:
+    """Make every outcome wrapper fail to build, as an allocation can, and return each failure."""
+    failures: list[MemoryError] = []
+
+    class Unbuildable:
+        def __init__(self, *args: object) -> None:
+            failure = MemoryError("no room to wrap the outcome")
+            failures.append(failure)
+            raise failure
+
+    for name in WRAPPERS:
+        monkeypatch.setattr(thread_handoff, name, Unbuildable, raising=False)
+    return failures
+
+
+def posts_counted(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Each callback a slot's worker thread posts to the loop."""
+    posted: list[object] = []
+    original = thread_handoff._post_to_this_loop  # pyright: ignore[reportPrivateUsage]
+
+    def counted() -> thread_handoff.Post:
+        post = original()
+
+        def counting(callback: Callable[[], object]) -> object:
+            posted.append(callback)
+            return post(callback)
+
+        return counting
+
+    monkeypatch.setattr(thread_handoff, "_post_to_this_loop", counted)
+    return posted
+
+
+def releases_counted(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Each slot that gives its token back, once per release."""
+    released: list[object] = []
+    slot_type = thread_handoff._Slot  # pyright: ignore[reportPrivateUsage]
+    original = slot_type._release  # pyright: ignore[reportPrivateUsage]
+
+    def release(slot: Any) -> None:
+        released.append(slot)
+        original(slot)
+
+    monkeypatch.setattr(slot_type, "_release", release)
+    return released
+
+
+async def token_back(limiter: anyio.CapacityLimiter) -> bool:
+    """Whether `limiter`'s one token comes back within the guard: `slot_back`, as a verdict."""
+    try:
+        await slot_back(limiter)
+    except TimeoutError:
+        return False
+    return True
+
+
+def handed_to_the_runner(start: Callable[[], object]) -> tuple[str, object]:
+    """What `start` gives the thread runner: what it returned, or the type of what it raised."""
+    try:
+        return ("returned", start())
+    except BaseException as exc:  # noqa: BLE001 - the verdict names whatever it was
+        return ("raised", type(exc).__name__)
+
+
 class TestRunInWorker:
     """`run_in_worker` itself, on both backends: however a call ends, what the caller receives
     holds the call's answer only where the caller receives it."""
@@ -911,10 +986,11 @@ class TestRunInWorker:
     async def test_a_call_that_raises_what_is_no_exception_reaches_its_caller_and_frees_the_slot(
         self,
     ) -> None:
-        """The worker keeps whatever the call raised, `BaseException`s included, for its caller.
-        Narrowed to `Exception`, it would leave `_Slot.start` before the slot is marked done: the
-        caller still gets the object, from the runner, but `settle` finds the call running and
-        hands the slot to a thread that has already ended, so nobody gives the token back."""
+        """The worker keeps whatever the call raised, `BaseException`s included, for its caller,
+        and the token comes back. A guard: it fails if the slot is left running on any path out
+        of the call. It no longer fails with `except Exception` once the swap to done is in a
+        `finally` (the object then reaches the caller through the runner); the slot's row for
+        what is no `Exception` is the one that does."""
         stopped = CallStopped("the call's own stop")
         call = HeldCall(None, stopped)
         call.release()
@@ -924,6 +1000,59 @@ class TestRunInWorker:
 
         assert received is stopped
         assert limiter.borrowed_tokens == 0, "the token was never given back"
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("raises", [True, False], ids=["the call raises", "the call returns"])
+    async def test_an_outcome_that_cannot_be_wrapped_reaches_the_waiting_caller_and_frees_the_slot(
+        self, raises: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every outcome wrapper fails to build. A call that raised reaches its caller as that
+        error itself, for nothing is built on the error path; a call that returned reaches it as
+        the wrapper's own failure, never as a value. Either way the token comes back.
+
+        Red at `e31ac46`, both params: the wrapper's failure left `start` with the slot still
+        running, so `settle` handed the slot to a thread that had gone and the token stayed
+        borrowed. It fails if anything is built on the error path, or if the swap to done is not
+        reached on every path out of the call."""
+        failures = unbuildable_outcomes(monkeypatch)
+        error = needled_error()
+        call = HeldCall(None, error if raises else ANSWER)
+        call.release()
+        limiter = anyio.CapacityLimiter(1)
+
+        received = await raised_whatever(lambda: run_in_worker(limiter, call))
+
+        expected = error if raises else failures[0]
+        assert (received is expected, limiter.borrowed_tokens) == (True, 0)
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("raises", [True, False], ids=["the call raises", "the call returns"])
+    async def test_an_outcome_that_cannot_be_wrapped_once_its_caller_left_is_released_once(
+        self, raises: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The caller is cancelled while the call runs; the call then ends, and every outcome
+        wrapper fails to build. The worker posts the release exactly once, and the token is back.
+
+        Red at `e31ac46`, both params: the wrapper's failure left `start` before the swap, so the
+        thread that had been handed the slot never posted its release. It fails if the swap and
+        the abandoned release are not reached on every path out of the call."""
+        unbuildable_outcomes(monkeypatch)
+        posted = posts_counted(monkeypatch)
+        released = releases_counted(monkeypatch)
+        call = HeldCall(None, needled_error() if raises else ANSWER)
+        limiter = anyio.CapacityLimiter(1)
+
+        try:
+            await abandoned_once_inside(call.held, lambda: run_in_worker(limiter, call))
+        finally:
+            call.release()
+        back = await token_back(limiter)
+
+        assert {"token back": back, "posted": len(posted), "released": len(released)} == {
+            "token back": True,
+            "posted": 1,
+            "released": 1,
+        }
 
     @pytest.mark.anyio
     async def test_a_call_that_raises_stop_iteration_reaches_its_caller_as_a_runtime_error(
@@ -1070,3 +1199,76 @@ class TestTheSlotOnItsOwn:
         else:
             assert slot.answer() is value
         assert limiter.borrowed_tokens == 0
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("raises", [True, False], ids=["the call raises", "the call returns"])
+    async def test_start_hands_the_runner_nothing_when_the_outcome_cannot_be_wrapped(
+        self, raises: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every outcome wrapper fails to build. `start` still returns `None` and raises nothing,
+        so nothing of the call goes through the thread runner; `answer` then raises the kept
+        error: the call's own, or the wrapper's failure for a call that returned.
+
+        Red at `e31ac46`, both params: `start` raised the wrapper's failure to the runner, its
+        context the call's own error. It fails if anything is built on the error path, or if
+        `start` re-raises what it kept."""
+        failures = unbuildable_outcomes(monkeypatch)
+        limiter = anyio.CapacityLimiter(1)
+        slot = thread_handoff._Slot(limiter, lambda _callback: None)  # pyright: ignore[reportPrivateUsage]
+        await limiter.acquire_on_behalf_of(slot)
+        error = needled_error()
+
+        def call() -> object:
+            if raises:
+                raise error
+            return ANSWER
+
+        slot.hold(call)
+        handed = handed_to_the_runner(slot.start)
+        assert handed == ("returned", None), "start must hand the thread runner nothing"
+
+        with pytest.raises((LookupError, MemoryError)) as caught:
+            slot.answer()
+        assert caught.value is (error if raises else failures[0])
+        assert limiter.borrowed_tokens == 0
+
+    @pytest.mark.anyio
+    async def test_start_keeps_what_is_no_exception_and_hands_the_runner_nothing(self) -> None:
+        """A call that raises what is no `Exception`: `start` keeps it and returns `None`, and
+        `answer` raises that same object.
+
+        A guard, green at `e31ac46`. It fails with `except Exception` in `start`, which then
+        raises the object to the runner (`run_in_worker`'s row for it stays green once the swap
+        to done is in a `finally`: the object still reaches the caller and the token comes back,
+        by way of the runner)."""
+        limiter = anyio.CapacityLimiter(1)
+        slot = thread_handoff._Slot(limiter, lambda _callback: None)  # pyright: ignore[reportPrivateUsage]
+        await limiter.acquire_on_behalf_of(slot)
+        stopped = CallStopped("the call's own stop")
+
+        def call() -> object:
+            raise stopped
+
+        slot.hold(call)
+        assert handed_to_the_runner(slot.start) == ("returned", None)
+
+        with pytest.raises(CallStopped) as caught:
+            slot.answer()
+        assert (caught.value is stopped, limiter.borrowed_tokens) == (True, 0)
+
+    @pytest.mark.anyio
+    async def test_an_exception_the_call_returns_is_answered_as_a_value(self) -> None:
+        """A call that returns an exception object, not raises it: the caller is given it back,
+        and nothing is raised.
+
+        A guard, green at `e31ac46`. It fails if a returned value is kept unwrapped, for then an
+        exception object kept reads as the error the call raised."""
+        limiter = anyio.CapacityLimiter(1)
+        slot = thread_handoff._Slot(limiter, lambda _callback: None)  # pyright: ignore[reportPrivateUsage]
+        await limiter.acquire_on_behalf_of(slot)
+        returned = needled_error()
+
+        slot.hold(lambda: returned)
+        slot.start()
+
+        assert (slot.answer() is returned, limiter.borrowed_tokens) == (True, 0)
