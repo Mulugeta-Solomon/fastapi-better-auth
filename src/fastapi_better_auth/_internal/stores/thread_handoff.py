@@ -47,13 +47,10 @@ class _Returned:
     value: Any
 
 
-@dataclass(frozen=True)
-class _Raised:
-    error: BaseException
-
-
-_Outcome = _Returned | _Raised
-"""What a call ended with. Wrapped, so a call that answered `None` differs from no outcome."""
+_Outcome = _Returned | BaseException
+"""What a call ended with: a value it returned, wrapped so that an answer of `None` or of an
+exception object differs from no outcome and from an error; or the error it raised, kept as it
+is, for nothing is built on the error path: building could fail too, and leave the slot running."""
 
 
 class _State(enum.Enum):
@@ -144,22 +141,26 @@ class _Slot:
             if self._state is _State.WITHDRAWN or call is None:
                 raise AbandonedBeforeStartError
             self._state = _State.RUNNING
+        outcome: _Outcome | None = None
         try:
-            outcome: _Outcome = _Returned(call())
+            # A `_Returned` that cannot be built is caught below and kept as the error.
+            outcome = _Returned(call())
         except BaseException as exc:  # noqa: BLE001 - kept for the caller, which raises it
-            outcome = _Raised(exc)
+            outcome = exc
         finally:
             del call  # this frame is on the call's exception too
-        # One acquisition reads the caller's state and keeps the outcome. Read in one and kept in
-        # a second, a caller that left in between (`settle` while running) would find nothing to
-        # clear, and the outcome would stay behind with nobody to take it.
-        with self._lock:
-            abandoned = self._swap(_State.DONE) is _State.ABANDONED
-            if not abandoned:
-                self._outcome = outcome
-        del outcome  # as `call`
-        if abandoned:
-            self._post_release()
+            # In the `finally`, so the thread leaves `RUNNING` on every path: a caller that left
+            # hands the slot to this thread, which must then give it back. One acquisition reads
+            # the caller's state and keeps the outcome. Read in one and kept in a second, a caller
+            # that left in between (`settle` while running) would find nothing to clear, and the
+            # outcome would stay behind with nobody to take it.
+            with self._lock:
+                abandoned = self._swap(_State.DONE) is _State.ABANDONED
+                if not abandoned:
+                    self._outcome = outcome
+            del outcome  # as `call`
+            if abandoned:
+                self._post_release()
 
     def answer(self) -> Any:
         """The caller's side once the thread runner has returned: take the outcome out, give
@@ -174,7 +175,7 @@ class _Slot:
         self._release()  # an outcome is kept only once the call is done: the slot is ours
         if isinstance(outcome, _Returned):
             return outcome.value
-        error = outcome.error
+        error = outcome
         del outcome
         try:
             raise error
