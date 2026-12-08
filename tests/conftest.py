@@ -55,8 +55,9 @@ def no_proxy_with_loopback(*held: str) -> str:
 def exempt_loopback_from_proxies() -> None:
     """Keep the machine's proxy setting out of the unit tests (F83).
 
-    The shipped clients trust the environment, so a machine with a proxy sends a fetch to
-    `127.0.0.1` through it. A non-empty `NO_PROXY` also makes Python read the proxy settings from
+    A client a test builds and lends to an adapter trusts the environment, so a machine with a
+    proxy sends its fetch to `127.0.0.1` through it (an adapter's own client goes direct for
+    loopback, F84). A non-empty `NO_PROXY` also makes Python read the proxy settings from
     the environment alone, never from the system. Both spellings get the union of what either held
     (the lowercase one wins on Linux, so seeding one alone would drop the other's entries), and
     the real environment is set so that a child process inherits it."""
