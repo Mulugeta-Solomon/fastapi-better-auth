@@ -205,8 +205,10 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   describes (an email, a name) is personal data rather than a credential, and the built-in
   verifiers and the shipped session stores drop it the same way: the user record, its payload
   and a bearer token's decoded claims are gone from their frames before a refusal or an
-  unexpected error leaves them, and from `SqlAlchemySessionStore`'s frames when a lookup is
-  cancelled, the moment its database call completes included. What stays is the user's id and
+  unexpected error leaves them, and from `SqlAlchemySessionStore`'s and `SyncStoreAdapter`'s
+  frames when a lookup is cancelled, the moment its database call completes included; the sync
+  adapter's worker thread gives its answer to the waiting caller directly, so the thread
+  runner's frames on that cancellation hold none of it. What stays is the user's id and
   the ban: whether and until when the user is banned and, when an unexpected error leaves a
   shipped store's parser, the `banned` and `banExpires` values as they were stored, readable or
   not. Six things are

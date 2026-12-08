@@ -12,6 +12,17 @@ notes". The full release notes for each version are on the
 
 ### Security
 
+- **A lookup on a synchronous engine, cancelled as its database call finished, left the rows it
+  had read reachable from the cancellation.** From 0.3.0 to 0.8.1, the worker thread that runs
+  `SyncStoreAdapter`'s database call returned the rows through the thread runner. When the
+  request was cancelled in the moment the call completed, the cancellation's traceback kept a
+  frame of the runner that still held the finished result: the stored session, token included,
+  and the user. On asyncio this took a cancellation of the task itself (`task.cancel()`,
+  `asyncio.timeout`, `asyncio.wait_for`), not a cancel scope's; on trio the result was reachable
+  only by code that walks objects from those frames at that moment. An error handler or reporter
+  that reads the frame locals of a cancellation could read them there. The worker now hands its
+  answer to the waiting caller directly and gives the runner nothing, and nothing is kept for a
+  caller that has left.
 - **A lookup cancelled as its database call finished left the rows it had read in a store
   frame.** From 0.7.0 to 0.8.1, when a request was cancelled in the moment
   `SqlAlchemySessionStore`'s database call completed, or the call completed after its caller had
