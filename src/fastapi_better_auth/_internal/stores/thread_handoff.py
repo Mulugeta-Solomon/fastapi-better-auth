@@ -42,9 +42,10 @@ T = TypeVar("T")
 Post = Callable[[Callable[[], object]], object]
 
 
-# Slots: no instance dictionary, so nothing is allocated inside `__init__`, whose frame holds
-# the value; an allocation that fails there would put that frame on the caller's error.
-@dataclass(frozen=True, slots=True)
+# Slots, and not frozen: `__init__` is one store into a slot. A frozen dataclass sets its field
+# through a call, and a class without slots through an instance dictionary; either can allocate
+# inside `__init__`, whose frame holds the value.
+@dataclass(slots=True)
 class _Returned:
     value: Any
 
