@@ -34,13 +34,15 @@ the rows for a waiting caller, for a caller gone mid-call, and for what `start` 
 Guards, green at `e31ac46`: the slot's rows for what is no `Exception` (it fails with
 `except Exception` in `_Slot.start`) and for an exception the call returns. `run_in_worker`'s row
 for what is no `Exception` failed with `except Exception` only while the swap to done came after
-the `try`; it is a guard of the token's return now. The row for the wrapper's instance dictionary was red at
-`21d9284` and fails without `slots=True`.
+the `try`; it is a guard of the token's return now. The row for the wrapper's instance dictionary
+was red at `21d9284` and fails without `slots=True`. The row for a call in the wrapper's
+`__init__` was red at `bb3a914` and fails if `_Returned` is frozen.
 """
 
 from __future__ import annotations
 
 import asyncio
+import dis
 import pathlib
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
@@ -1277,10 +1279,22 @@ class TestTheSlotOnItsOwn:
     def test_the_wrapper_of_a_returned_value_has_no_instance_dictionary(self) -> None:
         """A wrapper with an instance dictionary allocates it inside its own `__init__` on Python
         3.10. If that allocation fails, the `__init__` frame, and with it the call's value, is on
-        the traceback of the error the waiting caller receives. With slots nothing is allocated
-        once that frame exists.
+        the traceback of the error the waiting caller receives. Slots take that allocation away; the
+        next row takes away the other one, a call.
 
         Red at `21d9284`. It fails if `slots=True` is dropped from `_Returned`."""
         wrapper = thread_handoff._Returned(ANSWER)  # pyright: ignore[reportPrivateUsage]
 
         assert (wrapper.value is ANSWER, hasattr(wrapper, "__dict__")) == (True, False)
+
+    def test_building_the_wrapper_of_a_returned_value_makes_no_call(self) -> None:
+        """The wrapper's `__init__` is one store into a slot. A call inside it (a frozen
+        dataclass sets its field through `object.__setattr__`) can allocate its arguments, and an
+        allocation that fails there leaves from inside `__init__`, whose frame holds the call's
+        value.
+
+        Red at `bb3a914`. It fails if `_Returned` is frozen, or is given an `__init__` that
+        makes a call."""
+        init = thread_handoff._Returned.__init__  # pyright: ignore[reportPrivateUsage]
+
+        assert [step.opname for step in dis.get_instructions(init) if "CALL" in step.opname] == []
