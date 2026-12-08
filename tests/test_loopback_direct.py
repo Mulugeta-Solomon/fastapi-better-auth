@@ -15,6 +15,7 @@ setting is never read.
 from __future__ import annotations
 
 import contextlib
+import ipaddress
 import os
 import socket
 import ssl
@@ -46,6 +47,9 @@ POSTED = b'{"token": "t"}'
 SHORT = 0.3
 """The timeout of a row whose loopback fetch must fail: a refused connection takes two seconds
 on Windows, and the row only needs to know where the request went."""
+PATIENT = 5.0
+"""The timeout of a row whose fetch is answered: long enough for `localhost` to fall back from a
+refused ::1 to the 127.0.0.1 a row listens on."""
 UNREACHED_PORT = 1
 OUTSIDE = "http://auth.test"
 """A host that is not loopback and resolves nowhere, so only a proxy can answer it."""
@@ -168,10 +172,16 @@ async def test_a_loopback_request_goes_to_its_address_and_never_to_the_proxy(
 async def test_a_loopback_https_request_is_not_tunnelled_through_the_proxy(
     library: Library, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every scheme: an `https` loopback origin would otherwise be a `CONNECT` to the proxy."""
-    async with planted(monkeypatch) as proxy, library.build(timeout=SHORT) as transport:
+    """Every scheme: an `https` loopback origin would otherwise be a `CONNECT` to the proxy. The
+    address answers in plain text, so the handshake waits out the timeout; where it went is what
+    the row needs, and a server that listens saves the two seconds Windows takes to refuse."""
+    async with (
+        planted(monkeypatch) as proxy,
+        scripted_server(replying(200)) as served,
+        library.build(timeout=SHORT) as transport,
+    ):
         with pytest.raises(UNSENT):
-            await transport.get(f"https://127.0.0.1:{UNREACHED_PORT}{PATH}", max_bytes=CAP)
+            await transport.get(f"https://127.0.0.1:{served.port}{PATH}", max_bytes=CAP)
 
     assert proxy.requests == []
 
@@ -371,17 +381,36 @@ def test_normalize_base_url_accepts_http_for_exactly_the_loopback_hosts(
         normalize_base_url(f"http://{host}")
 
 
+def listen_address(host: str) -> str:
+    """Where a server for the loopback `host` of the table listens."""
+    bare = host.strip("[]").lower()
+    return "127.0.0.1" if bare == "localhost" else ipaddress.ip_address(bare).compressed
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(("host", "loopback"), HOSTS.items(), ids=HOSTS.keys())
 async def test_the_adapter_sends_the_proxy_exactly_what_is_not_loopback(
     library: Library, host: str, loopback: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    url = f"http://{host}:{UNREACHED_PORT}{PATH}"
-    async with planted(monkeypatch) as proxy, library.build(timeout=SHORT) as transport:
-        if loopback:
+    """A loopback host is answered at its address, where this machine can listen on it, and is
+    kept from the proxy where it cannot (macOS configures 127.0.0.1 alone): a fetch that must be
+    refused gets a short timeout, since Windows takes two seconds to refuse one."""
+    listening = loopback and can_listen_on(listen_address(host))
+    async with contextlib.AsyncExitStack() as stack:
+        proxy = await stack.enter_async_context(planted(monkeypatch))
+        port = UNREACHED_PORT
+        if listening:
+            direct = scripted_server(replying(200, body=DIRECT), host=listen_address(host))
+            port = (await stack.enter_async_context(direct)).port
+        unsent = loopback and not listening
+        timeout = SHORT if unsent else PATIENT
+        transport = await stack.enter_async_context(library.build(timeout=timeout))
+        url = f"http://{host}:{port}{PATH}"
+        if unsent:
             with pytest.raises(UNSENT):
                 await transport.get(url, max_bytes=CAP)
         else:
-            await transport.get(url, max_bytes=CAP)
+            response = await transport.get(url, max_bytes=CAP)
+            assert response.content == (DIRECT if loopback else PROXIED)
 
     assert len(proxy.requests) == (0 if loopback else 1)
