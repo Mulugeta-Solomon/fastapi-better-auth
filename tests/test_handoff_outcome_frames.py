@@ -34,7 +34,8 @@ the rows for a waiting caller, for a caller gone mid-call, and for what `start` 
 Guards, green at `e31ac46`: the slot's rows for what is no `Exception` (it fails with
 `except Exception` in `_Slot.start`) and for an exception the call returns. `run_in_worker`'s row
 for what is no `Exception` failed with `except Exception` only while the swap to done came after
-the `try`; it is a guard of the token's return now.
+the `try`; it is a guard of the token's return now. The row for the wrapper's instance dictionary was red at
+`21d9284` and fails without `slots=True`.
 """
 
 from __future__ import annotations
@@ -1272,3 +1273,14 @@ class TestTheSlotOnItsOwn:
         slot.start()
 
         assert (slot.answer() is returned, limiter.borrowed_tokens) == (True, 0)
+
+    def test_the_wrapper_of_a_returned_value_has_no_instance_dictionary(self) -> None:
+        """A wrapper with an instance dictionary allocates it inside its own `__init__` on Python
+        3.10. If that allocation fails, the `__init__` frame, and with it the call's value, is on
+        the traceback of the error the waiting caller receives. With slots nothing is allocated
+        once that frame exists.
+
+        Red at `21d9284`. It fails if `slots=True` is dropped from `_Returned`."""
+        wrapper = thread_handoff._Returned(ANSWER)  # pyright: ignore[reportPrivateUsage]
+
+        assert (wrapper.value is ANSWER, hasattr(wrapper, "__dict__")) == (True, False)
