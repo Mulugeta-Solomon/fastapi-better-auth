@@ -39,8 +39,9 @@ notes". The full release notes for each version are on the
   store and remote mode already did. On the SQL stores a `createdAt` or `updatedAt` with such a
   time zone is now `None` in the payload your user model and `Session.raw` see, with no warning;
   a user model that requires the field fails validation.
-  A `StoredSession` or `StoredUser` your own store builds raises its `ValueError` for each of these
-  now, where it did before only for a time zone answering no offset.
+  A `StoredSession` or `StoredUser` your own store builds raises its `ValueError` for a time zone
+  that answers no offset, raises when asked, or answers something that is no offset, where it did
+  before only for one that answers no offset.
   What changes for an operator: on the SQL stores such a row was an `AuthServiceUnavailable` (the
   `503` under the `503` opt-in) with one `WARNING` until a lookup completed; it is now a miss, the
   `401` a missing session gets, with a `WARNING` naming the field on every request (for a
