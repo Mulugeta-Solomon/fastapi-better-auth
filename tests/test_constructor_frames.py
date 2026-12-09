@@ -30,7 +30,7 @@ import pathlib
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic import field_validator
@@ -234,6 +234,31 @@ async def test_a_user_models_own_failure_keeps_its_frames_on_the_logged_tracebac
     assert "breaks" in [frame.f_code.co_name for frame in traceback_frames(logged)]
 
 
+@pytest.mark.anyio
+async def test_the_bearer_expiry_checks_own_failure_keeps_its_frames_on_the_logged_traceback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_expiry` runs before the guarded construction, as `parse_user` does: a failure in it is
+    not the constructor's, and fails exactly as it did, its frame on the logged traceback."""
+
+    def expiry_check_breaks(claims: object) -> datetime:
+        raise RuntimeError("the expiry check broke")
+
+    monkeypatch.setattr(SITES["S10"].module, "_expiry", expiry_check_breaks)
+    deployed = bearer_mode("verify")
+    resolve = resolver_of(
+        BetterAuth(verifiers=[deployed.verifier]).current_session(user_model=User)
+    )
+
+    with watching([deployed.credential]) as emitted, pytest.raises(InvalidCredential):
+        await resolve(deployed.connection)
+
+    assert [seen.message for seen in emitted] == ["JwtVerifier.verify raised"]
+    logged = emitted[0].logged
+    assert type(logged) is RuntimeError
+    assert "expiry_check_breaks" in [frame.f_code.co_name for frame in traceback_frames(logged)]
+
+
 # ---------------------------------------------------------------- a direct call
 
 
@@ -378,6 +403,64 @@ def test_the_constructors_frame_dies_with_the_traceback_and_no_cycle_keeps_the_e
         assert planting.raised_weakly[0]() is None, "a cycle keeps the error alive"
 
 
+# ---------------------------------------------------------------- the chain rides through
+
+
+CHAINS = ("cause", "context", "context, suppressed")
+
+
+@dataclass(frozen=True)
+class Planted:
+    """An error that already carries a chain, and the chain it was given."""
+
+    error: BaseException
+    cause: BaseException | None
+    context: BaseException | None
+    suppressed: bool
+
+
+def carrying(error: BaseException, chain: str) -> Planted:
+    """`error` with a cause, or a context shown, or a context hidden. Made and linked here, never
+    raised, so no traceback of the earlier failure holds the stand-in's frame."""
+    earlier = PlantedValueError("an earlier failure")
+    if chain == "cause":
+        error.__cause__ = earlier  # also hides the context, as `raise ... from` does
+        return Planted(error, earlier, None, True)
+    error.__context__ = earlier
+    error.__suppress_context__ = chain == "context, suppressed"
+    return Planted(error, None, earlier, chain == "context, suppressed")
+
+
+def left_by_call(call: Callable[[], object]) -> BaseException:
+    """What a site raises, with no handler of the test's own active while it does."""
+    try:
+        call()
+    except BaseException as error:  # noqa: BLE001 - the row is about what leaves, whatever it is
+        return error
+    raise AssertionError("the call returned")
+
+
+@pytest.mark.parametrize("chain", CHAINS)
+@pytest.mark.parametrize("error", list(ERRORS))
+@pytest.mark.parametrize("site", list(SITE_CALLS))
+def test_the_error_that_leaves_a_site_keeps_the_chain_it_carried(
+    site: str, error: str, chain: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same object, so the cause and the context it was raised with are the ones it leaves
+    with: a site that raised it `from None` would hide the context and drop the cause."""
+    planted = carrying(ERRORS[error](), chain)
+    planting = Planting(lambda: planted.error)
+    plant(monkeypatch, site, planting)
+
+    left = left_by_call(SITE_CALLS[site])
+
+    assert planting.only is planted.error
+    assert left is planted.error
+    assert left.__cause__ is planted.cause
+    assert left.__context__ is planted.context
+    assert left.__suppress_context__ is planted.suppressed
+
+
 # ---------------------------------------------------------------- the tripwire
 
 
@@ -387,72 +470,177 @@ class Construction:
     function: str
     built: str
     line: int
-    guarded: bool
+    problem: str | None
+    """What is missing around the construction, or `None` when it is guarded as it must be."""
+
+
+Parents = dict[ast.AST, ast.AST]
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
 def constructions(tree: ast.Module, file: str) -> Iterator[Construction]:
-    """Every call that builds one of `BUILT`, with the function it is in and whether the
-    innermost `try` around it catches `BaseException` into a name."""
-    yield from _walk(tree, file, "<module>", None)
+    """Every call that builds one of `BUILT`, with the function it is in and what its guard lacks."""
+    parents: Parents = {
+        child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+    }
+    calls = sorted(
+        (node for node in ast.walk(tree) if isinstance(node, ast.Call)),
+        key=lambda node: (node.lineno, node.col_offset),
+    )
+    for call in calls:
+        name = _called(call)
+        if name in BUILT:
+            yield Construction(
+                file, _function_of(call, parents), name, call.lineno, _problem(call, parents)
+            )
 
 
-def _walk(node: ast.AST, file: str, function: str, guard: ast.Try | None) -> Iterator[Construction]:
-    for child in ast.iter_child_nodes(node):
-        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            yield from _walk(child, file, child.name, None)
-            continue
-        if isinstance(child, ast.Try):
-            for statement in child.body:
-                yield from _walk_statement(statement, file, function, child)
-            for part in (*child.handlers, *child.orelse, *child.finalbody):
-                yield from _walk(part, file, function, None)
-            continue
-        if isinstance(child, ast.Call):
-            yield from _built(child, file, function, guard)
-        yield from _walk(child, file, function, guard)
-
-
-def _walk_statement(
-    statement: ast.stmt, file: str, function: str, guard: ast.Try
-) -> Iterator[Construction]:
-    yield from _walk(ast.Module(body=[statement], type_ignores=[]), file, function, guard)
-
-
-def _built(
-    call: ast.Call, file: str, function: str, guard: ast.Try | None
-) -> Iterator[Construction]:
+def _called(call: ast.Call) -> str | None:
     func = call.func
-    name = (
-        func.id
-        if isinstance(func, ast.Name)
-        else func.attr
-        if isinstance(func, ast.Attribute)
-        else None
-    )
-    if name in BUILT:
-        yield Construction(file, function, name, call.lineno, _catches_everything(guard))
+    if isinstance(func, ast.Name):
+        return func.id
+    return func.attr if isinstance(func, ast.Attribute) else None
 
 
-def _catches_everything(guard: ast.Try | None) -> bool:
-    return guard is not None and any(
-        isinstance(handler.type, ast.Name)
-        and handler.type.id == "BaseException"
-        and handler.name is not None
-        for handler in guard.handlers
+def _function_of(node: ast.AST, parents: Parents) -> str:
+    current = parents.get(node)
+    while current is not None:
+        if isinstance(current, FUNCTIONS):
+            return current.name
+        current = parents.get(current)
+    return "<module>"
+
+
+def _guard_of(call: ast.Call, parents: Parents) -> ast.Try | None:
+    """The innermost `try` whose body holds the call, within its own function; a call in a
+    handler, an `else` or a `finally` is in no guard."""
+    child: ast.AST = call
+    current = parents.get(child)
+    while current is not None and not isinstance(current, FUNCTIONS):
+        if isinstance(current, ast.Try):
+            return current if child in current.body else None
+        child, current = current, parents.get(current)
+    return None
+
+
+def _problem(call: ast.Call, parents: Parents) -> str | None:
+    guard = _guard_of(call, parents)
+    if guard is None:
+        return "it is not in the body of a try"
+    name = _kept_name(guard)
+    if name is None:
+        return "no handler of its try is `except BaseException as exc` that keeps `exc` in a name"
+    if not _cleared_then_raised(guard, name, parents):
+        return f"`{name}.__traceback__ = None` and `raise {name}` do not follow its try"
+    if not _reset_in_finally(guard, name, parents):
+        return f"no finally around it sets `{name} = None`"
+    return None
+
+
+def _kept_name(guard: ast.Try) -> str | None:
+    """`failure`, for `except BaseException as exc:` whose body is `failure = exc`."""
+    for handler in guard.handlers:
+        if not (isinstance(handler.type, ast.Name) and handler.type.id == "BaseException"):
+            continue
+        for statement in handler.body:
+            if (
+                handler.name is not None
+                and isinstance(statement, ast.Assign)
+                and len(statement.targets) == 1
+                and isinstance(statement.targets[0], ast.Name)
+                and isinstance(statement.value, ast.Name)
+                and statement.value.id == handler.name
+            ):
+                return statement.targets[0].id
+    return None
+
+
+def _following(node: ast.AST, parents: Parents) -> list[ast.stmt]:
+    """The statements after `node` in the list that holds it."""
+    for _, value in ast.iter_fields(parents[node]):
+        if not isinstance(value, list):
+            continue
+        for index, item in enumerate(cast("list[ast.stmt]", value)):
+            if item is node:
+                return cast("list[ast.stmt]", value)[index + 1 :]
+    return []
+
+
+def _is_none(node: ast.expr | None) -> bool:
+    return isinstance(node, ast.Constant) and node.value is None
+
+
+def _cleared_then_raised(guard: ast.Try, name: str, parents: Parents) -> bool:
+    following = _following(guard, parents)[:2]
+    if len(following) < 2:
+        return False
+    clear, reraise = following
+    return (
+        isinstance(clear, ast.Assign)
+        and len(clear.targets) == 1
+        and isinstance(clear.targets[0], ast.Attribute)
+        and clear.targets[0].attr == "__traceback__"
+        and isinstance(clear.targets[0].value, ast.Name)
+        and clear.targets[0].value.id == name
+        and _is_none(clear.value)
+        and isinstance(reraise, ast.Raise)
+        and isinstance(reraise.exc, ast.Name)
+        and reraise.exc.id == name
+        and reraise.cause is None
     )
+
+
+def _sets_none(statement: ast.stmt, name: str) -> bool:
+    """`name = None`, alone or among the targets of `a = b = None`."""
+    return (
+        isinstance(statement, ast.Assign)
+        and _is_none(statement.value)
+        and any(isinstance(target, ast.Name) and target.id == name for target in statement.targets)
+    )
+
+
+def _reset_in_finally(guard: ast.Try, name: str, parents: Parents) -> bool:
+    child: ast.AST = guard
+    current = parents.get(child)
+    while current is not None and not isinstance(current, FUNCTIONS):
+        if (
+            isinstance(current, ast.Try)
+            and any(child is item for item in current.body)
+            and any(_sets_none(statement, name) for statement in current.finalbody)
+        ):
+            return True
+        child, current = current, parents.get(current)
+    return False
+
+
+def aliased_imports(tree: ast.Module, file: str) -> Iterator[str]:
+    """Each import that binds a name in `BUILT` under another name: the tripwire reads the name a
+    call is made by, so an alias would hide the place that builds it."""
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        for alias in node.names:
+            imported = alias.name.rsplit(".", 1)[-1]
+            if imported in BUILT and alias.asname not in (None, imported):
+                yield f"{file}:{node.lineno} imports {imported} as {alias.asname}"
+
+
+def parsed_src() -> Iterator[tuple[str, ast.Module]]:
+    for path in sorted(SRC.rglob("*.py")):
+        yield path.name, ast.parse(path.read_text(encoding="utf-8"))
 
 
 def src_constructions() -> list[Construction]:
-    return [
-        found
-        for path in sorted(SRC.rglob("*.py"))
-        for found in constructions(ast.parse(path.read_text(encoding="utf-8")), path.name)
-    ]
+    return [found for file, tree in parsed_src() for found in constructions(tree, file)]
 
 
 GUIDE = (
-    "guard it as `parse_signed_value` does, then add it to `GUARDED` in tests/constructor_sites.py"
+    "guard it as `parse_signed_value` does: a try whose handler is `except BaseException as exc:"
+    " failure = exc`, then `failure.__traceback__ = None` and `raise failure` straight after that"
+    " try, inside a finally that sets `failure = None`; then add it to `GUARDED` in"
+    " tests/constructor_sites.py"
 )
+ALIAS_GUIDE = "import it under its own name so the tripwire can see where it is built"
 
 
 def test_every_place_src_builds_these_classes_is_a_guarded_site() -> None:
@@ -466,20 +654,44 @@ def test_every_place_src_builds_these_classes_is_a_guarded_site() -> None:
     gone = sorted(GUARDED - sites)
     assert not gone, f"GUARDED names sites src/ no longer has: {gone}"
     unguarded = sorted(
-        f"{each.file}:{each.line} builds {each.built}" for each in found if not each.guarded
+        f"{each.file}:{each.line} builds {each.built}, and {each.problem}"
+        for each in found
+        if each.problem is not None
     )
-    assert not unguarded, f"not inside a try that catches BaseException: {unguarded}; {GUIDE}"
+    assert not unguarded, "\n".join([*unguarded, GUIDE])
+
+
+def test_no_module_imports_a_built_class_under_another_name() -> None:
+    aliased = [found for file, tree in parsed_src() for found in aliased_imports(tree, file)]
+
+    assert not aliased, "\n".join([*aliased, ALIAS_GUIDE])
+
+
+GUARDED_SOURCE = (
+    "def guarded(token):\n"
+    "    failure = None\n"
+    "    try:\n"
+    "        try:\n"
+    "            return StoredSession(token=token)\n"
+    "        except BaseException as exc:\n"
+    "            failure = exc\n"
+    "        # a comment between the statements changes nothing\n"
+    "        failure.__traceback__ = None\n"
+    "        raise failure\n"
+    "    finally:\n"
+    "        token = ''\n"
+    "        failure = None\n"
+)
+
+
+def planted_problems(source: str) -> list[str | None]:
+    return [each.problem for each in constructions(ast.parse(source), "planted.py")]
 
 
 def test_the_tripwire_sees_a_new_site_and_an_unguarded_one() -> None:
     """The instrument, both directions: a planted construction is found, named and judged."""
     source = (
-        "def guarded(token):\n"
-        "    try:\n"
-        "        built = StoredSession(token=token)\n"
-        "    except BaseException as exc:\n"
-        "        failure = exc\n"
-        "def bare(token):\n"
+        GUARDED_SOURCE + "def bare(token):\n"
         "    return models.Session(raw=token)\n"
         "def other(token):\n"
         "    return Unrelated(token)\n"
@@ -487,7 +699,67 @@ def test_the_tripwire_sees_a_new_site_and_an_unguarded_one() -> None:
 
     found = list(constructions(ast.parse(source), "planted.py"))
 
-    assert [(each.function, each.built, each.guarded) for each in found] == [
+    assert [(each.function, each.built, each.problem is None) for each in found] == [
         ("guarded", "StoredSession", True),
         ("bare", "Session", False),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("what", "broken", "expected"),
+    [
+        (
+            "no clear",
+            GUARDED_SOURCE.replace("        failure.__traceback__ = None\n", ""),
+            "do not follow its try",
+        ),
+        (
+            "no reset",
+            GUARDED_SOURCE.replace("        failure = None\n", "        pass\n"),
+            "no finally around it sets `failure = None`",
+        ),
+        (
+            "no raise",
+            GUARDED_SOURCE.replace("        raise failure\n", "        pass\n"),
+            "do not follow its try",
+        ),
+        (
+            "raised from None",
+            GUARDED_SOURCE.replace("raise failure", "raise failure from None"),
+            "do not follow its try",
+        ),
+        (
+            "a handler for Exception only",
+            GUARDED_SOURCE.replace("except BaseException", "except Exception"),
+            "no handler of its try",
+        ),
+        (
+            "a handler that keeps nothing",
+            GUARDED_SOURCE.replace("            failure = exc\n", "            pass\n"),
+            "no handler of its try",
+        ),
+    ],
+)
+def test_the_tripwire_judges_the_whole_shape_of_a_guard(
+    what: str, broken: str, expected: str
+) -> None:
+    assert planted_problems(GUARDED_SOURCE) == [None]
+
+    (problem,) = planted_problems(broken)
+
+    assert problem is not None and expected in problem, what
+
+
+def test_the_tripwire_sees_an_aliased_import() -> None:
+    source = (
+        "from .records import StoredSession as Rec\n"
+        "import package.records.StoredUser as Stored\n"
+        "from .records import StoredSession\n"
+        "from .records import StoredUser as StoredUser\n"
+        "from .other import Unrelated as Other\n"
+    )
+
+    assert list(aliased_imports(ast.parse(source), "planted.py")) == [
+        "planted.py:1 imports StoredSession as Rec",
+        "planted.py:2 imports StoredUser as Stored",
     ]
