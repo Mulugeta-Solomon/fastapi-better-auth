@@ -591,6 +591,20 @@ def test_every_host_a_fetching_row_can_use_cannot_leave_the_machine() -> None:
     assert can_leave == [], f"a fetching row can reach {can_leave}"
 
 
+def test_a_machine_without_the_address_family_cannot_listen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A kernel without IPv6 refuses the socket itself, before any bind. That reads as "cannot
+    listen", so the `::1` rows skip there instead of failing."""
+
+    def refuse(*_: object) -> socket.socket:
+        raise OSError("address family not supported by protocol")
+
+    monkeypatch.setattr(socket, "socket", refuse)
+
+    assert can_listen_on("::1") is False
+
+
 @pytest.mark.anyio
 async def test_the_lookup_stub_sees_a_direct_fetch_of_localhost(
     library: Library, lookups: Lookups
