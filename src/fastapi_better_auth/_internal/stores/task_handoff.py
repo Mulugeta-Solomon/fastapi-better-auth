@@ -73,8 +73,8 @@ class _Holder(Generic[T]):
 
     def __init__(self) -> None:
         self.outcome: _Outcome[T] | None = None
+        # False once the caller has left `run`: whatever is kept afterwards has no reader.
         self.waiting = True
-        """False once the caller has left `run`: whatever is kept afterwards has no reader."""
 
 
 async def _kept(call: Callable[[], Awaitable[T]], held: _Holder[T]) -> None:
