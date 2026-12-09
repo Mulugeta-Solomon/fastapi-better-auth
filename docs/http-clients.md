@@ -54,11 +54,16 @@ from the system's setting, so that host needs no `NO_PROXY` entry. Up to 0.8.1 a
 it too, and an `http` call reached the proxy in clear text. The rest of the environment still
 applies to a loopback origin as to any other.
 
-A client you pass in keeps its own routing. If it takes a proxy, a loopback
-`base_url` goes through that proxy unless `NO_PROXY` names the host exactly as `base_url` writes
-it: `localhost` does not cover `127.0.0.1`, and `httpx` does not match a range such as
-`127.0.0.0/8`. The one exception is `http://[::1]`: its entry is `::1`, without the brackets,
-because `httpx` refuses to build its client when `NO_PROXY` holds `[::1]`. Otherwise the key-set
-fetch and the `get-session` call go to the proxy in clear text. A proxy on another machine sends
-them to its own loopback address, where they fail or reach whatever listens there; a proxy on the
-same machine relays them and can read them.
+A client you pass in keeps its own routing, so a proxy it uses is used for a loopback `base_url`
+too, and the key-set fetch and the `get-session` call then go to that proxy in clear text. A
+proxy on another machine sends them to its own loopback address, where they fail or reach
+whatever listens there; a proxy on the same machine relays them and can read them. How to keep
+them direct depends on where the client got its proxy:
+
+- **From the environment.** Name the host in `NO_PROXY` as the library dials it: the host of
+  `base_url` without a trailing dot, and `::1` for every way of writing the IPv6 loopback
+  address. `localhost` does not cover `127.0.0.1`, and `httpx` does not match a range such as
+  `127.0.0.0/8`. Do not write `[::1]`: `httpx` refuses to build its client when `NO_PROXY` holds
+  it.
+- **From you (`proxy=`).** `NO_PROXY` is not read at all. Give the client a route of its own for
+  the host, for example `mounts={"all://127.0.0.1": None}`.

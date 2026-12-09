@@ -70,13 +70,16 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   the variables or from the system's setting, when the host is `localhost`, in `127.0.0.0/8` or
   `::1`. Up to 0.8.1 it did, and on an `http` origin it sent the JWKS fetch and Mode C's
   `get-session` call, which carries the caller's session credential, to the proxy in clear text.
-  An injected client keeps its own routing: if it takes a proxy, a loopback origin goes to
-  that proxy unless `NO_PROXY` names the host exactly as your `base_url` writes it (`localhost`
-  does not cover `127.0.0.1`; `httpx` does not match a range such as `127.0.0.0/8`; and the one
-  host not copied as written is `[::1]`, entered as `::1`, because `httpx` refuses to build its
-  client on the bracketed form). That proxy can read the credential, and it can answer in the
-  auth server's place. An `https` origin is tunnelled: the proxy relays the encrypted connection,
-  and the client still checks the server's certificate. An injected client built with
+  An injected client keeps its own routing: if it takes a proxy, a loopback origin goes to that
+  proxy too. A proxy the client took from the environment is skipped only for a host `NO_PROXY`
+  names as the library dials it: your `base_url`'s host without a trailing dot, and `::1` for
+  every way of writing the IPv6 loopback address (`localhost` does not cover `127.0.0.1`;
+  `httpx` does not match a range such as `127.0.0.0/8`; and `[::1]` in brackets makes `httpx`
+  refuse to build its client). A proxy you gave the client yourself (`proxy=`) is used whatever
+  `NO_PROXY` says; such a client needs a route of its own for the loopback host, for example
+  `mounts={"all://127.0.0.1": None}`. That proxy can read the credential, and it can answer in
+  the auth server's place. An `https` origin is tunnelled: the proxy relays the encrypted
+  connection, and the client still checks the server's certificate. An injected client built with
   `trust_env=False` takes a proxy from neither the variables nor the system setting.
 - **An upstream `Set-Cookie` is never stored or replayed** (the client's cookie jar is disabled on
   construction, for owned and injected clients alike). It matters most in Mode C, whose transport
