@@ -575,6 +575,13 @@ def user_from(
             # must too, or the two answer the same session differently (A3, D-160).
             unusable("user", "its banned field is not a boolean", subject)
             return None
+        # Read off the row: `_payload` has already made an unreadable moment `None`, which on a
+        # ban expiry would read as "no expiry recorded". Refused whatever `banned` says, as the
+        # document parser refuses it.
+        recorded = row.get(f"{USER_PREFIX}banExpires")
+        if recorded is not None and as_moment(recorded) is None:
+            unusable("user", "its banExpires is not a date", subject)
+            return None
         if "banned" in payload:
             # Normalize the raw 0/1 a SQLite/MySQL column answers to a bool, so both stores put
             # the same value on the payload they hand `parse_user`.

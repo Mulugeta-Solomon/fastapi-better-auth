@@ -57,7 +57,11 @@ def parse_session_document(document: Mapping[str, Any], subject: str) -> StoredS
             return None
         payload = cast("Mapping[str, Any]", session)
         user = parse_stored_user(cast("Mapping[str, Any]", stored_user), subject)
-        expires_at = as_moment(payload.get("expiresAt"))
+        recorded = payload.get("expiresAt")
+        expires_at = as_moment(recorded)
+        if recorded is not None and expires_at is None and user is not None:
+            unusable(SESSION_KEY, "its expiresAt is not a date", subject)
+            return None
         user_id = as_text(payload.get("userId"))
         stored_token = as_text(payload.get("token"))
         if expires_at is None or user_id is None or stored_token is None or user is None:
