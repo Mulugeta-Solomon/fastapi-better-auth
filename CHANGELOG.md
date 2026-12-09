@@ -13,21 +13,20 @@ notes". The full release notes for each version are on the
 ### Security
 
 - **A failure inside the constructor of an object built from a credential left the constructor's
-  frames, and what they held, on the error.** From 0.1.0 in bearer mode, 0.2.0 in cookie mode and
-  0.3.0 in remote mode, to 0.9.0, the library's own frames dropped a
-  credential before an error left them, but the frames of the objects it built from one could
-  not: a stored session or user record, the parsed cookie, the matched cookie pairs, the verified
-  `Session`. When something failed inside one of those constructors, which takes the process
-  running out of memory at that moment, or a stored moment as the next entry describes, the
-  constructor's frames rode on the error with what they had been handed: the session token, the
-  cookie's signature, the stored row and the user. The dispatcher logs such an error with its
-  traceback, and a direct call to a shipped store, `RemoteVerifier.prepare()`, `probe()` or
-  `BetterAuth.startup()` raises it to your code, so a log handler or an error reporter that reads
-  the frame locals of that traceback could read them there. Each place that builds one now raises
-  the constructor's own error, the same object with its class, message and chained errors, from
-  its own frame, with the constructor's frames gone and nothing built on the way. A traceback
-  from these places no longer shows the lines inside the constructor. A user model's own
-  validator still fails as before, its frames included.
+  frames, and what they held, on the error.** In 0.9.0 and earlier (bearer mode from 0.1.0, cookie
+  mode from 0.2.0, remote mode from 0.3.0), the objects the library builds from a credential have
+  constructors whose frames cannot drop what they were handed: a stored session or user record,
+  the parsed cookie, the matched cookie pairs, the verified `Session`. When something failed
+  inside one of those constructors, which takes the process running out of memory at that moment,
+  or a stored moment as the next entry describes, the constructor's frames rode on the error with
+  what they had been handed: the session token, the cookie's signature, the stored row and the
+  user. The dispatcher logs such an error with its traceback, and a direct call to a shipped
+  store, `RemoteVerifier.prepare()`, `probe()` or `BetterAuth.startup()` raises it to your code,
+  so a log handler or an error reporter that reads the frame locals of that traceback could read
+  them there. Each place that builds one now raises the constructor's own error from its own
+  frame: the same object, so its class and message are unchanged, with the constructor's frames
+  gone. A traceback from these places no longer shows the lines inside the constructor. A user
+  model's own validator still fails as before, its frames included.
 - **A stored moment whose time zone gives no UTC offset is unreadable, and refused.** From 0.2.0
   to 0.9.0 the shipped stores accepted a stored `expiresAt` or `banExpires` with any time zone
   attached, while the session and user records refuse one whose time zone gives no offset. A
@@ -35,12 +34,17 @@ notes". The full release notes for each version are on the
   lookup, with the stored row, token included, in its frames. No driver is known to return one.
   The stores and the records now ask one question, and a value whose time zone answers no offset,
   raises when asked, or answers something that is no offset is unreadable: never read as UTC, as a
-  value with no time zone is. A `banExpires` of that kind refuses the user whatever `banned` says.
+  value with no time zone is. On the SQL stores a `banExpires` that is present and cannot be read
+  as a moment, one of that kind or any other, refuses the user whatever `banned` says, as the Redis
+  store and remote mode already did. On the SQL stores a `createdAt` or `updatedAt` with such a
+  time zone is now `None` in the payload your user model and `Session.raw` see, with no warning;
+  a user model that requires the field fails validation.
   A `StoredSession` or `StoredUser` your own store builds raises its `ValueError` for each of these
   now, where it did before only for a time zone answering no offset.
   What changes for an operator: on the SQL stores such a row was an `AuthServiceUnavailable` (the
   `503` under the `503` opt-in) with one `WARNING` until a lookup completed; it is now a miss, the
-  `401` a missing session gets, with a `WARNING` naming the field on every request. In Redis and
+  `401` a missing session gets, with a `WARNING` naming the field on every request (for a
+  `banExpires` on a session lookup, two lines: the user's, then the session's own). In Redis and
   remote mode an `expiresAt` that is not a date now says so in its `WARNING` ("its expiresAt is
   not a date") instead of "a value it must carry is missing or unreadable".
 
