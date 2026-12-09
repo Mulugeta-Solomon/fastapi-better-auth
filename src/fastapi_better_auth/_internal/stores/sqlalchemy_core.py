@@ -492,6 +492,7 @@ def bound_user_id(plan: Plan, user_id: str) -> str | int | uuid.UUID | None:
 
 def session_from(rows: Sequence[Mapping[str, Any]], plan: Plan, token: str) -> StoredSession | None:
     """Build a record from the joined row, or answer a miss and say why in the log."""
+    failure: BaseException | None = None
     try:
         row = _only(rows, "session", token)
         if row is None:
@@ -521,15 +522,20 @@ def session_from(rows: Sequence[Mapping[str, Any]], plan: Plan, token: str) -> S
                 "session", "it names a different session than the token it was found under", token
             )
             return None
-        return StoredSession(
-            token=stored_token,
-            user_id=user_id,
-            expires_at=expires_at,
-            payload=payload,
-            user=user,
-            impersonated_by=as_text(payload.get("impersonatedBy")),
-            id=session_id,
-        )
+        try:
+            return StoredSession(
+                token=stored_token,
+                user_id=user_id,
+                expires_at=expires_at,
+                payload=payload,
+                user=user,
+                impersonated_by=as_text(payload.get("impersonatedBy")),
+                id=session_id,
+            )
+        except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
+            failure = exc
+        failure.__traceback__ = None  # as `parse_signed_value`: the constructor's frames go
+        raise failure
     finally:
         # A warning a broken log filter raised propagates through here (`diagnostics.unusable`):
         # the token, the rows and the session read from them all carry it, and `user` is the
@@ -539,6 +545,7 @@ def session_from(rows: Sequence[Mapping[str, Any]], plan: Plan, token: str) -> S
         payload = {}
         token = ""
         stored_token = user = None
+        failure = None
 
 
 def user_from(
@@ -548,6 +555,7 @@ def user_from(
     *,
     check_identity: bool = False,
 ) -> StoredUser | None:
+    failure: BaseException | None = None
     try:
         row = _only(rows, "user", subject)
         if row is None:
@@ -575,16 +583,28 @@ def user_from(
             # must too, or the two answer the same session differently (A3, D-160).
             unusable("user", "its banned field is not a boolean", subject)
             return None
+        # Read off the row: `_payload` has already made an unreadable moment `None`, which on a
+        # ban expiry would read as "no expiry recorded". Refused whatever `banned` says, as the
+        # document parser refuses it.
+        recorded = row.get(f"{USER_PREFIX}banExpires")
+        if recorded is not None and as_moment(recorded) is None:
+            unusable("user", "its banExpires is not a date", subject)
+            return None
         if "banned" in payload:
             # Normalize the raw 0/1 a SQLite/MySQL column answers to a bool, so both stores put
             # the same value on the payload they hand `parse_user`.
             payload["banned"] = banned
-        return StoredUser(
-            id=identifier,
-            payload=payload,
-            banned=banned,
-            ban_expires=as_moment(payload.get("banExpires")),
-        )
+        try:
+            return StoredUser(
+                id=identifier,
+                payload=payload,
+                banned=banned,
+                ban_expires=as_moment(payload.get("banExpires")),
+            )
+        except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
+            failure = exc
+        failure.__traceback__ = None  # as `parse_signed_value`: the constructor's frames go
+        raise failure
     finally:
         # As `session_from`: on the session path `subject` is the token, and the joined row
         # carries it in the session's columns. `payload` is the user's own data; rebound, never
@@ -593,6 +613,8 @@ def user_from(
         row = None
         subject = ""
         payload = {}
+        recorded = None
+        failure = None
 
 
 def _only(rows: Sequence[Mapping[str, Any]], kind: str, subject: str) -> Mapping[str, Any] | None:

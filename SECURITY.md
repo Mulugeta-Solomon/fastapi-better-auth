@@ -217,7 +217,7 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   runner's frames on that cancellation hold none of it. What stays is the user's id and
   the ban: whether and until when the user is banned and, when an unexpected error leaves a
   shipped store's parser, the `banned` and `banExpires` values as they were stored, readable or
-  not. Six things are
+  not. Seven things are
   outside this. The request carries the credential, and every frame that was handed it still
   holds it, the framework's and this library's alike, on a traceback and on the call stack; the
   library cannot scrub it. While that exception is being logged, a dispatcher frame further up
@@ -239,7 +239,14 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   your own `Verifier`, `SessionStore`, `CsrfPolicy` or `Transport`, the frames you own are yours
   to scrub the same way — the library cannot reach into them; and a `Transport` that answers
   outside its declared types (a header value that is not a string, say) makes the library raise
-  before it has dropped that answer, which the logged traceback then holds.
+  before it has dropped that answer, which the logged traceback then holds. Last, a
+  `StoredSession`, `StoredUser` or `TransportResponse` that your own store or transport builds
+  raises from its constructor when a value is wrong or memory runs out, and that error carries
+  the constructor's frames, which hold every value you passed: the token, the row, the user, the
+  upstream answer. Where the library builds a record itself, it takes those frames off the error;
+  where you build one, do the same before the error leaves your code or reaches a reporter that
+  captures frame locals: catch it, set its `__traceback__` to `None` outside the `except`, and
+  raise the same object again.
 
 ## Deployment hazards this library cannot fix
 

@@ -33,8 +33,28 @@ def freeze(payload: Mapping[str, Any]) -> Mapping[str, Any]:
     return MappingProxyType(dict(payload))
 
 
+def has_usable_offset(value: datetime) -> bool:
+    """Whether `value` names an instant: a `tzinfo`, and an offset that zone actually answers.
+
+    A `tzinfo` is not an offset. Its `utcoffset()` may answer `None`, raise (the base class
+    raises `NotImplementedError`), or answer something that is no offset at all, which
+    `datetime.utcoffset()` refuses with an error of its own. Every one of those is no offset,
+    and the one predicate the stores' reader and the records' check share. Running out of
+    memory is a fault, not an answer, and propagates.
+    """
+    if value.tzinfo is None:
+        return False
+    try:
+        return value.utcoffset() is not None
+    except MemoryError:
+        raise
+    except Exception:  # noqa: BLE001 - a zone that cannot answer has no offset; the caller refuses
+        return False
+
+
 def require_aware(name: str, value: datetime) -> datetime:
-    if value.tzinfo is None or value.tzinfo.utcoffset(value) is None:
+    # Raised outside `has_usable_offset`'s handler, so a `utcoffset()` that raised is not chained.
+    if not has_usable_offset(value):
         raise ValueError(NAIVE.format(name=name))
     return value
 

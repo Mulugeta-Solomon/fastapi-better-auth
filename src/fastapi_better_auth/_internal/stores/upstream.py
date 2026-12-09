@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from .records import has_usable_offset
+
 UTC_SUFFIXES = ("Z", "z")
 
 
@@ -22,9 +24,12 @@ def as_moment(value: Any) -> datetime | None:
     always a trailing `Z`, always three fractional digits. `fromisoformat` did not accept that
     `Z` before Python 3.11, so the suffix is rewritten before parsing rather than left to the
     interpreter to disagree about across the supported matrix.
+
+    A value with a `tzinfo` that answers no offset is neither: it is unreadable, and `None`.
+    Reading it as UTC, as a naive one is read, would let a refused session through.
     """
     if isinstance(value, datetime):
-        return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+        return _instant(value)
     if not isinstance(value, str) or not value:
         return None
     candidate = f"{value[:-1]}+00:00" if value.endswith(UTC_SUFFIXES) else value
@@ -32,7 +37,13 @@ def as_moment(value: Any) -> datetime | None:
         parsed = datetime.fromisoformat(candidate)
     except ValueError:
         return None
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+    return _instant(parsed)
+
+
+def _instant(value: datetime) -> datetime | None:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value if has_usable_offset(value) else None
 
 
 def as_text(value: Any) -> str | None:

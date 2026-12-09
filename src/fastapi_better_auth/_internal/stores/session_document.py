@@ -49,6 +49,7 @@ def parse_session_document(document: Mapping[str, Any], subject: str) -> StoredS
     Returns:
         The record, or `None` for any shape this reader cannot promote.
     """
+    failure: BaseException | None = None
     try:
         session = document.get(SESSION_KEY)
         stored_user = document.get(USER_KEY)
@@ -57,28 +58,38 @@ def parse_session_document(document: Mapping[str, Any], subject: str) -> StoredS
             return None
         payload = cast("Mapping[str, Any]", session)
         user = parse_stored_user(cast("Mapping[str, Any]", stored_user), subject)
-        expires_at = as_moment(payload.get("expiresAt"))
+        recorded = payload.get("expiresAt")
+        expires_at = as_moment(recorded)
+        if recorded is not None and expires_at is None and user is not None:
+            unusable(SESSION_KEY, "its expiresAt is not a date", subject)
+            return None
         user_id = as_text(payload.get("userId"))
         stored_token = as_text(payload.get("token"))
         if expires_at is None or user_id is None or stored_token is None or user is None:
             unusable(SESSION_KEY, "a value it must carry is missing or unreadable", subject)
             return None
-        return StoredSession(
-            token=stored_token,
-            user_id=user_id,
-            expires_at=expires_at,
-            payload=payload,
-            user=user,
-            impersonated_by=as_text(payload.get("impersonatedBy")),
-            id=as_text(payload.get("id")),
-        )
+        try:
+            return StoredSession(
+                token=stored_token,
+                user_id=user_id,
+                expires_at=expires_at,
+                payload=payload,
+                user=user,
+                impersonated_by=as_text(payload.get("impersonatedBy")),
+                id=as_text(payload.get("id")),
+            )
+        except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
+            failure = exc
+        failure.__traceback__ = None  # as `parse_signed_value`: the constructor's frames go
+        raise failure
     finally:
         # A warning a broken log filter raised propagates through here (`unusable`): the
         # document and the session in it carry the token, and a store key `subject` is built
         # from it. The user half, raw and promoted, is the user's personal data.
         document = payload = {}
-        session = stored_token = stored_user = user = None
+        session = stored_token = stored_user = user = recorded = None
         subject = ""
+        failure = None
 
 
 def parse_stored_user(payload: Mapping[str, Any], subject: str) -> StoredUser | None:
@@ -97,6 +108,7 @@ def parse_stored_user(payload: Mapping[str, Any], subject: str) -> StoredUser | 
     Returns:
         The stored user, or `None`.
     """
+    failure: BaseException | None = None
     try:
         identifier = as_text(payload.get("id"))
         if identifier is None:
@@ -111,11 +123,18 @@ def parse_stored_user(payload: Mapping[str, Any], subject: str) -> StoredUser | 
         if recorded is not None and ban_expires is None:
             unusable(USER_KEY, "its banExpires is not a date", subject)
             return None
-        return StoredUser(
-            id=identifier, payload=payload, banned=as_flag(banned), ban_expires=ban_expires
-        )
+        try:
+            return StoredUser(
+                id=identifier, payload=payload, banned=as_flag(banned), ban_expires=ban_expires
+            )
+        except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
+            failure = exc
+        failure.__traceback__ = None  # as `parse_signed_value`: the constructor's frames go
+        raise failure
     finally:
         # As `parse_session_document`; `payload` is the user's own data. Rebound, never cleared:
         # the record built from it keeps its own copy.
         subject = ""
         payload = {}
+        recorded = None
+        failure = None

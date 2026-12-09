@@ -430,16 +430,22 @@ def _session(claims: Mapping[str, Any], user_model: type[UserModelT]) -> Session
     # raises, this frame no longer holds the claims, and neither do theirs.
     raw = claims
     del claims
+    failure: BaseException | None = None
     try:
         identified = _identified(raw)
-        return Session(
-            user=parse_user(user_model, identified),
-            expires_at=_expiry(raw),
-            token=None,
-            raw=raw,
-        )
+        # Both outside the guard, in their old order: each fails as it did, frames and all.
+        parsed = parse_user(user_model, identified)
+        expires_at = _expiry(raw)
+        try:
+            return Session(user=parsed, expires_at=expires_at, token=None, raw=raw)
+        except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
+            failure = exc
+        failure.__traceback__ = None  # as `parse_signed_value`: the constructor's frames go
+        raise failure
     finally:
         identified = raw = {}
+        parsed = None
+        failure = None
 
 
 def _expiry(claims: Mapping[str, Any]) -> datetime:
