@@ -75,6 +75,13 @@ class WrongOffset(tzinfo):
         return "+00:00"
 
 
+class OutOfMemory(tzinfo):
+    """A `tzinfo` whose `utcoffset()` runs out of memory: a fault, not a zone with no offset."""
+
+    def utcoffset(self, dt: datetime | None) -> timedelta | None:
+        raise MemoryError
+
+
 def zone_of(kind: str) -> tzinfo:
     if kind == "returns None":
         return NoOffset()
@@ -117,6 +124,14 @@ class TestTheMomentCheck:
     def test_as_moment_refuses_an_offset_that_is_not_a_timedelta(self) -> None:
         """The predicate is `datetime.utcoffset()`, which checks the answer's type and range."""
         assert as_moment(EXPIRES_AT.replace(tzinfo=WrongOffset())) is None
+
+    def test_a_memory_failure_inside_utcoffset_is_not_read_as_no_offset(self) -> None:
+        """Propagated, not turned into "unreadable": a store would answer a miss and warn about
+        a value, and a custom store's record would be refused as naive, for what is a fault."""
+        with pytest.raises(MemoryError):
+            as_moment(EXPIRES_AT.replace(tzinfo=OutOfMemory()))
+        with pytest.raises(MemoryError):
+            require_aware("expires_at", EXPIRES_AT.replace(tzinfo=OutOfMemory()))
 
     def test_as_moment_still_reads_a_naive_value_as_utc(self) -> None:
         naive = EXPIRES_AT.replace(tzinfo=None)

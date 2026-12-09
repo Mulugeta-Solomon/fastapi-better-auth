@@ -39,12 +39,15 @@ def has_usable_offset(value: datetime) -> bool:
     A `tzinfo` is not an offset. Its `utcoffset()` may answer `None`, raise (the base class
     raises `NotImplementedError`), or answer something that is no offset at all, which
     `datetime.utcoffset()` refuses with an error of its own. Every one of those is no offset,
-    and the one predicate the stores' reader and the records' check share.
+    and the one predicate the stores' reader and the records' check share. Running out of
+    memory is a fault, not an answer, and propagates.
     """
     if value.tzinfo is None:
         return False
     try:
         return value.utcoffset() is not None
+    except MemoryError:
+        raise
     except Exception:  # noqa: BLE001 - a zone that cannot answer has no offset; the caller refuses
         return False
 
