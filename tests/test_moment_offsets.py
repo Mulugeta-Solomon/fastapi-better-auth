@@ -5,7 +5,7 @@ returns `None`, or raises (the base `tzinfo` raises `NotImplementedError`). The 
 read moments with `as_moment`, and the records check them with `require_aware`; when the two
 disagreed, such a value passed the store's check and made the record's constructor raise, so a
 lookup that should have been a miss ended in an exception carrying the stored row. Both now ask
-one question - does this moment have a usable offset - and the stores answer a miss with one
+one question - does this moment have a usable offset - and the stores answer a miss with a
 WARNING naming the field.
 
 No real driver is known to hand back such a value. The SQL rows fake it where a driver's value
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 import pathlib
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any, cast
 
@@ -35,12 +35,14 @@ from fastapi_better_auth import (
     SyncStoreAdapter,
 )
 from fastapi_better_auth._internal.stores.records import require_aware
+from fastapi_better_auth._internal.stores.revocation import Verdict, created_ms, judge
 from fastapi_better_auth._internal.stores.session_document import parse_session_document
 from fastapi_better_auth._internal.stores.upstream import as_moment
 from tests.refusal_frames import COOKIE_NAME, SECRET, refused, request, signed
 from tests.stores import (
     EXPIRES_AT,
     FLAVOURS,
+    NOW,
     SESSION_ROW,
     TOKEN,
     USER_ID,
@@ -161,6 +163,58 @@ class TestTheMomentCheck:
             StoredUser(id=USER_ID, payload={}, ban_expires=in_zone(BAN_UNTIL, kind))
 
 
+# ---------------------------------------------------------------- the revocation comparison
+
+NO_USABLE_OFFSET = (*ZONES, "wrong type")
+NOW_MS = int(NOW.timestamp()) * 1000
+WATERMARK_AFTER_NOW = str(NOW_MS + 60_000).encode("ascii")
+WATERMARK_BEFORE_NOW = str(NOW_MS - 60_000).encode("ascii")
+
+
+def zone_for(kind: str) -> tzinfo:
+    return WrongOffset() if kind == "wrong type" else zone_of(kind)
+
+
+class TestTheRevocationComparison:
+    """`created_ms` reads a session's `createdAt` for the watermark comparison; a moment whose zone
+    gives no offset is unreadable there too, and a revocation this library cannot read against is
+    refused, not skipped."""
+
+    def test_a_readable_created_at_is_its_epoch_milliseconds(self) -> None:
+        assert created_ms(NOW) == NOW_MS
+
+    @pytest.mark.parametrize("kind", NO_USABLE_OFFSET)
+    def test_created_ms_is_none_for_a_zone_that_answers_no_offset(self, kind: str) -> None:
+        assert created_ms(NOW.replace(tzinfo=zone_for(kind))) is None
+
+    @pytest.mark.parametrize("kind", NO_USABLE_OFFSET)
+    def test_a_user_with_a_watermark_is_refused_for_a_created_at_with_no_offset(
+        self, kind: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        session = {"createdAt": NOW.replace(tzinfo=zone_for(kind))}
+
+        with caplog.at_level(logging.WARNING, logger=LIBRARY_LOGGER):
+            verdict = judge(WATERMARK_AFTER_NOW, session, "subject")
+
+        assert verdict is Verdict.UNREADABLE
+        assert messages(caplog) == [
+            unusable(
+                "session",
+                "its user has a revocation watermark and its createdAt is missing or unreadable",
+            )
+        ]
+
+    @pytest.mark.parametrize(
+        ("watermark", "verdict"),
+        [(WATERMARK_AFTER_NOW, Verdict.REVOKED), (WATERMARK_BEFORE_NOW, Verdict.STANDING)],
+    )
+    def test_a_readable_created_at_is_still_compared(
+        self, watermark: bytes, verdict: Verdict
+    ) -> None:
+        """The control: the same call with a zone that answers an offset decides as it did."""
+        assert judge(watermark, {"createdAt": NOW}, "subject") is verdict
+
+
 # ---------------------------------------------------------------- the document parser
 
 
@@ -178,7 +232,7 @@ class TestTheDocumentParser:
     @pytest.mark.parametrize("banned", BANNED)
     @pytest.mark.parametrize("kind", ZONES)
     @pytest.mark.parametrize("field", FIELDS)
-    def test_a_moment_with_no_offset_is_a_miss_with_one_warning_naming_it(
+    def test_a_moment_with_no_offset_is_a_miss_and_logs_the_lines_that_name_it(
         self, field: str, kind: str, banned: bool | None, caplog: pytest.LogCaptureFixture
     ) -> None:
         with caplog.at_level(logging.WARNING, logger=LIBRARY_LOGGER):
@@ -298,6 +352,24 @@ def rows(banned: bool | None) -> dict[str, Any]:
     }
 
 
+STAMPS: dict[tuple[str, str], datetime] = {
+    ("session", "createdAt"): datetime(2026, 8, 1, 1, 0, tzinfo=timezone.utc),
+    ("session", "updatedAt"): datetime(2026, 8, 2, 2, 0, tzinfo=timezone.utc),
+    ("user", "createdAt"): datetime(2026, 8, 3, 3, 0, tzinfo=timezone.utc),
+    ("user", "updatedAt"): datetime(2026, 8, 4, 4, 0, tzinfo=timezone.utc),
+}
+"""One instant for each `createdAt` and `updatedAt` on the two rows, so a row fakes one of them
+(`FakedDriver` answers by instant) and a wrong key shows."""
+FAKED: dict[str, list[tuple[str, str]]] = {
+    **{f"{table} {key}": [(table, key)] for table, key in STAMPS},
+    "all four": list(STAMPS),
+}
+
+
+def stamped(row: Mapping[str, Any], table: str) -> dict[str, Any]:
+    return {**row, "createdAt": STAMPS[table, "createdAt"], "updatedAt": STAMPS[table, "updatedAt"]}
+
+
 def verifier_over(store: Store) -> CookieVerifier:
     return CookieVerifier(
         secret=SECRET,
@@ -341,7 +413,7 @@ class TestTheSqlStores:
     @pytest.mark.parametrize("banned", BANNED)
     @pytest.mark.parametrize("kind", ZONES)
     @pytest.mark.parametrize("field", FIELDS)
-    async def test_a_lookup_by_token_is_a_miss_with_one_warning_naming_the_field(
+    async def test_a_lookup_by_token_is_a_miss_and_logs_the_lines_for_the_field(
         self,
         seeded: Seed,
         driver: FakedDriver,
@@ -408,7 +480,10 @@ class TestTheSqlStores:
 
         assert type(baseline) is SessionRevoked
         assert type(refusal) is SessionRevoked
-        assert getattr(refusal, "reason", None) == getattr(baseline, "reason", None)
+        baseline_reason = getattr(baseline, "reason", None)
+        assert isinstance(baseline_reason, str)
+        assert baseline_reason != "", "the baseline carries no reason to compare"
+        assert getattr(refusal, "reason", None) == baseline_reason
 
     @pytest.mark.anyio
     @pytest.mark.parametrize("banned", BANNED)
@@ -424,6 +499,56 @@ class TestTheSqlStores:
         assert found.user is not None
         assert found.user.banned is banned
         assert found.user.ban_expires == BAN_UNTIL
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("kind", ZONES)
+    @pytest.mark.parametrize("faked", list(FAKED))
+    async def test_a_created_or_updated_moment_with_no_offset_is_none_in_the_payload(
+        self,
+        seeded: Seed,
+        driver: FakedDriver,
+        faked: str,
+        kind: str,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Not a miss and not a warning: the key reaches the payload as `None`, and each other
+        stamp, on either row, reaches it as it was seeded."""
+        store = seeded(
+            sessions=(stamped(SESSION_ROW, "session"),), users=(stamped(USER_ROW, "user"),)
+        )
+        unreadable = FAKED[faked]
+        for which in unreadable:
+            driver.answer(STAMPS[which], kind)
+
+        with caplog.at_level(logging.WARNING, logger=LIBRARY_LOGGER):
+            found = await store.fetch_session_by_token(TOKEN)
+
+        assert found is not None
+        assert found.user is not None
+        payloads = {"session": found.payload, "user": found.user.payload}
+        for which, moment in STAMPS.items():
+            table, key = which
+            assert payloads[table][key] == (None if which in unreadable else moment), which
+        assert messages(caplog) == []
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("kind", ZONES)
+    async def test_a_lookup_by_id_gives_the_same_none_for_the_user_row(
+        self, seeded: Seed, driver: FakedDriver, kind: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        store = seeded(
+            sessions=(stamped(SESSION_ROW, "session"),), users=(stamped(USER_ROW, "user"),)
+        )
+        driver.answer(STAMPS["user", "createdAt"], kind)
+        driver.answer(STAMPS["user", "updatedAt"], kind)
+
+        with caplog.at_level(logging.WARNING, logger=LIBRARY_LOGGER):
+            found = await store.fetch_user_by_id(USER_ID)
+
+        assert found is not None
+        assert found.payload["createdAt"] is None
+        assert found.payload["updatedAt"] is None
+        assert messages(caplog) == []
 
     @pytest.mark.anyio
     async def test_a_schema_without_the_admin_columns_reads_as_it_did(
