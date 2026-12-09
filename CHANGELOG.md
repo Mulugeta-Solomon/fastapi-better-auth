@@ -69,8 +69,8 @@ notes". The full release notes for each version are on the
   an `http` origin, the only kind `http` is accepted for, the key-set fetch and Mode C's
   `get-session` call, session credential included, reached the proxy in clear text, and the proxy
   could answer in the auth server's place. The default client now reaches `localhost`,
-  `127.0.0.0/8` and `[::1]` directly and takes no proxy for them. A client you pass in is not
-  changed.
+  `127.0.0.0/8` and `[::1]` directly and takes no proxy for them. A client you pass in keeps
+  its own routing.
 
 ### Documentation
 

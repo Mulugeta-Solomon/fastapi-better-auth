@@ -70,7 +70,7 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   the variables or from the system's setting, when the host is `localhost`, in `127.0.0.0/8` or
   `::1`. Up to 0.8.1 it did, and on an `http` origin it sent the JWKS fetch and Mode C's
   `get-session` call, which carries the caller's session credential, to the proxy in clear text.
-  An injected client is left as you built it: if it takes a proxy, a loopback origin goes to
+  An injected client keeps its own routing: if it takes a proxy, a loopback origin goes to
   that proxy unless `NO_PROXY` names the host exactly as your `base_url` writes it (`localhost`
   does not cover `127.0.0.1`; `httpx` does not match a range such as `127.0.0.0/8`; and the one
   host not copied as written is `[::1]`, entered as `::1`, because `httpx` refuses to build its

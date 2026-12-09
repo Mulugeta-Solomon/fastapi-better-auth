@@ -54,7 +54,7 @@ from the system's setting, so that host needs no `NO_PROXY` entry. Up to 0.8.1 a
 it too, and an `http` call reached the proxy in clear text. The rest of the environment still
 applies to a loopback origin as to any other.
 
-A client you pass in is not changed: it keeps its own routing. If it takes a proxy, a loopback
+A client you pass in keeps its own routing. If it takes a proxy, a loopback
 `base_url` goes through that proxy unless `NO_PROXY` names the host exactly as `base_url` writes
 it: `localhost` does not cover `127.0.0.1`, and `httpx` does not match a range such as
 `127.0.0.0/8`. The one exception is `http://[::1]`: its entry is `::1`, without the brackets,
