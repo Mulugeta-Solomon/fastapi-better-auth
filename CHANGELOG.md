@@ -53,6 +53,14 @@ notes". The full release notes for each version are on the
   driver error's text can hold the bound parameters, the session token among them. The caller
   now receives its own error with nothing built on the way, and the error of a call whose
   caller has left is dropped unreported.
+- **The task that runs `SqlAlchemySessionStore`'s database call ends with nothing.** From 0.7.0
+  to 0.8.1 the task ended with the call's outcome as its result: the rows read, or the database
+  error. asyncio shows a finished task's result, cut to its first and last few characters, in
+  the task's `repr`, and with asyncio's debug mode on it logs that `repr` when the task's last
+  step is slow. So the tail of the rows, or of a driver error's text, could reach the `asyncio`
+  log: about ten characters, which can be part of a session token or of a user's column. The
+  task's result is now `None`. The outcome waits in a holder that only the waiting caller
+  reads, and nothing is kept for a caller that has left.
 - **The user an answer describes stayed in library frames when the answer was refused.** An
   email and a name are personal data, not a credential, and `SECURITY.md` listed them as not
   scrubbed: on a refusal's traceback (a banned user's, a user model that rejects the payload, a

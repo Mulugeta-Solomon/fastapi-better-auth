@@ -2,9 +2,10 @@
 
 `TaskHandoff.run` awaits a store's database call on a task of its own. A caller cancelled as the
 call completes, or one whose call is cancelled once and completes anyway, leaves `run` through a
-`CancelledError` whose traceback holds `run`'s frame; the task is then done, and its result is the
-rows: the session token and the user's columns among them. The walk reads a finished task's
-result (`tests/refusal_frames.py`), so each row here finds it wherever a library frame keeps it.
+`CancelledError` whose traceback holds `run`'s frame; the task is then done, and the rows wait for
+the caller in `run`'s holder: the session token and the user's columns among them. The walk reads
+a finished task's result and every slot (`tests/refusal_frames.py`), so each row here finds them
+wherever a library frame keeps them.
 
 The cancellation is delivered from inside the call itself, never by a timer: the call cancels its
 caller and returns in the same step, or waits for a cancellation it then swallows. Every row runs
@@ -55,7 +56,7 @@ from sqlalchemy import Engine
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from fastapi_better_auth import AuthServiceUnavailable, SqlAlchemySessionStore, SyncStoreAdapter
-from fastapi_better_auth._internal.stores import sqlalchemy_store, thread_handoff
+from fastapi_better_auth._internal.stores import sqlalchemy_store, task_handoff, thread_handoff
 from fastapi_better_auth._internal.stores.task_handoff import TaskHandoff
 from fastapi_better_auth._internal.stores.thread_handoff import run_in_worker
 from tests.deadlines import (
@@ -166,6 +167,19 @@ class TestRun:
     def test_every_needle_is_in_the_rows(self) -> None:
         assert all(reaches(ROWS, needle) for needle in NEEDLES)
 
+    def test_a_holder_of_the_rows_is_reached_through_its_slots_and_an_empty_one_is_not(
+        self,
+    ) -> None:
+        """The control for the rows below that find nothing: the walk goes from a kept holder
+        through its outcome to the rows, and finds nothing in the same holder once it is empty."""
+        full = task_handoff._Holder[object]()  # pyright: ignore[reportPrivateUsage]
+        full.outcome = task_handoff._Returned(ROWS)  # pyright: ignore[reportPrivateUsage]
+        empty = task_handoff._Holder[object]()  # pyright: ignore[reportPrivateUsage]
+        empty.outcome = None
+
+        assert [reaches([full], needle) for needle in NEEDLES] == [True] * len(NEEDLES)
+        assert [reaches([empty], needle) for needle in NEEDLES] == [False] * len(NEEDLES)
+
     @pytest.mark.anyio
     async def test_a_caller_cancelled_as_its_call_completes_holds_no_row(self) -> None:
         handoff = TaskHandoff(wind_down=LONG)
@@ -188,8 +202,9 @@ class TestRun:
     @pytest.mark.anyio
     async def test_a_call_that_swallows_its_one_cancellation_leaves_no_row_held(self) -> None:
         """Cancelled once, the call returns its rows anyway. Once it has ended, neither a frame
-        of the caller's cancellation nor the hand-off reaches them; the task itself, kept here as
-        the positive control, still does."""
+        of the caller's cancellation, nor the hand-off, nor the task itself, kept from inside the
+        call, reaches them: the task ends with nothing (`test_every_needle_is_in_the_rows` is the
+        walk's own control)."""
         handoff = TaskHandoff(wind_down=LONG)
         swallows = Swallows()
         kept: list[asyncio.Task[Any] | None] = []
@@ -208,7 +223,7 @@ class TestRun:
         assert handoff.winding_down == 0
         assert holders(error) == CLEAN
         assert [reaches(handoff, needle) for needle in NEEDLES] == [False] * len(NEEDLES)
-        assert [reaches(kept, needle) for needle in NEEDLES] == [True] * len(NEEDLES)
+        assert [reaches(kept, needle) for needle in NEEDLES] == [False] * len(NEEDLES)
 
     @pytest.mark.anyio
     async def test_a_call_s_error_is_raised_and_nothing_else_keeps_it(self) -> None:
@@ -312,10 +327,10 @@ class TestSqlAlchemyStore:
     async def test_a_call_that_swallows_its_one_cancellation_leaves_no_row_held(
         self, store: SqlAlchemySessionStore, monkeypatch: pytest.MonkeyPatch, lookup: str
     ) -> None:
-        """The hand-off is read directly: through the store, the rows would sit one level past
-        the walk's depth limit (counted: store, hand-off, registry, task, outcome, rows, row,
-        value), so a check on the store could not fail. The task, kept from inside
-        the call, is the positive control."""
+        """The hand-off is read directly, one level nearer than through the store, so whatever
+        it still holds is walked within the depth limit. The task, kept from inside the call,
+        reaches the rows neither: it ends with nothing
+        (`test_the_seed_answers_with_the_user_needles` is the walk's own control)."""
         swallows = Swallows()
         kept: list[asyncio.Task[Any] | None] = []
 
@@ -333,7 +348,7 @@ class TestSqlAlchemyStore:
         assert {LOOKUP_FRAMES[lookup], "task_handoff.py:run"} <= set(library_frames(error))
         assert holders(error) == CLEAN
         assert [reaches(handoff_of(store), needle) for needle in user] == [False, False]
-        assert [reaches(kept, needle) for needle in user] == [True, True]
+        assert [reaches(kept, needle) for needle in user] == [False, False]
 
 
 # ---------------------------------------------------------------- `SyncStoreAdapter`
