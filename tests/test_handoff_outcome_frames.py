@@ -2,9 +2,10 @@
 
 `TaskHandoff.run` awaits a store's database call on a task of its own. A caller cancelled as the
 call completes, or one whose call is cancelled once and completes anyway, leaves `run` through a
-`CancelledError` whose traceback holds `run`'s frame; the task is then done, and its result is the
-rows: the session token and the user's columns among them. The walk reads a finished task's
-result (`tests/refusal_frames.py`), so each row here finds it wherever a library frame keeps it.
+`CancelledError` whose traceback holds `run`'s frame; the task is then done, and the rows wait for
+the caller in `run`'s holder: the session token and the user's columns among them. The walk reads
+a finished task's result and every slot (`tests/refusal_frames.py`), so each row here finds them
+wherever a library frame keeps them.
 
 The cancellation is delivered from inside the call itself, never by a timer: the call cancels its
 caller and returns in the same step, or waits for a cancellation it then swallows. Every row runs
@@ -188,8 +189,9 @@ class TestRun:
     @pytest.mark.anyio
     async def test_a_call_that_swallows_its_one_cancellation_leaves_no_row_held(self) -> None:
         """Cancelled once, the call returns its rows anyway. Once it has ended, neither a frame
-        of the caller's cancellation nor the hand-off reaches them; the task itself, kept here as
-        the positive control, still does."""
+        of the caller's cancellation, nor the hand-off, nor the task itself, kept from inside the
+        call, reaches them: the task ends with nothing (`test_every_needle_is_in_the_rows` is the
+        walk's own control)."""
         handoff = TaskHandoff(wind_down=LONG)
         swallows = Swallows()
         kept: list[asyncio.Task[Any] | None] = []
@@ -208,7 +210,7 @@ class TestRun:
         assert handoff.winding_down == 0
         assert holders(error) == CLEAN
         assert [reaches(handoff, needle) for needle in NEEDLES] == [False] * len(NEEDLES)
-        assert [reaches(kept, needle) for needle in NEEDLES] == [True] * len(NEEDLES)
+        assert [reaches(kept, needle) for needle in NEEDLES] == [False] * len(NEEDLES)
 
     @pytest.mark.anyio
     async def test_a_call_s_error_is_raised_and_nothing_else_keeps_it(self) -> None:
@@ -314,8 +316,9 @@ class TestSqlAlchemyStore:
     ) -> None:
         """The hand-off is read directly: through the store, the rows would sit one level past
         the walk's depth limit (counted: store, hand-off, registry, task, outcome, rows, row,
-        value), so a check on the store could not fail. The task, kept from inside
-        the call, is the positive control."""
+        value), so a check on the store could not fail. The task, kept from inside the call,
+        reaches them neither: it ends with nothing (`test_the_seed_answers_with_the_user_needles`
+        is the walk's own control)."""
         swallows = Swallows()
         kept: list[asyncio.Task[Any] | None] = []
 
@@ -333,7 +336,7 @@ class TestSqlAlchemyStore:
         assert {LOOKUP_FRAMES[lookup], "task_handoff.py:run"} <= set(library_frames(error))
         assert holders(error) == CLEAN
         assert [reaches(handoff_of(store), needle) for needle in user] == [False, False]
-        assert [reaches(kept, needle) for needle in user] == [True, True]
+        assert [reaches(kept, needle) for needle in user] == [False, False]
 
 
 # ---------------------------------------------------------------- `SyncStoreAdapter`
