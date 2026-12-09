@@ -160,6 +160,7 @@ def parse_signed_value(material: str) -> ParsedCookie:
     marker = fingerprint(material)
     decoded = token = signature = ""
     digest = b""
+    failure: BaseException | None = None
     try:
         length = len(material)
         if length > MAX_COOKIE_BYTES:
@@ -192,11 +193,20 @@ def parse_signed_value(material: str) -> ParsedCookie:
             raise InvalidCredential(
                 reason=f"signature does not decode to {HMAC_BYTES} bytes [{marker}]"
             )
-        result = ParsedCookie(token=token, signature=signature)
+        try:
+            return ParsedCookie(token=token, signature=signature)
+        except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
+            failure = exc
+        # The constructor's frames hold what it was handed and cannot scrub themselves, so they
+        # leave with the traceback, cleared outside the handler by a store that allocates nothing:
+        # at this fault an allocation is what fails. `failure = None` in `finally` breaks the
+        # cycle the raise makes between this frame and the error. Every building site does this.
+        failure.__traceback__ = None
+        raise failure
     finally:
         material = decoded = token = signature = ""
         digest = b""
-    return result
+        failure = None
 
 
 def unquoted_strictly(material: str) -> str | None:

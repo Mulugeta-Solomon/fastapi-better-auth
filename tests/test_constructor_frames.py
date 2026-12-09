@@ -115,7 +115,7 @@ class Deployed:
     owner: str
     method: str
     credential: str
-    ignore: list[object] = field(default_factory=list)
+    ignore: list[object] = field(default_factory=list[object])
 
 
 def cookie_mode(method: str) -> Deployed:

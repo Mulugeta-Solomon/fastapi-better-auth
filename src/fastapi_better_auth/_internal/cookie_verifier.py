@@ -294,6 +294,7 @@ class CookieVerifier:
         out-of-scope `session_data` cookie is seen (CVE-2026-67337); its value is never read.
         """
         header = _joined_cookie_header(connection)
+        failure: BaseException | None = None
         try:
             if len(header) > MAX_COOKIE_HEADER_BYTES:
                 return None
@@ -307,10 +308,16 @@ class CookieVerifier:
             if not matched:
                 return None
             facts = CsrfFacts.from_connection(connection, policy=self._csrf)
-            return CookieCredential(pairs=matched, facts=facts)
+            try:
+                return CookieCredential(pairs=matched, facts=facts)
+            except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
+                failure = exc
+            failure.__traceback__ = None  # as `parse_signed_value`: the constructor's frames go
+            raise failure
         finally:
             # The operator's policy and the log call above can raise: nothing raw rides out.
             header = pairs = matched = None
+            failure = None
 
     async def verify(self, credential: Any, user_model: type[UserModelT]) -> Session[UserModelT]:
         """Verify a cookie `extract` found, in the pinned order, and build the session it proves.
@@ -530,21 +537,31 @@ def _session(
     raw: Mapping[str, Any] = record.payload
     payload: Mapping[str, Any] = user.payload
     del record, user
+    failure: BaseException | None = None
     try:
-        return Session(
-            user=parse_user(user_model, payload),
-            expires_at=expires_at,
-            token=SecretStr(token),
-            impersonated_by=impersonated_by,
-            id=session_id,
-            cookie=accepted_cookie(*cookie),
-            origin=origin,
-            raw=raw,
-        )
+        # Outside the guard: a user model's own failure is the application's, and keeps its frames.
+        parsed = parse_user(user_model, payload)
+        try:
+            return Session(
+                user=parsed,
+                expires_at=expires_at,
+                token=SecretStr(token),
+                impersonated_by=impersonated_by,
+                id=session_id,
+                cookie=accepted_cookie(*cookie),
+                origin=origin,
+                raw=raw,
+            )
+        except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
+            failure = exc
+        failure.__traceback__ = None  # as `parse_signed_value`: the constructor's frames go
+        raise failure
     finally:
         token = ""
         cookie = ("", "")
         raw = payload = {}
+        parsed = None
+        failure = None
 
 
 def _validated_keyring(
