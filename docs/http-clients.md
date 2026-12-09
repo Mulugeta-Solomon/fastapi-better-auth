@@ -48,11 +48,22 @@ redirect and never keeps a cookie.
 operating system provides, where `httpx` uses the `certifi` bundle, and on `httpx` 0.28 and 0.29
 Python itself honours `SSLKEYLOGFILE`. [SECURITY.md](../SECURITY.md) spells out both.
 
-A proxy is used for a loopback `base_url` too. If your auth server is on `http://localhost` or
-`http://127.0.0.1` and a proxy applies, name that host in `NO_PROXY` exactly as `base_url` writes
-it: `localhost` does not cover `127.0.0.1`, and `httpx` does not match a range such as
-`127.0.0.0/8`. The one exception is `http://[::1]`: its entry is `::1`, without the brackets,
-because `httpx` refuses to build its client when `NO_PROXY` holds `[::1]`. Otherwise the key-set
-fetch and the `get-session` call go to the proxy in clear text. A proxy on another machine sends
-them to its own loopback address, where they fail or reach whatever listens there; a proxy on the
-same machine relays them and can read them.
+A loopback `base_url` is the exception. The client the adapter builds reaches `localhost`, any
+address in `127.0.0.0/8` and `[::1]` directly, and takes no proxy for them from the variables or
+from the system's setting, so that host needs no `NO_PROXY` entry. Up to 0.8.1 a proxy applied to
+it too, and an `http` call reached the proxy in clear text. The rest of the environment still
+applies to a loopback origin as to any other.
+
+A client you pass in keeps its own routing, so a proxy it uses is used for a loopback `base_url`
+too, and the key-set fetch and the `get-session` call then go to that proxy in clear text. A
+proxy on another machine sends them to its own loopback address, where they fail or reach
+whatever listens there; a proxy on the same machine relays them and can read them. How to keep
+them direct depends on where the client got its proxy:
+
+- **From the environment.** Name the host in `NO_PROXY` as the library dials it: the host of
+  `base_url` without a trailing dot, and `::1` for every way of writing the IPv6 loopback
+  address. `localhost` does not cover `127.0.0.1`, and `httpx` does not match a range such as
+  `127.0.0.0/8`. Do not write `[::1]`: `httpx` refuses to build its client when `NO_PROXY` holds
+  it.
+- **From you (`proxy=`).** `NO_PROXY` is not read at all. Give the client a route of its own for
+  the host, for example `mounts={"all://127.0.0.1": None}`.

@@ -47,9 +47,11 @@ class Served:
 
     port: int
     requests: list[Received]
+    host: str = "127.0.0.1"
 
     def origin(self) -> str:
-        return f"http://127.0.0.1:{self.port}"
+        host = f"[{self.host}]" if ":" in self.host else self.host
+        return f"http://{host}:{self.port}"
 
 
 def _head(status: int, headers: Mapping[str, str]) -> bytes:
@@ -215,10 +217,12 @@ def _handler(served: Served, respond: Responder) -> Callable[[SocketStream], Awa
 
 
 @contextlib.asynccontextmanager
-async def scripted_server(respond: Responder) -> AsyncGenerator[Served, None]:
-    """Serve `respond` on an ephemeral loopback port for the duration of the block."""
-    listener = await anyio.create_tcp_listener(local_host="127.0.0.1")
-    served = Served(port=listener.extra(SocketAttribute.local_port), requests=[])
+async def scripted_server(
+    respond: Responder, *, host: str = "127.0.0.1"
+) -> AsyncGenerator[Served, None]:
+    """Serve `respond` on an ephemeral port of the loopback address `host` for the block."""
+    listener = await anyio.create_tcp_listener(local_host=host)
+    served = Served(port=listener.extra(SocketAttribute.local_port), requests=[], host=host)
     async with listener, anyio.create_task_group() as group:
         group.start_soon(listener.serve, _handler(served, respond))
         try:
