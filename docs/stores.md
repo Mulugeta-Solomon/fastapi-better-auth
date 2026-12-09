@@ -16,11 +16,17 @@ yours does not.
 | `async fetch_session_by_token(token: str)` | A `StoredSession`, or `None` when no session has that token. |
 | `async fetch_user_by_id(user_id: str)` | A `StoredUser`, or `None` when no user has that id. |
 
-`StoredSession` takes `token`, `user_id`, `expires_at` (an aware `datetime`) and `payload` (the
-session as Better Auth stores it), and optionally `user`, `impersonated_by` and `id`. `StoredUser`
-takes `id` and `payload`, and optionally `banned` and `ban_expires`. When `StoredSession.user` is
-set, `fetch_user_by_id` is not called. [Mode A](mode-a-cookie.md#quickstart) has a complete
-in-memory store.
+`StoredSession` takes `token`, `user_id`, `expires_at` (an aware `datetime`: its time zone must
+answer a UTC offset) and `payload` (the session as Better Auth stores it), and optionally `user`,
+`impersonated_by` and `id`. `StoredUser` takes `id` and `payload`, and optionally `banned` and
+`ban_expires`, aware in the same way. When `StoredSession.user` is set, `fetch_user_by_id` is not
+called. [Mode A](mode-a-cookie.md#quickstart) has a complete in-memory store.
+
+Either record raises `ValueError` for a moment that is not aware, and any constructor can fail
+when memory runs out. That error carries the constructor's frames, which hold every value you
+passed it, the token included. The shipped stores take them off before the error leaves; in a
+store of your own, catch the error, set its `__traceback__` to `None` outside the `except`, and
+raise it again. `SECURITY.md` lists this beside the other frames that are yours to scrub.
 
 ## The shipped stores
 
@@ -89,6 +95,12 @@ found at all, and `banned` / `banExpires` / `impersonatedBy` stay selected whate
 because a ban is this library's business to enforce. A name the live table does not have is a
 `ConfigurationError` at `connect()`, beside the missing-column one. `RedisSessionStore` has no
 equivalent — it reads one stored JSON document, and a document has no SELECT to narrow.
+
+**A stored `expiresAt` or `banExpires` must name an instant.** A value with no time zone is read
+as UTC, which is what Better Auth writes into SQLite and MySQL columns that carry none. A value
+whose time zone gives no UTC offset is not read as UTC: it is unreadable, the lookup is a miss
+(a `401`), and a `WARNING` names the field on every lookup. An unreadable `banExpires` refuses
+the user whatever `banned` says: a user row the store cannot read whole is a miss.
 
 ## SQL store parameters
 
