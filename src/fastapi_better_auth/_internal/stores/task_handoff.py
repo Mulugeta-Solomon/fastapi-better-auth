@@ -23,9 +23,9 @@ interval until it ends. That second cancellation is the forced close - bounded, 
 The call's outcome is always consumed and never shown. A driver error's text can embed the bound
 parameters, a session token among them (A1), and asyncio prints a task's unretrieved exception -
 from the task's finalizer, or at `asyncio.run` shutdown for a task that ends with one after being
-cancelled there. So the task never ends with an exception at all: the call's error is returned to
-it as a value and raised again in the caller's task, where the store translates it. An abandoned
-call's outcome is dropped unread.
+cancelled there. So the task never ends with an `Exception`: the call's error is the task's
+result, as a value, and is raised again in the caller's task, where the store translates it. An
+abandoned call's outcome is dropped unread.
 """
 
 from __future__ import annotations
@@ -47,25 +47,31 @@ clean-up finishes it cleanly - the statement cancelled on the server - before an
 TASK_NAME = "fastapi-better-auth store call"
 
 
-@dataclass(frozen=True)
+@dataclass(slots=True)
 class _Returned(Generic[T]):
+    """What the call returned. Slotted and not frozen, so `__init__`, the one frame of this
+    class that holds the value, is a single store into a slot: it has no instance dictionary
+    to allocate and makes no call."""
+
     value: T
 
 
-@dataclass(frozen=True)
-class _Raised:
-    error: Exception
-
-
-_Outcome = _Returned[T] | _Raised
+_Outcome = _Returned[T] | Exception
+"""The task's result: the call's return value wrapped, or what it raised exactly as raised, so a
+returned exception object or `None` still differs from a raise."""
 
 
 async def _captured(call: Callable[[], Awaitable[T]]) -> _Outcome[T]:
-    """Run `call`, and end with its outcome as a value - never with its exception."""
+    """Run `call`, and end with its outcome as a value - never with an `Exception`.
+
+    The handler builds nothing: the error it caught is the outcome, as it was raised. A wrapper
+    that cannot be built is caught by the same handler and is the outcome in the value's place.
+    The value is never bound to a local here.
+    """
     try:
         return _Returned(await call())
     except Exception as exc:  # noqa: BLE001 - handed to the caller's task, which raises it
-        return _Raised(exc)
+        return exc
     finally:
         # A store's call is a `partial` whose `repr` shows its parameters, the session token among
         # them, and this frame is on the traceback of the exception the caller raises again.
@@ -109,9 +115,9 @@ class TaskHandoff:
             except asyncio.CancelledError:
                 self._abandon(task)
                 raise
-            if isinstance(outcome, _Raised):
-                raise outcome.error
-            return outcome.value
+            if isinstance(outcome, _Returned):
+                return outcome.value
+            raise outcome
         finally:
             del call  # as `_captured`
             # A caller cancelled as its call completes - or whose call swallows its one cancel -

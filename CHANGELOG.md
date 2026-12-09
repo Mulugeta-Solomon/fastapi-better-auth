@@ -24,6 +24,17 @@ notes". The full release notes for each version are on the
 
 ### Security
 
+- **A lookup on a synchronous engine, cancelled as its database call finished, left the rows it
+  had read reachable from the cancellation.** From 0.3.0 to 0.8.1, the worker thread that runs
+  `SyncStoreAdapter`'s database call returned the rows through the thread runner. When the
+  request was cancelled in the moment the call completed, the cancellation's traceback kept a
+  frame of the runner that still held the finished result: the stored session, token included,
+  and the user. On asyncio this took a cancellation of the task itself (`task.cancel()`,
+  `asyncio.timeout`, `asyncio.wait_for`), not a cancel scope's; on trio the result was reachable
+  only by code that walks objects from those frames at that moment. An error handler or reporter
+  that reads the frame locals of a cancellation could read them there. The worker now hands its
+  answer to the waiting caller directly and gives the runner nothing, and nothing is kept for a
+  caller that has left.
 - **A lookup cancelled as its database call finished left the rows it had read in a store
   frame.** From 0.7.0 to 0.8.1, when a request was cancelled in the moment
   `SqlAlchemySessionStore`'s database call completed, or the call completed after its caller had
@@ -33,6 +44,15 @@ notes". The full release notes for each version are on the
   that no frame of the stores holds the token when a lookup is cancelled missed this case. The
   frame keeps neither the call nor its result now. A call still winding down after its caller
   left is kept by the store until it ends, as before.
+- **A database error in `SqlAlchemySessionStore` reaches its caller with nothing built around
+  it.** From 0.7.0 to 0.8.1, the task that runs the store's database call wrapped the call's
+  error in a small object before handing it to the caller. When that object could not be built,
+  which takes the process running out of memory at that moment, the waiting caller received
+  that failure in place of its own error, and for a caller that had already left, asyncio
+  reported the task's exception as never retrieved, with the driver's error as its context. A
+  driver error's text can hold the bound parameters, the session token among them. The caller
+  now receives its own error with nothing built on the way, and the error of a call whose
+  caller has left is dropped unreported.
 - **The user an answer describes stayed in library frames when the answer was refused.** An
   email and a name are personal data, not a credential, and `SECURITY.md` listed them as not
   scrubbed: on a refusal's traceback (a banned user's, a user model that rejects the payload, a

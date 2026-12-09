@@ -17,17 +17,21 @@ regression that stops cancelling it fails the test in seconds and leaves the loo
 from __future__ import annotations
 
 import asyncio
+import dis
 import gc
 import weakref
 from collections.abc import Callable, Coroutine
-from typing import Any
+from typing import Any, NoReturn
 
 import anyio
 import pytest
 
 from fastapi_better_auth import SqlAlchemySessionStore
+from fastapi_better_auth._internal.stores import task_handoff
 from fastapi_better_auth._internal.stores.task_handoff import WIND_DOWN_SECONDS, TaskHandoff
 from tests.deadlines import GUARD, LONG, LeapingClock
+from tests.emit_frames import library_locals
+from tests.refusal_frames import holding
 from tests.stores import TOKEN
 
 BACKSTOP_ROUNDS = 3
@@ -289,3 +293,208 @@ def test_a_call_left_on_a_closed_loop_is_forgotten_and_never_waited_on() -> None
             await handoff.settled()
 
     anyio.run(join_elsewhere)
+
+
+# ---------------------------------------------------------------- the call's outcome, as kept
+
+WRAPPER_NAMES = ("_Raised", "_Returned")
+"""Every outcome wrapper name the module has had, planted even where it no longer exists, so a
+row about the error path still holds whatever a future wrapper is called."""
+
+MARKER = f"failed while matching ({TOKEN})"
+"""A driver error's text, the bound token in it."""
+
+
+class Unbuildable:
+    """A wrapper class whose instances cannot be allocated: each attempt raises a fresh
+    `MemoryError`, kept in `failures` so a row can name the one the caller should receive."""
+
+    def __init__(self) -> None:
+        self.failures: list[MemoryError] = []
+        failures = self.failures
+
+        class Wrapper:
+            def __new__(cls, *_args: object, **_kwargs: object) -> NoReturn:
+                failure = MemoryError("no memory for an outcome wrapper")
+                failures.append(failure)
+                raise failure
+
+        self.kind = Wrapper
+
+    def plant(self, monkeypatch: pytest.MonkeyPatch, names: tuple[str, ...]) -> None:
+        for name in names:
+            monkeypatch.setattr(task_handoff, name, self.kind, raising=False)
+
+
+def current() -> asyncio.Task[Any]:
+    task = asyncio.current_task()
+    assert task is not None
+    return task
+
+
+@pytest.mark.anyio
+async def test_an_error_reaches_the_waiting_caller_as_raised_when_no_wrapper_can_be_built(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    Unbuildable().plant(monkeypatch, WRAPPER_NAMES)
+    failure = LookupError(MARKER)
+
+    async def fails() -> int:
+        raise failure
+
+    with anyio.fail_after(GUARD), pytest.raises(LookupError) as caught:
+        await TaskHandoff().run(fails)
+    assert caught.value is failure
+    assert caught.value.__context__ is None
+
+
+@pytest.mark.anyio
+async def test_the_task_ends_with_the_call_s_own_error_as_its_value() -> None:
+    """Nothing is built between catching the call's error and ending the task: the error object
+    itself is the task's result, whatever a wrapper is called."""
+    failure = LookupError(MARKER)
+    kept: list[asyncio.Task[Any]] = []
+
+    async def fails() -> int:
+        kept.append(current())
+        raise failure
+
+    with anyio.fail_after(GUARD), pytest.raises(LookupError):
+        await TaskHandoff().run(fails)
+    (task,) = kept
+    assert not task.cancelled()
+    assert task.exception() is None
+    assert task.result() is failure
+
+
+def abandoned_while_raising(kept: list[asyncio.Task[Any]] | None = None) -> list[dict[str, Any]]:
+    """A call that raises the marker once its caller has left and it is cancelled. Returns what
+    reached the loop's exception handler, read after the loop closed and everything left of the
+    call was collected. `kept`, when given, holds the call's task, and so no report is possible."""
+    reports: list[dict[str, Any]] = []
+
+    async def main() -> None:
+        asyncio.get_running_loop().set_exception_handler(
+            lambda _loop, context: reports.append(context)
+        )
+        started = asyncio.Event()
+
+        async def call() -> object:
+            if kept is not None:
+                kept.append(current())
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                raise LookupError(MARKER) from None
+            return None
+
+        handoff = TaskHandoff(wind_down=LONG)
+        caller = asyncio.ensure_future(handoff.run(call))
+        await bounded(started)
+        caller.cancel()
+        done, _ = await asyncio.wait({caller}, timeout=GUARD)
+        assert caller in done and caller.cancelled()
+        with anyio.fail_after(GUARD):
+            await handoff.settled()
+        assert handoff.winding_down == 0
+
+    asyncio.run(main())
+    gc.collect()
+    return reports
+
+
+def test_an_abandoned_call_s_error_reaches_no_report_when_no_wrapper_can_be_built(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    Unbuildable().plant(monkeypatch, WRAPPER_NAMES)
+
+    assert abandoned_while_raising() == []
+
+
+def test_an_abandoned_call_ends_with_a_value_when_no_wrapper_can_be_built(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    Unbuildable().plant(monkeypatch, WRAPPER_NAMES)
+    kept: list[asyncio.Task[Any]] = []
+
+    abandoned_while_raising(kept)
+
+    (task,) = kept
+    assert task.done()
+    assert task.cancelled() or task.exception() is None, "the abandoned call ended with an error"
+
+
+@pytest.mark.anyio
+async def test_a_value_wrapper_that_cannot_be_built_reaches_the_caller_without_the_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The caller receives the build failure itself, and no library frame on its traceback holds
+    what the call returned. The task still ends with a value."""
+    unbuildable = Unbuildable()
+    unbuildable.plant(monkeypatch, ("_Returned",))
+    rows = [{"session_token": TOKEN}]
+    kept: list[asyncio.Task[Any]] = []
+
+    async def answers() -> object:
+        kept.append(current())
+        return rows
+
+    with anyio.fail_after(GUARD), pytest.raises(MemoryError) as caught:
+        await TaskHandoff().run(answers)
+    assert unbuildable.failures == [caught.value]
+    owned = library_locals(caught.value)
+    assert [where for where in holding(caught.value, TOKEN) if where in owned] == []
+    (task,) = kept
+    assert not task.cancelled()
+    assert task.exception() is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("answer", [LookupError(MARKER), None], ids=["an exception object", "None"])
+async def test_a_returned_value_is_answered_as_a_value_whatever_it_is(answer: object) -> None:
+    async def answers() -> object:
+        return answer
+
+    with anyio.fail_after(GUARD):
+        assert await TaskHandoff().run(answers) is answer
+
+
+@pytest.mark.anyio
+async def test_a_returned_value_s_wrapper_has_no_instance_dictionary() -> None:
+    kept: list[asyncio.Task[Any]] = []
+
+    async def answers() -> object:
+        kept.append(current())
+        return 7
+
+    with anyio.fail_after(GUARD):
+        assert await TaskHandoff().run(answers) == 7
+    (task,) = kept
+    assert not hasattr(task.result(), "__dict__")
+
+
+def test_building_a_returned_value_s_wrapper_makes_no_call() -> None:
+    """The wrapper's `__init__` is one store into a slot. A call inside it (a frozen dataclass
+    sets its field through `object.__setattr__`) can allocate its arguments, and an allocation
+    that fails there leaves from inside `__init__`, the one frame that holds the value."""
+    init = vars(task_handoff._Returned)["__init__"]  # pyright: ignore[reportPrivateUsage]
+
+    assert [step.opname for step in dis.get_instructions(init) if "CALL" in step.opname] == []
+
+
+@pytest.mark.anyio
+async def test_a_cancelled_call_still_ends_cancelled() -> None:
+    handoff = TaskHandoff(wind_down=LONG)
+    kept: list[asyncio.Task[Any]] = []
+
+    async def waits() -> object:
+        kept.append(current())
+        await asyncio.Event().wait()
+        return None
+
+    await abandoned(handoff, waits)
+    with anyio.fail_after(GUARD):
+        await handoff.settled()
+    (task,) = kept
+    assert task.cancelled()
