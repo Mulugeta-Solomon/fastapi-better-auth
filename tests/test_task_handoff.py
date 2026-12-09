@@ -567,9 +567,9 @@ async def test_a_cancelled_call_still_ends_cancelled() -> None:
 # ---------------------------------------------------------------- the task hands back nothing
 
 SHOWN = 8
-"""A run of the token this long in a log line or a `repr` counts as shown. asyncio cuts a
-finished task's result to its first and last characters: for rows that keeps ten characters of
-the token, for a driver error's text eleven, so a run of twelve would never be seen."""
+"""A run of the token this long in a log line or a `repr` counts as shown. Short, because a
+`repr` cut by `reprlib` keeps only a few characters at each end, followed by the closing quotes
+and brackets of whatever holds the token."""
 
 SLOT_LEVELS = 2
 """How far `through_slots` follows slots from a local: the holder's, then the wrapper's."""

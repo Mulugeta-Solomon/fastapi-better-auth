@@ -314,11 +314,10 @@ class TestSqlAlchemyStore:
     async def test_a_call_that_swallows_its_one_cancellation_leaves_no_row_held(
         self, store: SqlAlchemySessionStore, monkeypatch: pytest.MonkeyPatch, lookup: str
     ) -> None:
-        """The hand-off is read directly: through the store, the rows would sit one level past
-        the walk's depth limit (counted: store, hand-off, registry, task, outcome, rows, row,
-        value), so a check on the store could not fail. The task, kept from inside the call,
-        reaches them neither: it ends with nothing (`test_the_seed_answers_with_the_user_needles`
-        is the walk's own control)."""
+        """The hand-off is read directly, one level nearer than through the store, so whatever
+        it still holds is walked within the depth limit. The task, kept from inside the call,
+        reaches the rows neither: it ends with nothing
+        (`test_the_seed_answers_with_the_user_needles` is the walk's own control)."""
         swallows = Swallows()
         kept: list[asyncio.Task[Any] | None] = []
 
