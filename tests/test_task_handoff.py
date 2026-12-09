@@ -146,6 +146,56 @@ async def test_a_result_and_an_error_reach_the_waiting_caller_unchanged() -> Non
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("first_raises", [False, True], ids=["both return", "the first raises"])
+async def test_two_calls_at_once_each_reach_their_own_caller_with_their_own_outcome(
+    first_raises: bool,
+) -> None:
+    """Both calls end before either caller resumes, the second released first: an outcome kept
+    anywhere both calls share would be the last one written, and one caller would receive it."""
+    handoff = TaskHandoff(wind_down=LONG)
+    failure = LookupError(MARKER)
+    values = [object(), object()]
+    gates = [asyncio.Event(), asyncio.Event()]
+    arrived = [asyncio.Event(), asyncio.Event()]
+    tasks: list[list[asyncio.Task[Any]]] = [[], []]
+
+    def call(index: int) -> Callable[[], Coroutine[Any, Any, object]]:
+        async def answers() -> object:
+            tasks[index].append(current())
+            arrived[index].set()
+            await gates[index].wait()
+            if first_raises and index == 0:
+                raise failure
+            return values[index]
+
+        return answers
+
+    callers = [asyncio.ensure_future(handoff.run(call(index))) for index in range(2)]
+    try:
+        for event in arrived:
+            await bounded(event)
+        gates[1].set()
+        gates[0].set()
+        with anyio.fail_after(GUARD):
+            await asyncio.wait(callers)
+    finally:
+        for gate in gates:
+            gate.set()
+        for caller in callers:
+            caller.cancel()
+
+    first, second = callers
+    assert second.result() is values[1], "the second caller did not receive its own value"
+    if first_raises:
+        assert first.exception() is failure, "the first caller did not receive its own error"
+    else:
+        assert first.result() is values[0], "the first caller did not receive its own value"
+    ((first_task,), (second_task,)) = tasks
+    assert [first_task.result(), second_task.result()] == [None, None]
+    assert handoff.winding_down == 0
+
+
+@pytest.mark.anyio
 async def test_a_call_whose_clean_up_does_not_end_is_cancelled_again_until_it_does(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -745,6 +795,7 @@ async def test_an_abandoned_call_s_rows_are_kept_nowhere_once_its_task_has_ended
         released.set()
     gc.collect()
 
+    assert len(kept) > 1, "the task was kept without a holder: the row would check only the task"
     assert len(returned) == 1, "the call never returned its rows"
     assert returned[0]() is None, "something the test kept still reaches the rows"
 
@@ -758,7 +809,8 @@ async def test_a_caller_cancelled_as_its_call_completes_keeps_nothing_it_ended_w
     caller leaves `run`, whose frame is on the cancellation's traceback. No local there reaches
     what the call ended with, slots followed; and with the collector off it is freed by the time
     the caller has left, which an error kept in a holder that was only unbound would not be: the
-    error reaches the holder again through its own traceback."""
+    error reaches the holder again through its own traceback. With the collector off, "freed"
+    means freed by reference counting, which is CPython's behaviour and what this suite runs on."""
     handoff = TaskHandoff(wind_down=LONG)
     callers: list[asyncio.Task[Any]] = []
     errors: list[BaseException] = []

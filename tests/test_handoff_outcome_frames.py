@@ -56,7 +56,7 @@ from sqlalchemy import Engine
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from fastapi_better_auth import AuthServiceUnavailable, SqlAlchemySessionStore, SyncStoreAdapter
-from fastapi_better_auth._internal.stores import sqlalchemy_store, thread_handoff
+from fastapi_better_auth._internal.stores import sqlalchemy_store, task_handoff, thread_handoff
 from fastapi_better_auth._internal.stores.task_handoff import TaskHandoff
 from fastapi_better_auth._internal.stores.thread_handoff import run_in_worker
 from tests.deadlines import (
@@ -166,6 +166,19 @@ async def abandoned_and_swallowed(
 class TestRun:
     def test_every_needle_is_in_the_rows(self) -> None:
         assert all(reaches(ROWS, needle) for needle in NEEDLES)
+
+    def test_a_holder_of_the_rows_is_reached_through_its_slots_and_an_empty_one_is_not(
+        self,
+    ) -> None:
+        """The control for the rows below that find nothing: the walk goes from a kept holder
+        through its outcome to the rows, and finds nothing in the same holder once it is empty."""
+        full = task_handoff._Holder[object]()  # pyright: ignore[reportPrivateUsage]
+        full.outcome = task_handoff._Returned(ROWS)  # pyright: ignore[reportPrivateUsage]
+        empty = task_handoff._Holder[object]()  # pyright: ignore[reportPrivateUsage]
+        empty.outcome = None
+
+        assert [reaches([full], needle) for needle in NEEDLES] == [True] * len(NEEDLES)
+        assert [reaches([empty], needle) for needle in NEEDLES] == [False] * len(NEEDLES)
 
     @pytest.mark.anyio
     async def test_a_caller_cancelled_as_its_call_completes_holds_no_row(self) -> None:
