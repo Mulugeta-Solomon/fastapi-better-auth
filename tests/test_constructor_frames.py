@@ -333,7 +333,7 @@ async def test_a_redis_lookup_leaves_the_constructors_error_without_its_frames(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("error", list(ERRORS))
-@pytest.mark.parametrize("call", ["prepare", "probe"])
+@pytest.mark.parametrize("call", ["prepare", "probe", "startup"])
 @pytest.mark.parametrize("site", ["S6", "S7"])
 async def test_the_boot_probe_leaves_the_constructors_error_without_its_frames(
     site: str, call: str, error: str, monkeypatch: pytest.MonkeyPatch
@@ -341,9 +341,10 @@ async def test_the_boot_probe_leaves_the_constructors_error_without_its_frames(
     planting = Planting(ERRORS[error])
     plant(monkeypatch, site, planting)
     verifier, transport = unprobed()
+    owner: object = BetterAuth(verifiers=[verifier]) if call == "startup" else verifier
 
     with watching([HELD, remote_fixtures.TOKEN], ignore=[transport]) as emitted:
-        left = await left_by(getattr(verifier, call))
+        left = await left_by(getattr(owner, call))
 
     direct_outcome(planting, left)
     looking = Looking((remote_fixtures.TOKEN,), (transport,))

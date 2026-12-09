@@ -243,8 +243,9 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   `StoredSession`, `StoredUser` or `TransportResponse` that your own store or transport builds
   raises from its constructor when a value is wrong or memory runs out, and that error carries
   the constructor's frames, which hold every value you passed: the token, the row, the user, the
-  upstream answer. Where the library builds these itself, it takes those frames off the error;
-  where you build one, do the same before the error leaves your code or reaches a reporter that
+  upstream answer. Where the library builds a record itself, it takes those frames off the error,
+  and the shipped HTTP adapters answer a failed `TransportResponse` with a `TransportFailure` that
+  carries none of them; where you build one, do the same before the error leaves your code or reaches a reporter that
   captures frame locals: catch it, set its `__traceback__` to `None` outside the `except`, and
   raise the same object again.
 

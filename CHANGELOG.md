@@ -13,7 +13,8 @@ notes". The full release notes for each version are on the
 ### Security
 
 - **A failure inside the constructor of an object built from a credential left the constructor's
-  frames, and what they held, on the error.** Up to 0.9.0 the library's own frames dropped a
+  frames, and what they held, on the error.** From 0.1.0 in bearer mode, 0.2.0 in cookie mode and
+  0.3.0 in remote mode, to 0.9.0, the library's own frames dropped a
   credential before an error left them, but the frames of the objects it built from one could
   not: a stored session or user record, the parsed cookie, the matched cookie pairs, the verified
   `Session`. When something failed inside one of those constructors, which takes the process
@@ -27,8 +28,8 @@ notes". The full release notes for each version are on the
   its own frame, with the constructor's frames gone and nothing built on the way. A traceback
   from these places no longer shows the lines inside the constructor. A user model's own
   validator still fails as before, its frames included.
-- **A stored moment whose time zone gives no UTC offset is unreadable, and refused.** Up to
-  0.9.0 the shipped stores accepted a stored `expiresAt` or `banExpires` with any time zone
+- **A stored moment whose time zone gives no UTC offset is unreadable, and refused.** From 0.2.0
+  to 0.9.0 the shipped stores accepted a stored `expiresAt` or `banExpires` with any time zone
   attached, while the session and user records refuse one whose time zone gives no offset. A
   database driver that handed back such a value made the record's constructor raise inside the
   lookup, with the stored row, token included, in its frames. No driver is known to return one.
