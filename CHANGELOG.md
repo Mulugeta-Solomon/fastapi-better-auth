@@ -35,11 +35,11 @@ notes". The full release notes for each version are on the
   The stores and the records now ask one question, and a value whose time zone answers no offset,
   raises an error when asked, or answers something that is no offset is unreadable: never read as
   UTC, as a value with no time zone is. A time zone that runs out of memory when asked is not one
-  of these: the `MemoryError` propagates as the fault it is. On the SQL stores a `banExpires` that is present and cannot be read
-  as a moment, one of that kind or any other, refuses the user whatever `banned` says, as the Redis
-  store and remote mode already did. On the SQL stores a `createdAt` or `updatedAt` with such a
-  time zone is now `None` in the payload your user model and `Session.raw` see, with no warning;
-  a user model that requires the field fails validation.
+  of these: the `MemoryError` propagates as the fault it is. On the SQL stores a `banExpires` that
+  is present and cannot be read as a moment, one of that kind or any other, refuses the user
+  whatever `banned` says, as the Redis store and remote mode already did. On the SQL stores a
+  `createdAt` or `updatedAt` with such a time zone is now `None` in the payload your user model and
+  `Session.raw` see, with no warning; a user model that requires the field fails validation.
   A `StoredSession` or `StoredUser` your own store builds raises its `ValueError` for a time zone
   that answers no offset, raises an error when asked, or answers something that is no offset,
   where it did before only for one that answers no offset; a `MemoryError` from the time zone
