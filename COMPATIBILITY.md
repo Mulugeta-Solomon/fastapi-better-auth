@@ -19,15 +19,15 @@ than on its version, and a posture asserted in only one direction is not asserte
 | 1.7.29 with `advanced: { useSecureCookies: true, cookiePrefix: "harness", crossSubDomainCookies: { enabled: true, domain: "harness.test" } }` | conformance (cookie posture), gating | every pull request, and every push to `main` | — (HEAD only) |
 | 1.7.29 with `advanced: { database: { generateId: "serial" } }` | conformance (serial ids), gating | every pull request, and every push to `main` | — (HEAD only) |
 | 1.7.29 with `advanced: { database: { generateId: "uuid" } }` | conformance (uuid ids), gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.6.30 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.1 on 2026-12-04 (run 47328193488) |
-| 1.7.1 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.1 on 2026-12-04 (run 47328193488) |
-| 1.7.5 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.1 on 2026-12-04 (run 47328193488) |
-| 1.7.6 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.1 on 2026-12-04 (run 47328193488) |
-| 1.7.28 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.1 on 2026-12-04 (run 47328193488) |
-| 1.7.29 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.1 on 2026-12-04 (run 47328193488) |
-| `latest` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.1 on 2026-12-04 (run 47328193488), `latest` = 1.7.29 that day |
-| `release-1.6` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.8.1 on 2026-12-04 (run 47328193488), `release-1.6` = 1.6.35 that day |
-| `beta` | conformance, canary (HEAD + published wheel), information only | weekly, and when better-auth publishes | 0.8.1 on 2026-12-04 (run 47328193488), `beta` = 1.8.0-beta.12 that day |
+| 1.6.30 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.0 on 2026-12-09 (run 48239461564) |
+| 1.7.1 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.0 on 2026-12-09 (run 48239461564) |
+| 1.7.5 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.0 on 2026-12-09 (run 48239461564) |
+| 1.7.6 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.0 on 2026-12-09 (run 48239461564) |
+| 1.7.28 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.0 on 2026-12-09 (run 48239461564) |
+| 1.7.29 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.0 on 2026-12-09 (run 48239461564) |
+| `latest` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.0 on 2026-12-09 (run 48239461564), `latest` = 1.7.30 that day |
+| `release-1.6` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.0 on 2026-12-09 (run 48239461564), `release-1.6` = 1.6.35 that day |
+| `beta` | conformance, canary (HEAD + published wheel), information only | weekly, and when better-auth publishes | 0.9.0 on 2026-12-09 (run 48239461564), `beta` = 1.8.0-beta.13 that day |
 
 That list is readable from a running application as `fastapi_better_auth.VERIFIED_BETTER_AUTH`. It
 is the canary matrix without its three npm dist-tags, `latest`, `release-1.6` and `beta`, which name
