@@ -1,0 +1,264 @@
+"""The ten places this library builds an object from a credential, and a stand-in to plant there.
+
+A constructor's own frames cannot scrub themselves: a dataclass's generated `__init__`, a
+`__post_init__`, pydantic's `BaseModel.__init__`. Each building site therefore catches whatever
+the construction raised, clears that error's traceback and raises the same object from its own
+frame, whose locals its `finally` already drops. The suites that prove it share this module:
+
+* `GUARDED` names every site, by file, function and the class it builds; the tripwire in
+  `test_constructor_frames.py` compares it with what `src/` actually builds.
+* `Planting` is the stand-in: a class put in place of the real one in the building module, which
+  takes the same arguments, keeps them (and `HELD`) in a frame local, and raises an error a row
+  chose. A stand-in models the frame a constructor leaves on its error, not an allocation that
+  failed; the real fault is run outside the suite (the work package's fault-injection sweep).
+* `SITE_CALLS` calls each site function directly, with arguments that reach the construction.
+"""
+
+from __future__ import annotations
+
+import weakref
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from types import ModuleType
+from typing import Any
+
+from starlette.requests import HTTPConnection
+
+from fastapi_better_auth import (
+    CookieVerifier,
+    CsrfDisabled,
+    RemoteVerifier,
+    StoredSession,
+    StoredUser,
+    User,
+)
+from fastapi_better_auth._internal import (
+    cookie_parsing,
+    cookie_verifier,
+    jwt_verifier,
+    remote_verifier,
+)
+from fastapi_better_auth._internal.stores import session_document, sqlalchemy_core
+from tests.refusal_frames import COOKIE_NAME, COOKIE_VALUE, SECRET, TOKEN, Store, request
+from tests.transports import ScriptedTransport, json_reply
+
+HELD = "stand-in-held-credential-0f3c9a7e5b"
+"""What every stand-in keeps in its own frame, beside the arguments it was handed: found anywhere
+on an error, it means the constructor's frame is still there."""
+
+GUARDED: frozenset[tuple[str, str, str]] = frozenset(
+    {
+        ("cookie_parsing.py", "parse_signed_value", "ParsedCookie"),
+        ("cookie_verifier.py", "extract", "CookieCredential"),
+        ("remote_verifier.py", "extract", "RemoteCredential"),
+        ("sqlalchemy_core.py", "session_from", "StoredSession"),
+        ("sqlalchemy_core.py", "user_from", "StoredUser"),
+        ("session_document.py", "parse_session_document", "StoredSession"),
+        ("session_document.py", "parse_stored_user", "StoredUser"),
+        ("cookie_verifier.py", "_session", "Session"),
+        ("remote_verifier.py", "_build_session", "Session"),
+        ("jwt_verifier.py", "_session", "Session"),
+    }
+)
+"""Every place `src/` builds one of `BUILT`, guarded as `parse_signed_value` is."""
+
+BUILT = frozenset(name for _, _, name in GUARDED)
+
+
+class Interrupted(BaseException):
+    """An error that is no `Exception`, as a compiled extension's panic is. Private, so neither
+    the event loop nor pytest treats it as a signal (`KeyboardInterrupt`, `SystemExit` are)."""
+
+
+class PlantedMemoryError(MemoryError):
+    """A `MemoryError` a weak reference can be taken to: the built-in one cannot."""
+
+
+class PlantedValueError(ValueError):
+    """A `ValueError` a weak reference can be taken to."""
+
+
+class Kept:
+    """What the stand-in's frame holds: `HELD`, and the arguments it was handed."""
+
+    def __init__(self, *held: object) -> None:
+        self.held = held
+
+
+class Planting:
+    """One stand-in class, what it raised, and a weak reference to what its frame kept.
+
+    The error is made by `make` and never bound in the stand-in's frame, so the frame and the
+    error do not keep each other alive. With `weak=True` only a weak reference to the error is
+    kept here too, so a row can ask whether anything else still holds it.
+    """
+
+    def __init__(self, make: Callable[[], BaseException], *, weak: bool = False) -> None:
+        self._make = make
+        self._weak = weak
+        self.raised: list[BaseException] = []
+        self.raised_weakly: list[weakref.ref[BaseException]] = []
+        self.kept: list[weakref.ref[Kept]] = []
+
+    def error(self) -> BaseException:
+        made = self._make()
+        if self._weak:
+            self.raised_weakly.append(weakref.ref(made))
+        else:
+            self.raised.append(made)
+        return made
+
+    def stand_in(self) -> type[Any]:
+        planting = self
+
+        class StandIn:
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                kept = Kept(HELD, args, kwargs)
+                planting.kept.append(weakref.ref(kept))
+                raise planting.error()
+
+        return StandIn
+
+    @property
+    def only(self) -> BaseException:
+        assert len(self.raised) == 1, f"the stand-in ran {len(self.raised)} times"
+        return self.raised[0]
+
+
+@dataclass(frozen=True)
+class Site:
+    """Where a class is looked up when a site builds it."""
+
+    module: ModuleType
+    name: str
+
+
+SITES: dict[str, Site] = {
+    "S1": Site(cookie_parsing, "ParsedCookie"),
+    "S2": Site(cookie_verifier, "CookieCredential"),
+    "S3": Site(remote_verifier, "RemoteCredential"),
+    "S4": Site(sqlalchemy_core, "StoredSession"),
+    "S5": Site(sqlalchemy_core, "StoredUser"),
+    "S6": Site(session_document, "StoredSession"),
+    "S7": Site(session_document, "StoredUser"),
+    "S8": Site(cookie_verifier, "Session"),
+    "S9": Site(remote_verifier, "Session"),
+    "S10": Site(jwt_verifier, "Session"),
+}
+
+# ---------------------------------------------------------------- each site, called directly
+
+FUTURE = datetime.now(timezone.utc) + timedelta(days=30)
+USER_PAYLOAD = {"id": "u1", "email": "seed@example.com"}
+DOCUMENT: dict[str, Any] = {
+    "session": {
+        "id": "s1",
+        "token": TOKEN,
+        "userId": "u1",
+        "expiresAt": "2999-01-01T00:00:00.000Z",
+    },
+    "user": {"id": "u1", "email": "seed@example.com", "banned": False},
+}
+CLAIMS: dict[str, Any] = {
+    "id": "u1",
+    "sub": "u1",
+    "email": "seed@example.com",
+    "iat": int(FUTURE.timestamp()) - 60,
+    "exp": int(FUTURE.timestamp()),
+}
+DISABLED = CsrfDisabled(reason="these rows are about a constructor's frames, not CSRF")
+
+
+def _plan() -> sqlalchemy_core.Plan:
+    columns = {"session": sqlalchemy_core.SESSION_COLUMNS, "user": sqlalchemy_core.USER_COLUMNS}
+    return sqlalchemy_core.plan_for("session", "user", None, columns)
+
+
+def _rows(plan: sqlalchemy_core.Plan) -> list[dict[str, Any]]:
+    row: dict[str, Any] = {f"s_{name}": None for name in plan.session_columns}
+    row.update({f"u_{name}": None for name in plan.user_columns})
+    row.update(
+        {
+            "s_id": "s1",
+            "s_expiresAt": FUTURE,
+            "s_userId": "u1",
+            "s_token": TOKEN,
+            "u_id": "u1",
+            "u_email": "seed@example.com",
+            "u_banned": False,
+        }
+    )
+    return [row]
+
+
+def _record() -> tuple[StoredSession, StoredUser]:
+    user = StoredUser(id="u1", payload=USER_PAYLOAD, banned=False)
+    record = StoredSession(
+        token=TOKEN,
+        user_id="u1",
+        expires_at=FUTURE,
+        payload={"id": "s1", "token": TOKEN, "userId": "u1"},
+        user=user,
+        id="s1",
+    )
+    return record, user
+
+
+def _connection() -> HTTPConnection:
+    return request(cookies=[f"{COOKIE_NAME}={COOKIE_VALUE}"])
+
+
+def _cookie_verifier() -> CookieVerifier:
+    return CookieVerifier(secret=SECRET, store=Store(), csrf=DISABLED, secure_cookies=False)
+
+
+def _remote_verifier() -> RemoteVerifier:
+    return RemoteVerifier(
+        base_url="https://auth.example.com",
+        csrf=DISABLED,
+        transport=ScriptedTransport(json_reply(None)),
+        secure_cookies=False,
+    )
+
+
+def _s4() -> object:
+    plan = _plan()
+    return sqlalchemy_core.session_from(_rows(plan), plan, TOKEN)
+
+
+def _s5() -> object:
+    plan = _plan()
+    return sqlalchemy_core.user_from(_rows(plan), plan, TOKEN)
+
+
+def _s8() -> object:
+    record, user = _record()
+    return cookie_verifier._session(  # pyright: ignore[reportPrivateUsage]
+        record, user, TOKEN, User, (COOKIE_NAME, COOKIE_VALUE), None
+    )
+
+
+def _s9() -> object:
+    record, user = _record()
+    return remote_verifier._build_session(  # pyright: ignore[reportPrivateUsage]
+        record, user, TOKEN, User, (COOKIE_NAME, COOKIE_VALUE), None
+    )
+
+
+def _s10() -> object:
+    return jwt_verifier._session(dict(CLAIMS), User)  # pyright: ignore[reportPrivateUsage]
+
+
+SITE_CALLS: dict[str, Callable[[], object]] = {
+    "S1": lambda: cookie_parsing.parse_signed_value(COOKIE_VALUE),
+    "S2": lambda: _cookie_verifier().extract(_connection()),
+    "S3": lambda: _remote_verifier().extract(_connection()),
+    "S4": _s4,
+    "S5": _s5,
+    "S6": lambda: session_document.parse_session_document(DOCUMENT, TOKEN),
+    "S7": lambda: session_document.parse_stored_user(DOCUMENT["user"], TOKEN),
+    "S8": _s8,
+    "S9": _s9,
+    "S10": _s10,
+}
