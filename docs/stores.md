@@ -99,8 +99,10 @@ equivalent — it reads one stored JSON document, and a document has no SELECT t
 **A stored `expiresAt` or `banExpires` must name an instant.** A value with no time zone is read
 as UTC, which is what Better Auth writes into SQLite and MySQL columns that carry none. A value
 whose time zone gives no UTC offset is not read as UTC: it is unreadable, the lookup is a miss
-(a `401`), and a `WARNING` names the field on every lookup. An unreadable `banExpires` refuses
-the user whatever `banned` says: a user row the store cannot read whole is a miss.
+(a `401`), and a `WARNING` comes on every lookup. The store warns about the first field it could
+not read and stops, so the line names that field: when `banned` is unreadable too, it names
+`banned`. An unreadable `banExpires` refuses the user whatever `banned` says: a user row the store
+cannot read whole is a miss.
 
 ## SQL store parameters
 

@@ -88,10 +88,11 @@ The `WARNING` names the driver error class and its SQLSTATE. `42501` means the d
 ## SQL store: a `WARNING` that a stored session or user is unusable, naming `expiresAt` or `banExpires`
 
 The stored `expiresAt` is empty, or the database driver handed back a time whose time zone gives
-no UTC offset, so the store cannot tell when the session expires or the ban lifts. That lookup is a miss,
-a `401`, and the `WARNING` comes again on every request for that session. Better Auth writes UTC:
-check the row, the column's type and the driver's time-zone settings. See
-[Session stores](stores.md#the-shipped-stores).
+no UTC offset, so the store cannot tell when the session expires or the ban lifts. That lookup is a
+miss, a `401`, and the `WARNING` comes again on every request for that session. The store warns
+about the first field it could not read and stops, so the line names that field: when `banned` is
+unreadable too, it names `banned`. Better Auth writes UTC: check the row, the column's type and the
+driver's time-zone settings. See [Session stores](stores.md#the-shipped-stores).
 
 ## Mode A: requests are `401` while the store is slow
 

@@ -33,21 +33,27 @@ notes". The full release notes for each version are on the
   database driver that handed back such a value made the record's constructor raise inside the
   lookup, with the stored row, token included, in its frames. No driver is known to return one.
   The stores and the records now ask one question, and a value whose time zone answers no offset,
-  raises when asked, or answers something that is no offset is unreadable: never read as UTC, as a
-  value with no time zone is. On the SQL stores a `banExpires` that is present and cannot be read
+  raises an error when asked, or answers something that is no offset is unreadable: never read as
+  UTC, as a value with no time zone is. A time zone that runs out of memory when asked is not one
+  of these: the `MemoryError` propagates as the fault it is. On the SQL stores a `banExpires` that is present and cannot be read
   as a moment, one of that kind or any other, refuses the user whatever `banned` says, as the Redis
   store and remote mode already did. On the SQL stores a `createdAt` or `updatedAt` with such a
   time zone is now `None` in the payload your user model and `Session.raw` see, with no warning;
   a user model that requires the field fails validation.
   A `StoredSession` or `StoredUser` your own store builds raises its `ValueError` for a time zone
-  that answers no offset, raises when asked, or answers something that is no offset, where it did
-  before only for one that answers no offset.
-  What changes for an operator: on the SQL stores such a row was an `AuthServiceUnavailable` (the
-  `503` under the `503` opt-in) with one `WARNING` until a lookup completed; it is now a miss, the
-  `401` a missing session gets, with a `WARNING` naming the field on every request (for a
-  `banExpires` on a session lookup, two lines: the user's, then the session's own). In Redis and
-  remote mode an `expiresAt` that is not a date now says so in its `WARNING` ("its expiresAt is
-  not a date") instead of "a value it must carry is missing or unreadable".
+  that answers no offset, raises an error when asked, or answers something that is no offset,
+  where it did before only for one that answers no offset; a `MemoryError` from the time zone
+  propagates.
+  What changes for an operator: on the SQL stores a row whose time zone gave no offset was an
+  `AuthServiceUnavailable` (the `503` under the `503` opt-in) with one `WARNING` until a lookup
+  completed; it is now a miss, the `401` a missing session gets, with a `WARNING` naming the field
+  on every request (for a `banExpires` on a session lookup, two lines: the user's, then the
+  session's own). On the SQL stores a `banExpires` of any other kind that is no moment was read
+  before as no expiry, and a user who was not banned was let through; it is now refused, with the
+  same `401` and `WARNING`. In Redis and remote mode an `expiresAt` that is present but not a date
+  now says so in its `WARNING` ("its expiresAt is not a date") when the user half of the document
+  was readable; otherwise the older line, "a value it must carry is missing or unreadable",
+  stays.
 
 ## [0.9.0] - 2026-12-09
 
