@@ -613,6 +613,7 @@ def user_from(
         row = None
         subject = ""
         payload = {}
+        recorded = None
         failure = None
 
 

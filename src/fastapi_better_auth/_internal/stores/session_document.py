@@ -87,7 +87,7 @@ def parse_session_document(document: Mapping[str, Any], subject: str) -> StoredS
         # document and the session in it carry the token, and a store key `subject` is built
         # from it. The user half, raw and promoted, is the user's personal data.
         document = payload = {}
-        session = stored_token = stored_user = user = None
+        session = stored_token = stored_user = user = recorded = None
         subject = ""
         failure = None
 
@@ -136,4 +136,5 @@ def parse_stored_user(payload: Mapping[str, Any], subject: str) -> StoredUser | 
         # the record built from it keeps its own copy.
         subject = ""
         payload = {}
+        recorded = None
         failure = None
