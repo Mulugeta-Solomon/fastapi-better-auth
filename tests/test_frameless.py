@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import ast
 import inspect
+import os
+import subprocess
 import sys
 import textwrap
 import tracemalloc
@@ -287,3 +289,72 @@ def test_the_second_instrument_sees_a_kept_allocation() -> None:
 @pytest.mark.parametrize("shape", list(SHAPES))
 def test_the_walk_keeps_nothing(shape: str) -> None:
     assert kept_by(frameless, SHAPES[shape]()) == 0
+
+
+# ---------------------------------------------------------------- the first call
+
+FRESH = """
+import sys
+import tracemalloc
+
+from fastapi_better_auth._internal.frameless import frameless
+
+
+def noop(error):
+    return error
+
+
+def probe(error, call):
+    tracemalloc.reset_peak()
+    before = tracemalloc.get_traced_memory()[0]
+    call(error)
+    current, peak = tracemalloc.get_traced_memory()
+    return peak - before
+
+
+def deep(depth, error):
+    if depth:
+        return deep(depth - 1, error)
+    control = probe(error, noop)
+    return control, probe(error, frameless)
+
+
+noop(None)
+error = MemoryError()
+tracemalloc.start()
+sys.settrace(None)
+tracemalloc.get_traced_memory()
+control, measured = deep(int(sys.argv[1]), error)
+print(control, measured)
+"""
+
+FREE_FRAMES = 200
+"""CPython 3.10 keeps up to this many finished frames ready for reuse (`PyFrame_MAXFREELIST`)."""
+
+
+def test_the_first_call_the_module_makes_itself_allocates_nothing() -> None:
+    """In an interpreter that has only imported the module, with more calls open than 3.10 keeps
+    ready-made frames, the first call to `frameless` allocates no more than a call to a function
+    that has already run once. Without the module's own first call, that call has to allocate its
+    frame on 3.10; on 3.13 frames are not allocated one by one, so it reads the same either way.
+
+    A child process, because the point is what the first call in a process costs.
+    """
+    clean = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("COV_CORE", "COVERAGE"))
+    }
+
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", FRESH, str(FREE_FRAMES + 100)],
+        capture_output=True,
+        text=True,
+        env=clean,
+        timeout=120,
+        check=False,
+    )
+
+    assert done.returncode == 0, done.stderr
+    control, measured = (int(word) for word in done.stdout.split())
+    assert measured <= control, f"the first call allocated {measured - control} bytes more"
