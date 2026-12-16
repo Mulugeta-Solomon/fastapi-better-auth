@@ -336,6 +336,30 @@ LOGGING_SITES: frozenset[tuple[str, str]] = frozenset(
 )
 """Every place that contains an accident and logs it, guarded as `_verified` is."""
 
+_REQUEST = "the request or connection: it carries the credential, and SECURITY.md says so"
+_MODEL = "a user model class, chosen by the application: it holds no value from a request"
+_URL = "the upstream's address, from configuration: the credential is in `headers` and `content`"
+_SIZE = "a byte count from configuration"
+
+MAY_STAY: dict[tuple[str, str], dict[str, str]] = {
+    ("core.py", "BetterAuth._authenticate"): {"connection": _REQUEST, "user_model": _MODEL},
+    ("cookie_verifier.py", "CookieVerifier.extract"): {"connection": _REQUEST},
+    ("cookie_verifier.py", "CookieVerifier.verify"): {"user_model": _MODEL},
+    ("jwt_verifier.py", "JwtVerifier.extract"): {"connection": _REQUEST},
+    ("jwt_verifier.py", "JwtVerifier.verify"): {"user_model": _MODEL},
+    ("remote_verifier.py", "RemoteVerifier.extract"): {"connection": _REQUEST},
+    ("remote_verifier.py", "RemoteVerifier.verify"): {"user_model": _MODEL},
+    ("csrf.py", "CsrfFacts.from_connection"): {
+        "connection": _REQUEST,
+        "policy": "the configured CSRF policy: the application's object, which outlives the request",
+    },
+    ("httpx_transports.py", "_HttpxFamilyTransport.get"): {"url": _URL, "max_bytes": _SIZE},
+    ("httpx_transports.py", "_HttpxFamilyTransport.post"): {"url": _URL, "max_bytes": _SIZE},
+    ("parsing.py", "parse_user"): {"user_model": _MODEL},
+}
+"""A parameter a raise site's outer `finally` does not rebind, with the reason the frame may keep
+it. A new parameter that is neither rebound nor named here fails `test_memory_tripwire.py`."""
+
 FRAMELESS_LOGGERS: frozenset[tuple[str, str]] = frozenset(
     {("core.py", "_contained_frameless"), ("authz.py", "_contained_frameless")}
 )

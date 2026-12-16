@@ -17,7 +17,7 @@ from __future__ import annotations
 import ast
 import inspect
 import pathlib
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 
 import pytest
@@ -30,6 +30,7 @@ from tests.memory_sites import (
     FRAMELESS_LOGGERS,
     GUIDE,
     LOGGING_SITES,
+    MAY_STAY,
     RAISE_SITES,
 )
 
@@ -237,6 +238,45 @@ def _building_in(finalbody: list[ast.stmt]) -> str | None:
     return None
 
 
+def parameters_of(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
+    """Every parameter but `self` and `cls`, by `ast`."""
+    arguments = node.args
+    named = [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]
+    named += [each for each in (arguments.vararg, arguments.kwarg) if each is not None]
+    return [each.arg for each in named if each.arg not in ("self", "cls")]
+
+
+def _dealt_with(finalbody: list[ast.stmt]) -> set[str]:
+    """Every name the outer `finally` rebinds or deletes."""
+    return {
+        each.id
+        for statement in finalbody
+        for each in ast.walk(statement)
+        if isinstance(each, ast.Name) and isinstance(each.ctx, (ast.Store, ast.Del))
+    }
+
+
+def parameters_problem(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, staying: Mapping[str, str]
+) -> str | None:
+    """A parameter the outer `finally` neither rebinds nor deletes, and `staying` does not name."""
+    outer = _body(node)[-1]
+    assert isinstance(outer, ast.Try)
+    dealt = _dealt_with(outer.finalbody)
+    parameters = parameters_of(node)
+    left = [name for name in parameters if name not in dealt and name not in staying]
+    if left:
+        return (
+            f"parameter(s) {left} are neither rebound nor deleted in the outer `finally`: rebind"
+            " each to a constant there, or name it in `MAY_STAY` in tests/memory_sites.py with"
+            " the reason the frame may keep it"
+        )
+    stale = [name for name in staying if name not in parameters or name in dealt]
+    if stale:
+        return f"`MAY_STAY` names {stale}, which are no parameter or are dealt with: remove them"
+    return None
+
+
 def raise_site_problem(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
     """What is missing from the guard, or `None` when the whole shape is there."""
     body = _body(node)
@@ -258,6 +298,7 @@ def raise_site_problem(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | No
         return f"the inner `try` has handlers other than `except MemoryError as exc: {KEPT} = exc`"
     if inner.finalbody or inner.orelse:
         return "the inner `try` has an `else` or a `finally`"
+    # No behaviour row sees the next two (`raise starved` with no `from`, `starved = None`): only here.
     if not _walks_then_raises(after):
         return f"`frameless({KEPT})` and `raise {KEPT}` do not follow the inner `try`"
     if not _resets_kept(outer.finalbody):
@@ -378,15 +419,20 @@ def test_every_listed_site_is_in_src_with_its_whole_shape() -> None:
 
     gone = sorted((RAISE_SITES | LOGGING_SITES | FRAMELESS_LOGGERS) - set(found))
     assert not gone, f"tests/memory_sites.py names what src/ no longer has: {gone}"
-    problems = [
-        f"{file}:{name}: {problem}"
-        for (file, name), judge in [
-            *((key, raise_site_problem) for key in sorted(RAISE_SITES)),
-            *((key, logging_place_problem) for key in sorted(LOGGING_SITES)),
-            *((key, frameless_logger_problem) for key in sorted(FRAMELESS_LOGGERS)),
-        ]
-        if (problem := judge(found[(file, name)].node)) is not None
+
+    found_problems: list[tuple[tuple[str, str], str | None]] = []
+    for key in sorted(RAISE_SITES):
+        node = found[key].node
+        found_problems.append(
+            (key, raise_site_problem(node) or parameters_problem(node, MAY_STAY.get(key, {})))
+        )
+    found_problems += [
+        (key, logging_place_problem(found[key].node)) for key in sorted(LOGGING_SITES)
     ]
+    found_problems += [
+        (key, frameless_logger_problem(found[key].node)) for key in sorted(FRAMELESS_LOGGERS)
+    ]
+    problems = [f"{file}:{name}: {problem}" for (file, name), problem in found_problems if problem]
     assert not problems, "\n".join([*problems, GUIDE, LOGGING_GUIDE])
 
 
@@ -507,6 +553,48 @@ def test_the_tripwire_lets_a_finally_clear_without_building(clearing: str) -> No
     source = GUARDED.replace('token = ""', clearing)
 
     assert judged(source) is None, clearing
+
+
+def parameters_of_guarded(source: str, staying: Mapping[str, str]) -> str | None:
+    (function,) = [each for each in functions(ast.parse(source), "planted.py")]
+    return parameters_problem(function.node, staying)
+
+
+TWO_PARAMETERS = GUARDED.replace("fetch(token)", "fetch(self, token, *, scope, **extra)")
+
+
+def test_the_tripwire_wants_every_parameter_dealt_with_or_named() -> None:
+    problem = parameters_of_guarded(TWO_PARAMETERS, {})
+
+    assert problem is not None
+    assert "['scope', 'extra']" in problem and "MAY_STAY" in problem
+
+
+@pytest.mark.parametrize(
+    "finally_line",
+    ["scope = None", "del scope", "scope = extra = other"],
+)
+def test_the_tripwire_takes_a_rebind_or_a_delete_as_dealing_with_a_parameter(
+    finally_line: str,
+) -> None:
+    source = TWO_PARAMETERS.replace('token = ""', f'token = ""\n        {finally_line}')
+    staying = {"extra": "kept on purpose"} if "extra" not in finally_line else {}
+
+    assert parameters_of_guarded(source, staying) is None
+
+
+def test_the_tripwire_takes_a_named_parameter_with_its_reason() -> None:
+    staying = {"scope": "a class", "extra": "a mapping from configuration"}
+
+    assert parameters_of_guarded(TWO_PARAMETERS, staying) is None
+
+
+def test_the_tripwire_refuses_a_stay_that_names_nothing_left() -> None:
+    staying = {"scope": "a class", "extra": "a mapping", "token": "rebound anyway", "gone": "x"}
+
+    problem = parameters_of_guarded(TWO_PARAMETERS, staying)
+
+    assert problem is not None and "'token'" in problem and "'gone'" in problem
 
 
 def test_the_tripwire_says_where_a_finally_builds() -> None:
