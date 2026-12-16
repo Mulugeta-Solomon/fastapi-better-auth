@@ -662,7 +662,6 @@ async def _verified(
             if failure is None:
                 raise
         except MemoryError as exc:
-            credential = answer = None
             # `failure` too, so it is bound on every path for the checker; replaced below.
             starved = failure = exc
         except Exception as exc:  # noqa: BLE001 - see _contained: a 500 here is the leak
