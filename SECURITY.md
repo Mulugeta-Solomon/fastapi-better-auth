@@ -217,15 +217,15 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   runner's frames on that cancellation hold none of it. What stays is the user's id and
   the ban: whether and until when the user is banned and, when an unexpected error leaves a
   shipped store's parser, the `banned` and `banExpires` values as they were stored, readable or
-  not. When memory runs out beneath one of the library's entry points (the dispatcher and the
+  not. A `MemoryError` that leaves one of the library's entry points (the dispatcher and the
   authorization gates, `startup()`, the built-in verifiers' `extract` and `verify`,
   `RemoteVerifier.prepare()` and `probe()`, the shipped CSRF policies' `check` and `token_for`,
   `CsrfFacts.from_connection`, the shipped stores' lookups and `connect()`, the shipped HTTP
-  adapters' `get` and `post`, and `parse_user`), the `MemoryError` is raised from that entry point
-  with nothing beneath it on its traceback, and that frame holds no credential, row or user apart
-  from the request; where the library logs one instead, the record has no stack. Where the library
-  already answers such a failure with a refusal (a failed store lookup or upstream exchange), it
-  still does. Seven things are
+  adapters' `get` and `post`, and `parse_user`) is raised from that entry point with nothing
+  beneath it on its traceback, and that frame holds no credential, row or user apart from the
+  request; where the library logs one instead, the record has no stack. Where the library already
+  answers a memory failure with a refusal (a failed store lookup or upstream exchange, for
+  example), it still does. Seven things are
   outside this. The request carries the credential, and every frame that was handed it still
   holds it, the framework's and this library's alike, on a traceback and on the call stack; the
   library cannot scrub it. While that exception is being logged, a dispatcher frame further up

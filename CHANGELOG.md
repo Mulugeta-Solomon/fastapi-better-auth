@@ -54,21 +54,21 @@ notes". The full release notes for each version are on the
   now says so in its `WARNING` ("its expiresAt is not a date") when the user half of the document
   was readable; otherwise the older line, "a value it must carry is missing or unreadable",
   stays.
-- **When memory ran out beneath one of the library's entry points, the error carried the frames
-  between that entry point and the place memory ran out.** In 0.9.0 and earlier, such a
-  `MemoryError` left with every frame beneath the library function your code or the framework
-  called, and what those frames held: the session token, the cookie, a stored row and the user.
-  It is now raised from that function with nothing beneath it on its traceback, and that
-  function's frame holds no credential, row or user apart from the request. The entry points are
-  the dispatcher behind `current_session`, `optional_session` and the authorization gates, the
-  gates themselves, `startup()`, the built-in verifiers' `extract` and `verify`,
-  `RemoteVerifier.prepare()` and `probe()`, the shipped CSRF policies' `check` and `token_for`,
-  `CsrfFacts.from_connection`, the shipped stores' lookups and `connect()`, the shipped HTTP
-  adapters' `get` and `post`, and `parse_user`. Where the library contains one, in a verifier, a
-  rule or a membership lookup, it is logged at `ERROR` with the same message as before and no
-  stack, and the request is answered as before; where it already answered such a failure with a
-  refusal (a failed store lookup or upstream exchange), it still does. A traceback of such an
-  error no longer shows the lines beneath the function called.
+- **A `MemoryError` that left one of the library's entry points carried the frames between that
+  entry point and the place it was raised.** In 0.9.0 and earlier, it left with every frame
+  beneath the library function your code or the framework called, and what those frames held: the
+  session token, the cookie, a stored row and the user. It now leaves that function with nothing
+  beneath it on its traceback, and that function's frame holds no credential, row or user apart
+  from the request. The entry points are the dispatcher behind `current_session`,
+  `optional_session` and the authorization gates, the gates themselves, `startup()`, the built-in
+  verifiers' `extract` and `verify`, `RemoteVerifier.prepare()` and `probe()`, the shipped CSRF
+  policies' `check` and `token_for`, `CsrfFacts.from_connection`, the shipped stores' lookups and
+  `connect()`, the shipped HTTP adapters' `get` and `post`, and `parse_user`. Where the library
+  contains one, in a verifier, a rule or a membership lookup, it is logged at `ERROR` with the
+  same message as before and no stack, and the request is answered as before; where it already
+  answered a memory failure with a refusal (a failed store lookup or upstream exchange, for
+  example), it still does. A traceback of such an error no longer shows the lines beneath the
+  function called.
 
 ## [0.9.0] - 2026-12-09
 
