@@ -14,7 +14,15 @@ from pydantic import model_validator
 
 from fastapi_better_auth import User, parse_user
 from fastapi_better_auth._internal import parsing
-from tests.memory_sites import ERRORS, OTHER_ERRORS, Plant, frameless_from, left_by, stack_kept
+from tests.memory_sites import (
+    ERRORS,
+    OTHER_ERRORS,
+    Plant,
+    covers,
+    frameless_from,
+    left_by,
+    stack_kept,
+)
 
 EMAIL = "memory-parsing-user@example.com"
 PAYLOAD: dict[str, Any] = {"id": "u1", "email": EMAIL}
@@ -31,6 +39,7 @@ def model_firing(plant: Plant) -> type[User]:
     return Firing
 
 
+@covers(("parsing.py", "parse_user"))
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))
 async def test_a_validator(kind: str) -> None:

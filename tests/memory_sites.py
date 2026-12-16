@@ -25,7 +25,7 @@ import sys
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from types import FrameType
-from typing import Any, NoReturn
+from typing import Any, NoReturn, TypeVar
 
 from exceptiongroup import ExceptionGroup
 
@@ -292,6 +292,26 @@ def at_emit() -> Generator[list[Seen], None, None]:
         yield seen
     finally:
         library.removeHandler(handler)
+
+
+# ---------------------------------------------------------------- the rows, for the tripwire
+
+RowT = TypeVar("RowT", bound=Callable[..., Any])
+
+
+def covers(*sites: tuple[str, str], log: bool = False) -> Callable[[RowT], RowT]:
+    """Name the sites (file and qualified name, as in `RAISE_SITES`) a row drives.
+
+    No effect when the row runs: `test_memory_tripwire.py` reads the decorator by `ast`, and
+    fails for a listed site that no row names. `log=True` says the row reads the log record, which
+    a `LOGGING_SITES` entry needs, and the row must then call `at_emit`.
+    """
+    del sites, log
+
+    def mark(row: RowT) -> RowT:
+        return row
+
+    return mark
 
 
 # ---------------------------------------------------------------- the sites, for the tripwire

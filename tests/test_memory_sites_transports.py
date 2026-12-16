@@ -11,13 +11,25 @@ import pytest
 
 from fastapi_better_auth import HttpxTransport
 from fastapi_better_auth._internal import httpx_transports
-from tests.memory_sites import ERRORS, OTHER_ERRORS, Plant, frameless_from, left_by, stack_kept
+from tests.memory_sites import (
+    ERRORS,
+    OTHER_ERRORS,
+    Plant,
+    covers,
+    frameless_from,
+    left_by,
+    stack_kept,
+)
 
 URL = "https://auth.example.com/api/auth/get-session"
 COOKIE = "better-auth.session_token=memory-transport-credential-55c0e1"
 LIMIT = 4096
 
 
+@covers(
+    ("httpx_transports.py", "_HttpxFamilyTransport.get"),
+    ("httpx_transports.py", "_HttpxFamilyTransport.post"),
+)
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))
 @pytest.mark.parametrize("method", ["get", "post"])

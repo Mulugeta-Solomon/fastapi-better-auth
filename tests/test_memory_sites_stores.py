@@ -19,6 +19,7 @@ from tests.memory_sites import (
     ERRORS,
     OTHER_ERRORS,
     Plant,
+    covers,
     frameless_from,
     left_by,
     raising_text,
@@ -48,6 +49,7 @@ def site(name: str) -> str:
 on_asyncio = pytest.mark.parametrize("anyio_backend", ["asyncio"])
 
 
+@covers(("sqlalchemy_store.py", "CoreStore.connect"))
 @pytest.mark.anyio
 @on_asyncio
 @pytest.mark.parametrize("kind", list(ERRORS))
@@ -63,6 +65,7 @@ async def test_connect(sql: SqlStore, kind: str, monkeypatch: pytest.MonkeyPatch
         assert frameless_from(left, plant, site("connect")) == []
 
 
+@covers(("sqlalchemy_store.py", "CoreStore.fetch_session_by_token"))
 @pytest.mark.anyio
 @on_asyncio
 @pytest.mark.parametrize("kind", list(ERRORS))
@@ -94,6 +97,7 @@ async def test_fetch_session_by_token_drops_the_token_its_own_line_holds(sql: Sq
     assert frameless_from(left, plant, site("fetch_session_by_token"), [TOKEN]) == []
 
 
+@covers(("sqlalchemy_store.py", "CoreStore.fetch_user_by_id"))
 @pytest.mark.anyio
 @on_asyncio
 @pytest.mark.parametrize("kind", list(ERRORS))
@@ -136,6 +140,7 @@ def redis_store() -> tuple[RedisSessionStore, RecordingRedis]:
 REDIS_SITE = "redis_store.py:fetch_session_by_token"
 
 
+@covers(("redis_store.py", "RedisSessionStore.fetch_session_by_token"))
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))
 @pytest.mark.parametrize("beneath", ["get", "_record"])

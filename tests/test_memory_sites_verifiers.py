@@ -29,6 +29,7 @@ from tests.memory_sites import (
     OTHER_ERRORS,
     OddClass,
     Plant,
+    covers,
     frameless_from,
     left_by,
     raising_text,
@@ -67,6 +68,7 @@ REMOTE_NEEDLES = [remote_fixtures.TOKEN, remote_fixtures.COOKIE_VALUE]
 # of every class: a row there holds every other class to leaving as itself, and no more.
 
 
+@covers(("cookie_verifier.py", "CookieVerifier.extract"))
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))
 @pytest.mark.parametrize("beneath", ["cookie_pairs", "CookieCredential"])
@@ -87,6 +89,7 @@ async def test_cookie_extract(kind: str, beneath: str, monkeypatch: pytest.Monke
         assert frameless_from(left, plant, site, COOKIE_NEEDLES, ignore=ignored) == []
 
 
+@covers(("remote_verifier.py", "RemoteVerifier.extract"))
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))
 @pytest.mark.parametrize("beneath", ["cookie_pairs", "RemoteCredential"])
@@ -166,6 +169,7 @@ def bearer_connection(plant: Plant, token: str, *, where: str) -> HTTPConnection
     return FiringConnection({"type": "http", "method": "GET", "path": "/", "headers": []})
 
 
+@covers(("jwt_verifier.py", "JwtVerifier.extract"))
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))
 @pytest.mark.parametrize("where", ["getlist", "partition"])
@@ -188,6 +192,7 @@ async def test_jwt_extract(kind: str, where: str) -> None:
 # ---------------------------------------------------------------- verify
 
 
+@covers(("cookie_verifier.py", "CookieVerifier.verify"))
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))
 @pytest.mark.parametrize("beneath", ["verify_signature", "_session"])
@@ -207,6 +212,7 @@ async def test_cookie_verify(kind: str, beneath: str, monkeypatch: pytest.Monkey
         assert frameless_from(left, plant, site, needles, ignore=[verifier]) == []
 
 
+@covers(("remote_verifier.py", "RemoteVerifier.verify"))
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))
 @pytest.mark.parametrize("beneath", ["enforce_policy", "parse_user"])
@@ -227,6 +233,7 @@ async def test_remote_verify(kind: str, beneath: str, monkeypatch: pytest.Monkey
         assert frameless_from(left, plant, site, needles, ignore=ignored) == []
 
 
+@covers(("jwt_verifier.py", "JwtVerifier.verify"))
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))
 @pytest.mark.parametrize("beneath", ["_checked_shape", "_session"])

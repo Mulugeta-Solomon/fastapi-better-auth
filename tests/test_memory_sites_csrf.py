@@ -22,6 +22,7 @@ from tests.memory_sites import (
     ERRORS,
     OTHER_ERRORS,
     Plant,
+    covers,
     frameless_from,
     left_by,
     stack_kept,
@@ -48,6 +49,7 @@ def policy(name: str) -> OriginCheck | SignedDoubleSubmit:
 BENEATH = {"OriginCheck": "_presented_header", "SignedDoubleSubmit": "_reject_forged_token"}
 
 
+@covers(("csrf.py", "OriginCheck.check"), ("csrf.py", "SignedDoubleSubmit.check"))
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))
 @pytest.mark.parametrize("name", list(BENEATH))
@@ -80,6 +82,7 @@ async def test_check_drops_the_facts_it_was_handed(
     assert frameless_from(left, plant, "csrf.py:check", NEEDLES) == []
 
 
+@covers(("csrf.py", "SignedDoubleSubmit.token_for"))
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))
 async def test_token_for(kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -119,6 +122,7 @@ def firing_connection(plant: Plant) -> HTTPConnection:
     return FiringConnection({"type": "http", "method": "POST", "path": "/", "headers": raw})
 
 
+@covers(("csrf.py", "CsrfFacts.from_connection"))
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))
 async def test_from_connection(kind: str) -> None:

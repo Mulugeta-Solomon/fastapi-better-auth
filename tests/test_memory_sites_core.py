@@ -36,6 +36,7 @@ from tests.memory_sites import (
     Plant,
     Seen,
     at_emit,
+    covers,
     framed_links,
     frameless_from,
     left_by,
@@ -87,6 +88,7 @@ LIBRARY_FILES = frozenset({"core.py", "authz.py", "remote_verifier.py"})
 # ---------------------------------------------------------------- raise sites
 
 
+@covers(("core.py", "BetterAuth._authenticate"))
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))
 @pytest.mark.parametrize("chain", list(EXPECTED_LINKS))
@@ -104,6 +106,7 @@ async def test_authenticate(kind: str, chain: str, monkeypatch: pytest.MonkeyPat
         assert link_kinds(left) == EXPECTED_LINKS[chain]
 
 
+@covers(("core.py", "BetterAuth.startup"))
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))
 async def test_startup(kind: str) -> None:
@@ -122,6 +125,9 @@ async def test_startup(kind: str) -> None:
         assert frameless_from(left, plant, "core.py:startup") == []
 
 
+@covers(
+    ("remote_verifier.py", "RemoteVerifier.prepare"), ("remote_verifier.py", "RemoteVerifier.probe")
+)
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))
 @pytest.mark.parametrize("method", ["prepare", "probe"])
@@ -162,6 +168,10 @@ async def member(resource_id: str, session: Session[Any]) -> str:
     return "owner"
 
 
+@covers(
+    ("authz.py", "require_dependency.<locals>.authorized"),
+    ("authz.py", "membership_dependency.<locals>.authorized"),
+)
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))
 @pytest.mark.parametrize(
@@ -286,6 +296,7 @@ def logged_as_today(seen: list[Seen], plant: Plant) -> list[str]:
     return wrong
 
 
+@covers(("core.py", "_extracted"), ("core.py", "_verified"), log=True)
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))
 @pytest.mark.parametrize("method", ["extract", "verify"])
@@ -305,6 +316,7 @@ async def test_a_verifier_s_accident(kind: str, method: str, chain: str) -> None
         assert link_kinds(plant.only) == EXPECTED_LINKS[chain]
 
 
+@covers(("authz.py", "permitted"), ("authz.py", "granted"), log=True)
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))
 @pytest.mark.parametrize("dependency", ["require", "membership"])

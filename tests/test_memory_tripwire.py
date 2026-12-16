@@ -5,7 +5,11 @@ fail when:
 
 * a public callable of an exported name is neither a site nor exempt with a reason;
 * a name in the lists is no longer in `src/`;
-* a raise site lacks any part of the guard, or a logging place lacks any part of its own shape.
+* a raise site lacks any part of the guard, or a logging place lacks any part of its own shape;
+* a raise site's `finally` leaves a parameter alone that `MAY_STAY` does not name, or builds
+  anything;
+* a listed site has no row (`@covers`), or a logging place no row that reads the log record;
+* a function in `src/` that logs is not in the lists, or a listed one no longer does.
 
 The rows that drive each site are in the `test_memory_sites_*.py` files; these only read source.
 Constructors and properties are no sites by kind: they run while the application is built, or
@@ -19,6 +23,7 @@ import inspect
 import pathlib
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from typing import cast
 
 import pytest
 
@@ -506,6 +511,117 @@ def test_every_function_that_logs_a_stack_is_a_listed_logger() -> None:
     assert problem is None, problem
 
 
+# ---------------------------------------------------------------- a row for every site
+
+
+ROW_DIR = pathlib.Path(__file__).resolve().parent
+ROW_FILE_OF = {
+    "core.py": "core",
+    "authz.py": "core",
+    "cookie_verifier.py": "verifiers",
+    "jwt_verifier.py": "verifiers",
+    "csrf.py": "csrf",
+    "sqlalchemy_store.py": "stores",
+    "redis_store.py": "stores",
+    "httpx_transports.py": "transports",
+    "parsing.py": "parsing",
+}
+
+
+def row_file_for(file: str, name: str) -> str:
+    """The `tests/test_memory_sites_*.py` a site's row belongs in, by what the site is."""
+    if file == "remote_verifier.py":
+        kind = "core" if name.endswith((".prepare", ".probe")) else "verifiers"
+    else:
+        kind = ROW_FILE_OF.get(file, "<core|verifiers|csrf|stores|transports|parsing>")
+    return f"tests/test_memory_sites_{kind}.py"
+
+
+def where_to_add(file: str, name: str, *, log: bool) -> str:
+    reading = ", log=True" if log else ""
+    uses = ", a row that uses `at_emit`" if log else ""
+    return (
+        f"add `@covers(({file!r}, {name!r}){reading})` to a row in {row_file_for(file, name)}{uses}"
+    )
+
+
+@dataclass(frozen=True)
+class Row:
+    file: str
+    name: str
+    sites: frozenset[tuple[str, str]]
+    logs: bool
+    reads_log: bool
+
+
+def rows_in(source: str, file: str) -> list[Row]:
+    """Every test function that carries `@covers(...)`, with the sites it names."""
+    found: list[Row] = []
+    for node in ast.parse(source).body:
+        if not isinstance(node, FUNCTIONS) or not node.name.startswith("test_"):
+            continue
+        for decorator in node.decorator_list:
+            if not (isinstance(decorator, ast.Call) and _is_name(decorator.func, "covers")):
+                continue
+            logs = any(
+                keyword.arg == "log" and ast.literal_eval(keyword.value) is True
+                for keyword in decorator.keywords
+            )
+            reads_log = any(
+                isinstance(each, ast.Name) and each.id == "at_emit" for each in ast.walk(node)
+            )
+            sites: frozenset[tuple[str, str]] = frozenset(
+                cast("tuple[str, str]", ast.literal_eval(argument)) for argument in decorator.args
+            )
+            found.append(Row(file, node.name, sites, logs, reads_log))
+    return found
+
+
+def rows() -> list[Row]:
+    return [
+        row
+        for path in sorted(ROW_DIR.glob("test_memory_sites_*.py"))
+        for row in rows_in(path.read_text(encoding="utf-8"), path.name)
+    ]
+
+
+def row_problems(
+    found: list[Row],
+    raise_sites: frozenset[tuple[str, str]],
+    logging_sites: frozenset[tuple[str, str]],
+) -> list[str]:
+    """Every listed site that no row drives, and every row that names or claims what is not so."""
+    named = {site for row in found for site in row.sites}
+    reading = {site for row in found if row.logs and row.reads_log for site in row.sites}
+    listed = raise_sites | logging_sites
+    problems = [
+        f"{file}:{name} is listed and has no row: {where_to_add(file, name, log=False)}"
+        for file, name in sorted(raise_sites - named)
+    ]
+    problems += [
+        f"{file}:{name} logs, and no row that reads the log record names it:"
+        f" {where_to_add(file, name, log=True)}"
+        for file, name in sorted(logging_sites - reading)
+    ]
+    problems += [
+        f"{row.file}:{row.name} names {sorted(row.sites - listed)}, which no list has: remove it"
+        for row in found
+        if row.sites - listed
+    ]
+    problems += [
+        f"{row.file}:{row.name} says `log=True` and never calls `at_emit`"
+        for row in found
+        if row.logs and not row.reads_log
+    ]
+    return problems
+
+
+def test_every_listed_site_has_a_row_and_every_logging_place_a_row_that_reads_the_log() -> None:
+    problems = row_problems(rows(), RAISE_SITES, LOGGING_SITES)
+
+    assert not problems, "\n".join(problems)
+
+
 # ---------------------------------------------------------------- the instrument, both ways
 
 
@@ -791,3 +907,90 @@ def test_a_logging_place_missing_from_its_list_or_stale_in_it_is_named() -> None
     assert list_problem("x", derived, derived) is None
     assert "('core.py', 'b')" in str(list_problem("x", derived, frozenset({("core.py", "a")})))
     assert "('core.py', 'c')" in str(list_problem("x", derived, derived | {("core.py", "c")}))
+
+
+ROWS = """
+@covers(("core.py", "a"), ("core.py", "b"))
+@pytest.mark.anyio
+async def test_one():
+    pass
+
+@covers(("core.py", "log"), log=True)
+async def test_two():
+    with at_emit() as seen:
+        pass
+
+def helper():
+    pass
+
+@covers(("core.py", "ignored"))
+def not_a_row():
+    pass
+"""
+RAISING = frozenset({("core.py", "a"), ("core.py", "b")})
+LOGGING_ONE = frozenset({("core.py", "log")})
+
+
+def test_the_tripwire_reads_the_sites_and_the_log_claim_of_a_row() -> None:
+    found = rows_in(ROWS, "test_memory_sites_planted.py")
+
+    assert [(row.name, sorted(row.sites), row.logs, row.reads_log) for row in found] == [
+        ("test_one", [("core.py", "a"), ("core.py", "b")], False, False),
+        ("test_two", [("core.py", "log")], True, True),
+    ]
+    assert row_problems(found, RAISING, LOGGING_ONE) == []
+
+
+@pytest.mark.parametrize(
+    ("what", "listed", "logging", "expected"),
+    [
+        ("a site with no row", RAISING | {("core.py", "c")}, LOGGING_ONE, "core.py:c is listed"),
+        ("a logging place with no row", RAISING, LOGGING_ONE | {("core.py", "d")}, "core.py:d"),
+        ("a row naming no listed site", RAISING - {("core.py", "b")}, LOGGING_ONE, "no list has"),
+    ],
+)
+def test_the_tripwire_names_a_site_without_a_row_and_a_row_without_a_site(
+    what: str,
+    listed: frozenset[tuple[str, str]],
+    logging: frozenset[tuple[str, str]],
+    expected: str,
+) -> None:
+    problems = row_problems(rows_in(ROWS, "test_memory_sites_planted.py"), listed, logging)
+
+    assert any(expected in problem for problem in problems), what
+
+
+def test_the_message_names_the_file_the_row_belongs_in() -> None:
+    assert "test_memory_sites_core.py" in where_to_add("remote_verifier.py", "R.probe", log=False)
+    assert "test_memory_sites_verifiers.py" in where_to_add(
+        "remote_verifier.py", "R.verify", log=False
+    )
+    assert "test_memory_sites_stores.py" in where_to_add("redis_store.py", "S.f", log=False)
+    asked = where_to_add("authz.py", "granted", log=True)
+    assert "test_memory_sites_core.py" in asked and "log=True" in asked and "at_emit" in asked
+    assert all(
+        "<" not in row_file_for(file, "X.extract") for file in (*ROW_FILE_OF, "remote_verifier.py")
+    )
+    assert {row_file_for(file, name) for file, name in RAISE_SITES | LOGGING_SITES} <= {
+        f"tests/test_memory_sites_{kind}.py"
+        for kind in ("core", "verifiers", "csrf", "stores", "transports", "parsing")
+    }
+
+
+def test_a_logging_place_needs_a_row_that_reads_the_log_record() -> None:
+    quiet = ROWS.replace("with at_emit() as seen:\n        pass", "pass")
+    plain = ROWS.replace(", log=True", "")
+
+    for source in (quiet, plain):
+        problems = row_problems(
+            rows_in(source, "test_memory_sites_planted.py"), RAISING, LOGGING_ONE
+        )
+        assert problems, source
+    assert any(
+        "never calls `at_emit`" in p
+        for p in row_problems(rows_in(quiet, "x.py"), RAISING, LOGGING_ONE)
+    )
+    assert any(
+        "no row that reads the log record" in p
+        for p in row_problems(rows_in(plain, "x.py"), RAISING, LOGGING_ONE)
+    )
