@@ -60,7 +60,7 @@ from .cookie_parsing import (
     unquoted_strictly,
 )
 from .cookie_verifier import DEFAULT_COOKIE_NAME, DEFAULT_SECURE_PREFIX
-from .csrf import CsrfFacts, CsrfPolicy, enforce_policy, validated_policy
+from .csrf import NO_FACTS, CsrfFacts, CsrfPolicy, enforce_policy, validated_policy
 from .errors import (
     AuthServiceUnavailable,
     BetterAuthError,
@@ -68,6 +68,7 @@ from .errors import (
     InvalidCredential,
     SessionError,
 )
+from .frameless import frameless
 from .labels import cookie_source
 from .models import Session, User
 from .negative_cache import MAX_REMEMBERED_MISSES, NEGATIVE_TTL, NegativeCache
@@ -422,30 +423,40 @@ class RemoteVerifier:
         Synchronous, non-raising, and - unlike Mode A - it observes nothing about `session_data`:
         Mode C never parses that cookie and never forwards it.
         """
-        header = "; ".join(connection.headers.getlist(COOKIE_HEADER))
+        starved: MemoryError | None = None
         failure: BaseException | None = None
+        facts = NO_FACTS
         try:
-            if len(header) > MAX_COOKIE_HEADER_BYTES:
-                return None
-            pairs = cookie_pairs(header)
-            if len(pairs) > MAX_COOKIE_PAIRS:
-                return None
-            matched = tuple(
-                (name, value) for name, value in pairs if name in self._acceptable and value.strip()
-            )
-            if not matched:
-                return None
-            facts = CsrfFacts.from_connection(connection, policy=self._csrf)
             try:
-                return RemoteCredential(pairs=matched, facts=facts)
-            except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
-                failure = exc
-            failure.__traceback__ = None  # as `parse_signed_value`: the constructor's frames go
-            raise failure
+                header = "; ".join(connection.headers.getlist(COOKIE_HEADER))
+                if len(header) > MAX_COOKIE_HEADER_BYTES:
+                    return None
+                pairs = cookie_pairs(header)
+                if len(pairs) > MAX_COOKIE_PAIRS:
+                    return None
+                matched = tuple(
+                    (name, value)
+                    for name, value in pairs
+                    if name in self._acceptable and value.strip()
+                )
+                if not matched:
+                    return None
+                facts = CsrfFacts.from_connection(connection, policy=self._csrf)
+                try:
+                    return RemoteCredential(pairs=matched, facts=facts)
+                except BaseException as exc:  # noqa: BLE001 - the same object is raised below
+                    failure = exc
+                failure.__traceback__ = None  # as `parse_signed_value`: the constructor's frames go
+                raise failure
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
         finally:
             # The operator's policy can raise: nothing raw rides out on the traceback.
             header = pairs = matched = None
-            failure = None
+            facts = NO_FACTS
+            failure = starved = None
 
     async def verify(self, credential: Any, user_model: type[UserModelT]) -> Session[UserModelT]:
         """Verify a cookie `extract` found, in the pinned order, and build the session it proves.
@@ -468,36 +479,46 @@ class RemoteVerifier:
             SessionRevoked: A banned user, or a `200 null` whose signature a keyring verified.
             AuthServiceUnavailable: Every unreachable or unreadable upstream answer.
         """
-        if not isinstance(credential, RemoteCredential):
-            raise InvalidCredential(reason="remote credential snapshot is not this verifier's")
+        starved: MemoryError | None = None
+        outbound: dict[str, str] | None = None
         material = name = token = ""
-        outbound: dict[str, str] = {}
         try:
-            name, material = resolve_named_cookie(credential.pairs, self._base)
-            token = _rung_one(material)
-            marker = fingerprint(token)
-            origin = enforce_policy(self._csrf, credential.facts, token)
-            verified = self._rung_two(material, marker)
-            if self._cache.holds(material):
-                raise null_outcome(verified, marker)
-            if self._backoff.latched():
-                raise AuthServiceUnavailable(
-                    reason=f"get-session is backing off after a recent rate-limit (429) [{marker}]"
-                )
-            await self._ready()
-            outbound = self._outbound(name, material)
-            response = await self._fetched(outbound, marker)
-            self._backoff.observe(response)
-            record = self._document(response, material, marker, verified)
-            return self._session(record, token, marker, user_model, (name, material), origin)
+            try:
+                if not isinstance(credential, RemoteCredential):
+                    raise InvalidCredential(
+                        reason="remote credential snapshot is not this verifier's"
+                    )
+                name, material = resolve_named_cookie(credential.pairs, self._base)
+                token = _rung_one(material)
+                marker = fingerprint(token)
+                origin = enforce_policy(self._csrf, credential.facts, token)
+                verified = self._rung_two(material, marker)
+                if self._cache.holds(material):
+                    raise null_outcome(verified, marker)
+                if self._backoff.latched():
+                    raise AuthServiceUnavailable(
+                        reason="get-session is backing off after a recent rate-limit (429)"
+                        f" [{marker}]"
+                    )
+                await self._ready()
+                outbound = self._outbound(name, material)
+                response = await self._fetched(outbound, marker)
+                self._backoff.observe(response)
+                record = self._document(response, material, marker, verified)
+                return self._session(record, token, marker, user_model, (name, material), origin)
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
         finally:
             # `credential`/`record`/`response` carry the forwarded cookie/token as frame locals;
             # every verify() exit - success, the D-094/180/210 refusals, and the WP15 cache/latch/
             # limiter/ready gates - routes through this finally, so all are cleared here (D-210).
             credential = None
             material = name = token = ""
-            record = response = None
-            outbound.clear()
+            record = response = starved = None
+            if outbound is not None:
+                outbound.clear()
 
     def _rung_two(self, material: str, marker: str) -> bool:
         """The keyring pre-check, only when a secret is configured. Returns whether it verified.
