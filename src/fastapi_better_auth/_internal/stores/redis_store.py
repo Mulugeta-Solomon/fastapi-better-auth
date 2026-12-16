@@ -10,6 +10,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
 
 from ..errors import ConfigurationError
+from ..frameless import frameless
 from ..reasons import safe_label
 from .diagnostics import unusable
 from .records import StoredSession, StoredUser
@@ -314,29 +315,36 @@ class RedisSessionStore:
 
         See `SessionStore.fetch_session_by_token`. A blank token never reaches Redis.
         """
-        if not token.strip():
-            return None
-        key = f"{self._prefix}{token}"
+        starved: MemoryError | None = None
+        key = ""
         value: object = None
         document: Mapping[str, Any] | None = None
         record: StoredSession | None = None
         try:
-            value = await self._client.get(key)
-            if value is None:
-                return None
-            document = self._document(value, key)
-            if document is None:
-                return None
-            record = self._record(document, token, key)
-            if record is None:
-                return None
-            return await self._unless_revoked(record, key)
+            try:
+                if not token.strip():
+                    return None
+                key = f"{self._prefix}{token}"
+                value = await self._client.get(key)
+                if value is None:
+                    return None
+                document = self._document(value, key)
+                if document is None:
+                    return None
+                record = self._record(document, token, key)
+                if record is None:
+                    return None
+                return await self._unless_revoked(record, key)
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
         finally:
             # A client failure propagates through this frame untranslated, and a reporter that
             # captures frame locals would find the token, the key built from it and the stored
             # document here (D-094). The return value is already computed; these are not it.
             token = key = ""
-            value = document = record = None
+            value = document = record = starved = None
 
     async def fetch_user_by_id(self, user_id: str) -> StoredUser | None:
         """Always a miss, and never a command.
