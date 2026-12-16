@@ -192,6 +192,28 @@ async def test_a_gate(
         assert frameless_from(left, plant, site, NEEDLES) == []
 
 
+GRANT = "memory-core-grant-9d3e41c7"
+
+
+@covers(("authz.py", "membership_dependency.<locals>.authorized"))
+@pytest.mark.anyio
+async def test_a_membership_gate_drops_the_grant_it_holds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fault comes once the lookup has answered, while the gate builds the `Membership`."""
+    plant = Plant("MemoryError")
+    monkeypatch.setattr(authz, "Membership", plant.stand_in_class())
+
+    async def granting(resource_id: str, session: Session[Any]) -> str:
+        del resource_id, session
+        return GRANT
+
+    auth = BetterAuth(verifiers=[accepting()])
+    scoped = auth.require_membership("org_id", granting, reason="a rule of the application's")
+
+    left = await left_by(lambda: scoped(org_id="org_a", session=SESSION))
+
+    assert frameless_from(left, plant, "authz.py:authorized", [*NEEDLES, GRANT]) == []
+
+
 @pytest.mark.anyio
 async def test_a_failure_of_the_walk_itself_leaves_the_site_s_frame_clean(
     monkeypatch: pytest.MonkeyPatch,
