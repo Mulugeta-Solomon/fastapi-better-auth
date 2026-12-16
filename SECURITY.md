@@ -246,7 +246,10 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   upstream answer. Where the library builds a record itself, it takes those frames off the error;
   where you build one, do the same before the error leaves your code or reaches a reporter that
   captures frame locals: catch it, set its `__traceback__` to `None` outside the `except`, and
-  raise the same object again.
+  raise the same object again. A memory failure inside the library is raised from the library
+  function that was called, with nothing beneath it on its traceback, and that function's frame
+  holds no credential, row or user apart from the request; where the library logs one, the log
+  line has no stack.
 
 ## Deployment hazards this library cannot fix
 
