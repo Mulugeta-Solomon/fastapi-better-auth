@@ -145,7 +145,8 @@ def raising_text(value: str, plant: Plant) -> RaisingText:
 
 
 class OddClass:
-    """An object whose `__class__` raises a plant's error, so `inspect.isawaitable` does."""
+    """An object whose `__class__` raises a plant's error the first time it is read, so the first
+    `isinstance` or `inspect.isawaitable` asked about it does; later reads, a test's, answer."""
 
     def __init__(self, credential: str, plant: Plant) -> None:
         self.credential = credential
@@ -153,7 +154,9 @@ class OddClass:
 
     @property
     def __class__(self) -> type[Any]:  # pyright: ignore[reportIncompatibleMethodOverride]
-        self.plant.fire()
+        if not self.plant.raised:
+            self.plant.fire()
+        return type(self)
 
 
 # ---------------------------------------------------------------- what leaves

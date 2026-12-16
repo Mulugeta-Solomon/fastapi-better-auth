@@ -1,0 +1,218 @@
+"""The shipped verifiers: a memory failure beneath `extract` or `verify` leaves with nothing
+beneath the method, and the method's own frame holds no credential, claim or cookie.
+
+Driven as a custom verifier composing a shipped one calls it, directly. On a request both run
+inside the dispatcher, whose rows are in `test_memory_sites_core.py`. `tests/memory_sites.py`
+has the plant and the checks.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from starlette.datastructures import Headers
+from starlette.requests import HTTPConnection
+
+from fastapi_better_auth import CookieVerifier, CsrfDisabled, RemoteVerifier, User
+from fastapi_better_auth._internal import cookie_verifier, jwt_verifier, remote_verifier
+from tests import refusal_frames, remote_fixtures
+from tests.memory_sites import (
+    ERRORS,
+    OTHER_ERRORS,
+    OddClass,
+    Plant,
+    frameless_from,
+    left_by,
+    raising_text,
+    stack_kept,
+)
+from tests.tokens import claims
+from tests.transports import ScriptedTransport, json_reply
+
+EMAIL = "seed@example.com"
+"""In the stored user, in the upstream document and in the token's claims."""
+
+
+def cookie_mode() -> tuple[CookieVerifier, HTTPConnection]:
+    verifier = CookieVerifier(
+        secret=refusal_frames.SECRET,
+        store=refusal_frames.Store(session=refusal_frames.stored_session()),
+        csrf=CsrfDisabled(reason="these rows are not about cross-site request forgery"),
+        secure_cookies=False,
+    )
+    cookie = f"{refusal_frames.COOKIE_NAME}={refusal_frames.COOKIE_VALUE}"
+    return verifier, refusal_frames.request(cookies=[cookie])
+
+
+def remote_mode() -> tuple[RemoteVerifier, HTTPConnection, ScriptedTransport]:
+    transport = ScriptedTransport(json_reply(remote_fixtures.document()))
+    return remote_fixtures.verifier(transport), remote_fixtures.with_cookie(), transport
+
+
+COOKIE_NEEDLES = [refusal_frames.TOKEN, refusal_frames.COOKIE_VALUE]
+REMOTE_NEEDLES = [remote_fixtures.TOKEN, remote_fixtures.COOKIE_VALUE]
+
+
+# ---------------------------------------------------------------- extract
+#
+# Beneath the credential's constructor, `extract` already takes the frames off whatever it raises,
+# of every class: a row there holds every other class to leaving as itself, and no more.
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", list(ERRORS))
+@pytest.mark.parametrize("beneath", ["cookie_pairs", "CookieCredential"])
+async def test_cookie_extract(kind: str, beneath: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    plant = Plant(kind)
+    stand_in = plant.function() if beneath == "cookie_pairs" else plant.stand_in_class()
+    monkeypatch.setattr(cookie_verifier, beneath, stand_in)
+    verifier, connection = cookie_mode()
+
+    left = await left_by(lambda: verifier.extract(connection))
+
+    site = "cookie_verifier.py:extract"
+    if kind in OTHER_ERRORS:
+        assert left is plant.only
+        assert stack_kept(plant, site) == [] or beneath == "CookieCredential"
+    else:
+        ignored: list[Any] = [connection, verifier]
+        assert frameless_from(left, plant, site, COOKIE_NEEDLES, ignore=ignored) == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", list(ERRORS))
+@pytest.mark.parametrize("beneath", ["cookie_pairs", "RemoteCredential"])
+async def test_remote_extract(kind: str, beneath: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    plant = Plant(kind)
+    stand_in = plant.function() if beneath == "cookie_pairs" else plant.stand_in_class()
+    monkeypatch.setattr(remote_verifier, beneath, stand_in)
+    verifier, connection, transport = remote_mode()
+
+    left = await left_by(lambda: verifier.extract(connection))
+
+    site = "remote_verifier.py:extract"
+    if kind in OTHER_ERRORS:
+        assert left is plant.only
+        assert stack_kept(plant, site) == [] or beneath == "RemoteCredential"
+    else:
+        ignored: list[Any] = [connection, verifier, transport]
+        assert frameless_from(left, plant, site, REMOTE_NEEDLES, ignore=ignored) == []
+
+
+def bearer() -> str:
+    """A token current now: minted per row, so a slow run cannot present an expired one."""
+    return refusal_frames.SIGNER.sign(claims())
+
+
+def bearer_connection(plant: Plant, token: str, *, where: str) -> HTTPConnection:
+    """A request whose `Authorization` header raises the plant's error: as its headers are read
+    (`where="getlist"`), or on `extract`'s own line, once it holds the header (`"partition"`)."""
+
+    class FiringHeaders(Headers):
+        def getlist(self, key: str) -> list[str]:
+            if where == "getlist":
+                plant.fire(key)
+            return [raising_text(f"Bearer {token}", plant)]
+
+    class FiringConnection(HTTPConnection):
+        @property
+        def headers(self) -> Headers:
+            return FiringHeaders(scope=self.scope)
+
+    return FiringConnection({"type": "http", "method": "GET", "path": "/", "headers": []})
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", list(ERRORS))
+@pytest.mark.parametrize("where", ["getlist", "partition"])
+async def test_jwt_extract(kind: str, where: str) -> None:
+    plant = Plant(kind)
+    verifier = refusal_frames.jwt_verifier(json_reply(refusal_frames.KEY_SET))
+    token = bearer()
+    connection = bearer_connection(plant, token, where=where)
+
+    left = await left_by(lambda: verifier.extract(connection))
+
+    site = "jwt_verifier.py:extract"
+    if kind in OTHER_ERRORS:
+        assert stack_kept(plant, site) == []
+    else:
+        ignored: list[Any] = [connection, verifier]
+        assert frameless_from(left, plant, site, [token], ignore=ignored) == []
+
+
+# ---------------------------------------------------------------- verify
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", list(ERRORS))
+@pytest.mark.parametrize("beneath", ["verify_signature", "_session"])
+async def test_cookie_verify(kind: str, beneath: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    plant = Plant(kind)
+    monkeypatch.setattr(cookie_verifier, beneath, plant.function())
+    verifier, connection = cookie_mode()
+    credential = verifier.extract(connection)
+
+    left = await left_by(lambda: verifier.verify(credential, User))
+
+    site = "cookie_verifier.py:verify"
+    if kind in OTHER_ERRORS:
+        assert stack_kept(plant, site) == []
+    else:
+        needles = [*COOKIE_NEEDLES, EMAIL]
+        assert frameless_from(left, plant, site, needles, ignore=[verifier]) == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", list(ERRORS))
+@pytest.mark.parametrize("beneath", ["enforce_policy", "parse_user"])
+async def test_remote_verify(kind: str, beneath: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    plant = Plant(kind)
+    monkeypatch.setattr(remote_verifier, beneath, plant.function())
+    verifier, connection, transport = remote_mode()
+    credential = verifier.extract(connection)
+
+    left = await left_by(lambda: verifier.verify(credential, User))
+
+    site = "remote_verifier.py:verify"
+    if kind in OTHER_ERRORS:
+        assert stack_kept(plant, site) == []
+    else:
+        needles = [*REMOTE_NEEDLES, EMAIL]
+        ignored: list[Any] = [verifier, transport]
+        assert frameless_from(left, plant, site, needles, ignore=ignored) == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", list(ERRORS))
+@pytest.mark.parametrize("beneath", ["_checked_shape", "_session"])
+async def test_jwt_verify(kind: str, beneath: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    plant = Plant(kind)
+    monkeypatch.setattr(jwt_verifier, beneath, plant.function())
+    verifier = refusal_frames.jwt_verifier(json_reply(refusal_frames.KEY_SET))
+    transport = verifier.transport
+    token = bearer()
+
+    left = await left_by(lambda: verifier.verify(token, User))
+
+    site = "jwt_verifier.py:verify"
+    if kind in OTHER_ERRORS:
+        assert stack_kept(plant, site) == []
+    else:
+        ignored: list[Any] = [verifier, transport]
+        assert frameless_from(left, plant, site, [token, EMAIL], ignore=ignored) == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["cookie", "remote"])
+async def test_a_credential_that_is_not_the_verifier_s_own(mode: str) -> None:
+    """The type check on the credential reads its `__class__`, an attribute the object chose."""
+    plant = Plant("MemoryError")
+    odd = OddClass(refusal_frames.TOKEN, plant)
+    verifier: Any = cookie_mode()[0] if mode == "cookie" else remote_mode()[0]
+
+    left = await left_by(lambda: verifier.verify(odd, User))
+
+    site = f"{mode}_verifier.py:verify"
+    assert frameless_from(left, plant, site, [refusal_frames.TOKEN], ignore=[verifier]) == []
