@@ -373,17 +373,27 @@ class RemoteVerifier:
             ConfigurationError: A contract failure (remembered), or a server that could not answer
                 at boot (not remembered).
         """
+        starved: MemoryError | None = None
         try:
-            await self._ready()
-            return
-        except AuthServiceUnavailable as unreachable:
-            failure = ConfigurationError(
-                f"RemoteVerifier could not get an answer from get-session at {self._uri} during"
-                f" startup: {unreachable.reason}. An auth service that cannot answer at boot is a"
-                " deployment that should not take traffic. Fix reachability, or omit"
-                " startup()/lifespan to let the probe run lazily on the first request instead."
-            )
-        raise failure from None  # outside the handler, as in `_acquire`
+            try:
+                try:
+                    await self._ready()
+                    return
+                except AuthServiceUnavailable as unreachable:
+                    failure = ConfigurationError(
+                        f"RemoteVerifier could not get an answer from get-session at {self._uri}"
+                        f" during startup: {unreachable.reason}. An auth service that cannot"
+                        " answer at boot is a deployment that should not take traffic. Fix"
+                        " reachability, or omit startup()/lifespan to let the probe run lazily on"
+                        " the first request instead."
+                    )
+                raise failure from None  # outside the handler, as in `_acquire`
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
+        finally:
+            starved = None
 
     async def probe(self) -> None:
         """Run the get-session readiness probe once, now, without memoizing the outcome.
@@ -406,12 +416,22 @@ class RemoteVerifier:
             AuthServiceUnavailable: A reachability failure - the server could not be reached, or
                 answered a transient status (`408`, `425`, `429`, any `5xx`).
         """
-        await run_probe(
-            self._transport,
-            uri=self._uri,
-            max_bytes=self._max_bytes,
-            refuse_unsigned_bearer=self._refuse_unsigned_bearer,
-        )
+        starved: MemoryError | None = None
+        try:
+            try:
+                await run_probe(
+                    self._transport,
+                    uri=self._uri,
+                    max_bytes=self._max_bytes,
+                    refuse_unsigned_bearer=self._refuse_unsigned_bearer,
+                )
+                return
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
+        finally:
+            starved = None
 
     def extract(self, connection: HTTPConnection) -> RemoteCredential | None:
         """Return this verifier's cookie material and CSRF snapshot, or `None` if it is absent.

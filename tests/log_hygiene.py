@@ -184,10 +184,20 @@ COVERED_BY: Mapping[LogSite, str] = {
         template="%s.%s raised",
     ): "test_a_contained_verifier_escape_logs_no_credential",
     LogSite(
+        module="core",
+        level="error",
+        template="%s.%s raised",
+    ): "test_a_verifier_s_memory_failure_logs_no_credential_and_no_stack",
+    LogSite(
         module="authz",
         level="exception",
         template="the %s raised",
     ): "test_an_escaped_authorization_callback_logs_no_credential",
+    LogSite(
+        module="authz",
+        level="error",
+        template="the %s raised",
+    ): "test_a_rule_s_memory_failure_logs_no_credential_and_no_stack",
     LogSite(
         module="authz",
         level="error",
@@ -432,14 +442,20 @@ def consumer() -> logging.Logger:
     return logging.getLogger(CONSUMER_LOGGER)
 
 
-def manifest_site(head: str) -> LogSite:
+def manifest_site(head: str, *, level: str | None = None) -> LogSite:
     """The manifest entry whose template starts with `head`, and exactly one of them.
 
     Selected on the template rather than on the module: `jwks` emits two lines now, and
     `next(s for s in COVERED_BY if s.module == ...)` would have picked whichever one the set
     happened to yield first - a scenario silently asserting about the other line's template.
+    `level` tells apart two calls that share a template: `logger.exception` inside a handler,
+    and `logger.error` with `exc_info=` given for a memory failure.
     """
-    found = [site for site in COVERED_BY if site.template.startswith(head)]
+    found = [
+        site
+        for site in COVERED_BY
+        if site.template.startswith(head) and level in (None, site.level)
+    ]
     assert len(found) == 1, f"{head!r} names {len(found)} log sites, not one"
     return found[0]
 
@@ -458,6 +474,13 @@ class QuietlyRaisingVerifier:
 
     async def verify(self, credential: str, user_model: type[UserModelT]) -> Session[UserModelT]:
         raise RuntimeError("upstream client blew up")
+
+
+class OutOfMemoryVerifier(QuietlyRaisingVerifier):
+    """Escapes with a `MemoryError` raised in a frame that holds the credential."""
+
+    async def verify(self, credential: str, user_model: type[UserModelT]) -> Session[UserModelT]:
+        raise MemoryError
 
 
 class LeakyVerifier(QuietlyRaisingVerifier):

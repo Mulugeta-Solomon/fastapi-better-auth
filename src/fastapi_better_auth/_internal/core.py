@@ -23,6 +23,7 @@ from .errors import (
     MissingCredential,
     SessionError,
 )
+from .frameless import frameless
 from .models import Session, User
 from .openapi import declaring, schemes_for
 from .unavailable import UNAUTHORIZED, UnavailablePolicy, unavailable_policy
@@ -226,9 +227,19 @@ class BetterAuth:
                 does not honour the 200-null contract. It propagates out of the lifespan and stops
                 the server from taking traffic.
         """
-        for verifier in self._verifiers:
-            if isinstance(verifier, PreparedVerifier):
-                await verifier.prepare()
+        starved: MemoryError | None = None
+        try:
+            try:
+                for verifier in self._verifiers:
+                    if isinstance(verifier, PreparedVerifier):
+                        await verifier.prepare()
+                return
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
+        finally:
+            starved = None
 
     @contextlib.asynccontextmanager
     async def lifespan(self, app: Any) -> AsyncGenerator[None]:
@@ -539,56 +550,82 @@ class BetterAuth:
     async def _authenticate(
         self, connection: HTTPConnection, user_model: type[UserModelT]
     ) -> Session[UserModelT] | None:
+        starved: MemoryError | None = None
         presented: Presented = []
         credential: object | None = None
+        answer: Any = None
         try:
-            for verifier in self._verifiers:
-                credential = _extracted(verifier, connection)
-                if credential is not None:
-                    presented.append((verifier, credential))
-            credential = None
-            if len(presented) > 1:
-                names = [_named(each) for each, _credential in presented]
-                raise AmbiguousCredentials(reason=_ambiguity(names))
-            if not presented:
-                return None
-            chosen, credential = presented[0]
-            answer = await _verified(chosen, credential, user_model, self._unavailable)
+            try:
+                try:
+                    for verifier in self._verifiers:
+                        credential = _extracted(verifier, connection)
+                        if credential is not None:
+                            presented.append((verifier, credential))
+                    credential = None
+                    if len(presented) > 1:
+                        names = [_named(each) for each, _credential in presented]
+                        raise AmbiguousCredentials(reason=_ambiguity(names))
+                    if not presented:
+                        return None
+                    chosen, credential = presented[0]
+                    answer = await _verified(chosen, credential, user_model, self._unavailable)
+                finally:
+                    credential = None
+                    presented.clear()
+                return _checked(answer, chosen, user_model)
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
         finally:
-            credential = None
-            presented.clear()
-        return _checked(answer, chosen, user_model)
+            answer = starved = None
 
 
 def _extracted(verifier: Verifier, connection: HTTPConnection) -> object | None:
+    starved: MemoryError | None = None
+    credential: object = None
     try:
-        credential = verifier.extract(connection)
-    except BetterAuthError:
-        raise
-    except Exception as exc:  # noqa: BLE001 - see _contained: a 500 here is the leak
-        failure = _resolved(exc, verifier, "extract", (BetterAuthError,))
-    else:
-        return _presence(credential, verifier)
-    # Decided inside the handler (so _contained logs the escape), raised outside it: raised in
-    # there, even `from None` keeps the verifier's exception - and what it quotes - on __context__.
-    # Dropped once raised: this frame is on the logged traceback, which would keep the refusal.
-    try:
-        raise failure from None
+        try:
+            credential = verifier.extract(connection)
+        except BetterAuthError:
+            raise
+        except MemoryError as exc:
+            starved = failure = (
+                exc  # `failure` bound on every path, for the checker; replaced below
+            )
+        except Exception as exc:  # noqa: BLE001 - see _contained: a 500 here is the leak
+            failure = _resolved(exc, verifier, "extract", (BetterAuthError,))
+        else:
+            return _presence(credential, verifier)
+        if starved is not None:
+            failure = _contained_frameless(starved, verifier, "extract")
+        # Decided inside the handler (so _contained logs the escape), raised outside it: raised in
+        # there, even `from None` keeps the verifier's exception - and what it quotes - on
+        # __context__. Dropped once raised: this frame is on the logged traceback, which would
+        # keep the refusal.
+        try:
+            raise failure from None
+        finally:
+            del failure
     finally:
-        del failure
+        credential = None
+        starved = None
 
 
 def _presence(credential: object, verifier: Verifier) -> object | None:
-    if inspect.isawaitable(credential):
-        if inspect.iscoroutine(credential):
-            credential.close()
-        raise ConfigurationError(
-            f"{type(verifier).__name__}.extract() returned an awaitable. extract() is a"
-            " synchronous presence check, and an awaitable is never None, so this verifier"
-            " would claim every request. Declare it with `def` - and note that a decorator"
-            " hides an `async def` from the check made at construction."
-        )
-    return credential
+    try:
+        if inspect.isawaitable(credential):
+            if inspect.iscoroutine(credential):
+                credential.close()
+            raise ConfigurationError(
+                f"{type(verifier).__name__}.extract() returned an awaitable. extract() is a"
+                " synchronous presence check, and an awaitable is never None, so this verifier"
+                " would claim every request. Declare it with `def` - and note that a decorator"
+                " hides an `async def` from the check made at construction."
+            )
+        return credential
+    finally:
+        credential = None
 
 
 async def _verified(
@@ -608,6 +645,8 @@ async def _verified(
     # scrub. One the policy replaces is a new object, raised outside the handler and `from None`.
     # Once raised, no local of this frame keeps it or the refusal it replaced, so neither the
     # new one nor a logged accident can reach either.
+    starved: MemoryError | None = None
+    answer: Any = None
     try:
         try:
             answer = verifier.verify(credential, user_model)
@@ -623,15 +662,24 @@ async def _verified(
             failure = unavailable.replacing(refusal)
             if failure is None:
                 raise
+        except MemoryError as exc:
+            credential = answer = None
+            starved = failure = (
+                exc  # `failure` bound on every path, for the checker; replaced below
+            )
         except Exception as exc:  # noqa: BLE001 - see _contained: a 500 here is the leak
             credential = None
             # One name only: a second one would keep the replaced leaf, and its traceback, alive.
             failure = _resolved(exc, verifier, "verify", (BetterAuthError, SessionError))
             failure = unavailable.replacing(failure) or failure
+        if starved is not None:
+            failure = _contained_frameless(starved, verifier, "verify")
+            failure = unavailable.replacing(failure) or failure
         raise failure from None  # outside the handler, as in `_extracted`
     finally:
-        credential = None
-        failure = None
+        # `answer` is `verify`'s coroutine, and holds the credential until it has run.
+        credential = answer = None
+        failure = starved = None
 
 
 def _resolved(
@@ -670,6 +718,20 @@ def _contained(exc: BaseException, verifier: Verifier, method: str) -> InvalidCr
     name = type(verifier).__name__
     logger.exception("%s.%s raised", name, method)
     return InvalidCredential(reason=f"{type(exc).__name__} escaped {name}.{method}")
+
+
+def _contained_frameless(
+    failure: MemoryError, verifier: Verifier, method: str
+) -> InvalidCredential:
+    """`_contained` for a memory failure, called once the handler that caught it is left.
+
+    The frames come off it and everything it links first, so the record carries no traceback,
+    and nothing is being handled while it is emitted.
+    """
+    frameless(failure)
+    name = type(verifier).__name__
+    logger.error("%s.%s raised", name, method, exc_info=failure)
+    return InvalidCredential(reason=f"{type(failure).__name__} escaped {name}.{method}")
 
 
 def _checked(session: Any, verifier: Verifier, user_model: type[UserModelT]) -> Session[UserModelT]:

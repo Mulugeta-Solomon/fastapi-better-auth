@@ -34,6 +34,7 @@ from .errors import (
     SessionError,
     judge_refusal,
 )
+from .frameless import frameless
 from .models import Session, User, UserId
 from .reasons import safe_label
 from .unavailable import UnavailablePolicy
@@ -54,6 +55,8 @@ RESERVED = frozenset({SESSION_PARAM, "connection"})
 PREDICATE = "authorization predicate"
 LOOKUP = "membership lookup"
 HONOURED: tuple[type[BaseException], ...] = (BetterAuthError, SessionError)
+DROPPED: Any = None
+"""What a dependency rebinds the session, the id and the grant to once it is done with them."""
 
 RESOURCE_ID: TypeAdapter[str] = TypeAdapter(UserId)
 """One spelling of the id rules: the same `UserId` a `User.id` is validated against."""
@@ -102,9 +105,19 @@ def require_dependency(
     text = _validated_reason(reason, "require")
 
     async def authorized(session: Session[Any] = Depends(current)) -> Session[Any]:
-        if permitted(rule, session, unavailable):
-            return session
-        raise NotAuthorized(reason=f"{text} refused for user {session.user.id}")
+        starved: MemoryError | None = None
+        try:
+            try:
+                if permitted(rule, session, unavailable):
+                    return session
+                raise NotAuthorized(reason=f"{text} refused for user {session.user.id}")
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
+        finally:
+            session = DROPPED
+            starved = None
 
     return authorized
 
@@ -128,14 +141,25 @@ def membership_dependency(
     text = _validated_reason(reason, "require_membership")
 
     async def authorized(**values: Any) -> Membership[Any, Any]:
-        session = cast("Session[Any]", values[SESSION_PARAM])
-        resource_id = cast("str", values[name])
-        if not _usable(resource_id):
-            raise NotAuthorized(reason=_unusable(text, session, name, resource_id))
-        grant = await granted(lookup, resource_id, session, unavailable)
-        if grant is None or grant is False:
-            raise NotAuthorized(reason=_no_membership(text, session, name, resource_id))
-        return Membership(session=session, resource_id=resource_id, grant=grant)
+        starved: MemoryError | None = None
+        session = resource_id = grant = DROPPED
+        try:
+            try:
+                session = cast("Session[Any]", values[SESSION_PARAM])
+                resource_id = cast("str", values[name])
+                if not _usable(resource_id):
+                    raise NotAuthorized(reason=_unusable(text, session, name, resource_id))
+                grant = await granted(lookup, resource_id, session, unavailable)
+                if grant is None or grant is False:
+                    raise NotAuthorized(reason=_no_membership(text, session, name, resource_id))
+                return Membership(session=session, resource_id=resource_id, grant=grant)
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
+        finally:
+            values = session = resource_id = grant = DROPPED
+            starved = None
 
     carrier: Any = authorized
     carrier.__signature__ = _binding(name, current)
@@ -152,6 +176,7 @@ def permitted(predicate: Predicate, session: Session[Any], unavailable: Unavaila
     An `AuthServiceUnavailable` the rule raises takes the bridge's form (`unavailable`), as one a
     verifier raises does. Every other refusal is re-raised as itself.
     """
+    starved: MemoryError | None = None
     try:
         answer = predicate(session)
     except BetterAuthError:
@@ -160,10 +185,17 @@ def permitted(predicate: Predicate, session: Session[Any], unavailable: Unavaila
         failure = unavailable.replacing(refusal)
         if failure is None:
             raise
+    except AuthorizationRefused as refusal:
+        failure = _resolved(refusal, PREDICATE, unavailable)
+    except MemoryError as exc:
+        starved = failure = exc  # `failure` bound on every path, for the checker; replaced below
     except Exception as exc:  # noqa: BLE001 - see _contained: a 500 here is the leak
         failure = _resolved(exc, PREDICATE, unavailable)
     else:
         return _exactly_true(answer)
+    if starved is not None:
+        failure = _contained_frameless(starved, PREDICATE)
+        starved = None
     # Decided inside the handler (so _contained logs the accident), raised outside it: raised in
     # there, even `from None` keeps the rule's exception - detail, headers - on __context__.
     # Dropped once raised: this frame is on the logged traceback, which would keep the refusal.
@@ -183,6 +215,7 @@ async def granted(
     `await` would never see it (D-064). An `AuthServiceUnavailable` takes the bridge's form, as
     in `permitted`.
     """
+    starved: MemoryError | None = None
     try:
         answer = member(resource_id, session)
         if not inspect.isawaitable(answer):
@@ -194,8 +227,15 @@ async def granted(
         failure = unavailable.replacing(refusal)
         if failure is None:
             raise
+    except AuthorizationRefused as refusal:
+        failure = _resolved(refusal, LOOKUP, unavailable)
+    except MemoryError as exc:
+        starved = failure = exc  # `failure` bound on every path, for the checker; replaced below
     except Exception as exc:  # noqa: BLE001 - see _contained: a 500 here is the leak
         failure = _resolved(exc, LOOKUP, unavailable)
+    if starved is not None:
+        failure = _contained_frameless(starved, LOOKUP)
+        starved = None
     try:
         raise failure from None  # outside the handler, and dropped once raised, as in `permitted`
     finally:
@@ -253,6 +293,17 @@ def _contained(exc: BaseException, what: str) -> NotAuthorized:
     """
     logger.exception("the %s raised", what)
     return NotAuthorized(reason=f"{type(exc).__name__} escaped the {what}")
+
+
+def _contained_frameless(failure: MemoryError, what: str) -> NotAuthorized:
+    """`_contained` for a memory failure, called once the handler that caught it is left.
+
+    The frames come off it and everything it links first, so the record carries no traceback,
+    and nothing is being handled while it is emitted.
+    """
+    frameless(failure)
+    logger.error("the %s raised", what, exc_info=failure)
+    return NotAuthorized(reason=f"{type(failure).__name__} escaped the {what}")
 
 
 def _binding(name: str, current: Dependency) -> inspect.Signature:
