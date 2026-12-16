@@ -52,8 +52,8 @@ ERRORS: dict[str, Callable[[], BaseException]] = {
     "a group of one MemoryError": lambda: ExceptionGroup("a task group", [MemoryError()]),
 }
 OTHER_ERRORS = ("RuntimeError", "RecursionError", "no Exception", "a group of one MemoryError")
-"""Every class but `MemoryError` itself: each keeps today's path. A group is what was raised,
-whatever it holds."""
+"""Every class but `MemoryError` itself: the memory guard does not touch them. A group is what was
+raised, whatever it holds."""
 
 
 class Kept:
@@ -222,7 +222,11 @@ def frameless_from(
 
 
 def stack_kept(plant: Plant, site: str) -> list[str]:
-    """Everything wrong with the plant's error as one that kept today's stack; `[]` if none."""
+    """Everything wrong with the plant's error as one the memory guard did not touch; `[]` if none.
+
+    It must still end at the plant's own frame, with `site` on its traceback and the plant's frame
+    holding what it kept.
+    """
     wrong: list[str] = []
     frames = frames_of(plant.only)
     if frames[-1:] != [PLANT_FRAME]:

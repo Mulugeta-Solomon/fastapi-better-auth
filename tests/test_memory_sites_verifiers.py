@@ -64,8 +64,8 @@ REMOTE_NEEDLES = [remote_fixtures.TOKEN, remote_fixtures.COOKIE_VALUE]
 
 # ---------------------------------------------------------------- extract
 #
-# Beneath the credential's constructor, `extract` already takes the frames off whatever it raises,
-# of every class: a row there holds every other class to leaving as itself, and no more.
+# Beneath the credential's constructor, a row holds every class but `MemoryError` to leaving as
+# itself: the memory guard does not touch it.
 
 
 @covers(("cookie_verifier.py", "CookieVerifier.extract"))

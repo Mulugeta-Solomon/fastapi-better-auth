@@ -7,7 +7,7 @@ places that contain one, through the dependency FastAPI calls.
 
 A refusal raised on purpose keeps its own path whatever else its class derives from, a
 `MemoryError` included, and so does a `MemoryError` that arrives as a task group's one leaf: the
-group is what was raised, and it is logged as it is today. The last rows pin both.
+group is what was raised, and the memory guard does not touch it. The last rows pin both.
 """
 
 from __future__ import annotations

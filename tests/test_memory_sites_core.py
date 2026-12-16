@@ -5,9 +5,9 @@ Raise sites: `_authenticate` (what `current_session` and its kin resolve through
 `RemoteVerifier.prepare` and `probe`, and the two gate dependencies. Logging places: a verifier's
 `extract` and `verify`, a rule and a membership lookup, where the library contains the accident.
 There, a `MemoryError` is logged as the same object with no traceback, and `sys.exc_info()` is
-empty while the record is emitted; any other error is logged as it is today. Status, reason,
-message and level are pinned in `test_memory_contained.py`. `tests/memory_sites.py` has the plant
-and the checks.
+empty while the record is emitted; the memory guard does not touch any other error. Status,
+reason, message and level are pinned in `test_memory_contained.py`. `tests/memory_sites.py` has
+the plant and the checks.
 """
 
 from __future__ import annotations
@@ -304,7 +304,11 @@ def logged_frameless(seen: list[Seen], plant: Plant) -> list[str]:
 
 
 def logged_as_today(seen: list[Seen], plant: Plant) -> list[str]:
-    """Everything wrong with the one record as an accident logged with its whole stack."""
+    """Everything wrong with the one record as one the memory guard did not touch; `[]` if none.
+
+    The record's traceback must end at the plant's frame, and `sys.exc_info()` must show the error
+    being handled while the record is emitted.
+    """
     if len(seen) != 1:
         return [f"{len(seen)} records"]
     record = seen[0]
