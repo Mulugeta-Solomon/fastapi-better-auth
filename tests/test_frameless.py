@@ -275,6 +275,26 @@ def test_a_cause_that_is_no_group_stays_when_the_context_group_is_cut() -> None:
     assert top.__context__ is None
 
 
+@pytest.mark.parametrize("where", ["the context", "the cause", "two links down"])
+def test_a_group_loses_its_own_traceback_before_it_is_cut(where: str) -> None:
+    top = raised(MemoryError())
+    group = group_of(raised(ValueError("inner")))
+    assert group.__traceback__ is not None
+    if where == "the context":
+        top.__context__ = group
+    elif where == "the cause":
+        top.__cause__ = group
+        top.__context__ = group
+    else:
+        middle = raised(RuntimeError("middle"))
+        middle.__context__ = group
+        top.__context__ = middle
+
+    frameless(top)
+
+    assert group.__traceback__ is None
+
+
 class Locked(Exception):
     """An error whose class refuses the write of `__traceback__`."""
 
