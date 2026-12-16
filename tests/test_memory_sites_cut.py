@@ -177,6 +177,71 @@ async def test_a_verifier_that_meets_a_memory_failure_while_handling(method: str
     one_record(seen, plant, f"Handling.{method} raised")
 
 
+class LockedMemoryError(MemoryError):
+    """A `MemoryError` whose class refuses the write of `__traceback__`."""
+
+    __traceback__ = property(lambda self: None)  # pyright: ignore[reportAssignmentType]
+
+
+@covers(("core.py", "_extracted"), ("core.py", "_verified"), log=True)
+@pytest.mark.anyio
+@pytest.mark.parametrize("method", ["extract", "verify"])
+async def test_a_verifier_whose_memory_failure_refuses_a_write_is_still_refused(
+    method: str,
+) -> None:
+    class Refusing(Handling):
+        def extract(self, connection: HTTPConnection) -> str | None:
+            if self.method == "extract":
+                raise LockedMemoryError
+            return connection.headers.get(HEADER)
+
+        async def verify(
+            self, credential: str, user_model: type[UserModelT]
+        ) -> Session[UserModelT]:
+            del credential, user_model
+            raise LockedMemoryError
+
+    with at_emit() as seen:
+        left = await left_by(resolving(Refusing(method, Plant("MemoryError"))))
+
+    assert type(left).__name__ == "InvalidCredential"
+    assert (getattr(left, "status_code", None), getattr(left, "reason", None)) == (
+        401,
+        f"LockedMemoryError escaped Refusing.{method}",
+    )
+    assert [(each.message, each.level) for each in seen] == [
+        (f"Refusing.{method} raised", logging.ERROR)
+    ]
+
+
+@covers(("authz.py", "permitted"), ("authz.py", "granted"), log=True)
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("dependency", "what"),
+    [("require", "authorization predicate"), ("membership", "membership lookup")],
+)
+async def test_a_rule_whose_memory_failure_refuses_a_write_is_still_refused(
+    dependency: str, what: str
+) -> None:
+    def rule(session: Session[Any]) -> bool:
+        del session
+        raise LockedMemoryError
+
+    async def lookup(resource_id: str, session: Session[Any]) -> str:
+        del resource_id, session
+        raise LockedMemoryError
+
+    with at_emit() as seen:
+        left = await left_by(gate(dependency, rule if dependency == "require" else lookup))
+
+    assert type(left).__name__ == "NotAuthorized"
+    assert (getattr(left, "status_code", None), getattr(left, "reason", None)) == (
+        403,
+        f"LockedMemoryError escaped the {what}",
+    )
+    assert [(each.message, each.level) for each in seen] == [(f"the {what} raised", logging.ERROR)]
+
+
 @covers(("authz.py", "permitted"), ("authz.py", "granted"), log=True)
 @pytest.mark.anyio
 @pytest.mark.parametrize(
