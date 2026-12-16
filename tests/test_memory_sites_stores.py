@@ -17,11 +17,13 @@ from fastapi_better_auth import RedisSessionStore, SqlAlchemySessionStore, SyncS
 from fastapi_better_auth._internal.stores import sqlalchemy_core
 from tests.memory_sites import (
     ERRORS,
+    EXPECTED_LINKS,
     OTHER_ERRORS,
     Plant,
     covers,
     frameless_from,
     left_by,
+    link_kinds,
     raising_text,
     stack_kept,
 )
@@ -127,6 +129,43 @@ async def test_fetch_user_by_id_drops_the_id_its_own_line_holds(sql: SqlStore) -
     left = await left_by(lambda: sql.fetch_user_by_id(raising_text(USER_ID, plant)))
 
     assert frameless_from(left, plant, site("fetch_user_by_id"), [USER_ID]) == []
+
+
+# ---------------------------------------------------------------- the adapter's worker thread
+
+
+@pytest.fixture
+async def adapter(tmp_path: pathlib.Path) -> AsyncIterator[SyncStoreAdapter]:
+    fixture = StoreFixture(tmp_path, "sync")
+    store, _log = fixture()
+    assert isinstance(store, SyncStoreAdapter)
+    yield store
+    await fixture.aclose()
+
+
+@covers(
+    ("sqlalchemy_store.py", "CoreStore.fetch_session_by_token"),
+    ("sqlalchemy_store.py", "CoreStore.fetch_user_by_id"),
+)
+@pytest.mark.anyio
+@pytest.mark.parametrize("chain", list(EXPECTED_LINKS))
+@pytest.mark.parametrize("lookup", ["session", "user"])
+async def test_a_lookup_that_fails_on_the_adapter_s_worker_thread(
+    adapter: SyncStoreAdapter, lookup: str, chain: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both backends: the fault is raised on the worker thread, beneath the query the adapter runs
+    there, and crosses back to the store's entry point as the same object."""
+    plant = Plant("MemoryError", chain=chain)
+    monkeypatch.setattr(sqlalchemy_core, "rows", plant.function())
+
+    if lookup == "session":
+        left = await left_by(lambda: adapter.fetch_session_by_token(TOKEN))
+    else:
+        left = await left_by(lambda: adapter.fetch_user_by_id(USER_ID))
+
+    entry = "fetch_session_by_token" if lookup == "session" else "fetch_user_by_id"
+    assert frameless_from(left, plant, site(entry), [TOKEN, EMAIL]) == []
+    assert link_kinds(left) == EXPECTED_LINKS[chain]
 
 
 # ---------------------------------------------------------------- Redis
