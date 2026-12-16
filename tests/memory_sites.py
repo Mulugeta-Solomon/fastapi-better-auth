@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from types import FrameType
 from typing import Any, NoReturn
 
+from exceptiongroup import ExceptionGroup
+
 from tests.emit_frames import chained, function_of, traceback_frames
 from tests.log_hygiene import LIBRARY_LOGGER
 from tests.refusal_frames import holding
@@ -47,8 +49,11 @@ ERRORS: dict[str, Callable[[], BaseException]] = {
     "RuntimeError": lambda: RuntimeError("a fault beneath the entry point"),
     "RecursionError": lambda: RecursionError("a fault beneath the entry point"),
     "no Exception": Interrupted,
+    "a group of one MemoryError": lambda: ExceptionGroup("a task group", [MemoryError()]),
 }
-OTHER_ERRORS = ("RuntimeError", "RecursionError", "no Exception")
+OTHER_ERRORS = ("RuntimeError", "RecursionError", "no Exception", "a group of one MemoryError")
+"""Every class but `MemoryError` itself: each keeps today's path. A group is what was raised,
+whatever it holds."""
 
 
 class Kept:
