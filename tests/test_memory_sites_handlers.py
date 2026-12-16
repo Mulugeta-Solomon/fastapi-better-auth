@@ -3,7 +3,7 @@
 When the caller of an entry point is handling an error, Python makes that error the `__context__`
 of the `MemoryError` again at the entry point's `raise`. These rows pin what the entry point
 leaves in that case: the same object, nothing beneath the entry point, the handled error as its
-`__context__`, and the handled error with no traceback of its own.
+`__context__`, and the handled error untouched, its own traceback still on it.
 
 The last two rows put application code between two shipped entry points: it handles a group it
 raised itself and, inside that `except`, calls an inner entry point that meets the `MemoryError`.
@@ -110,7 +110,7 @@ async def test_an_entry_point_called_from_inside_an_except(
     assert frames_of(left)[-1:] == [site]
     assert HELPER not in frames_of(left)
     assert left.__context__ is handled
-    assert handled.__traceback__ is None
+    assert handled.__traceback__ is not None
 
 
 # ---------------------------------------------------------------- between two entry points

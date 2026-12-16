@@ -2,8 +2,8 @@
 
 A `MemoryError` that leaves one of these entry points is raised from it, or logged where the
 library contains it, with nothing beneath that entry point on the traceback: each entry point
-keeps a `MemoryError` outside its handler, takes the frames off it and off every error it links
-(`_internal/frameless.py`), and raises or logs the same object. The entry point's own frame is
+keeps a `MemoryError` outside its handler, cuts its traceback and its links (`_internal/frameless.py`),
+and raises or logs the same object. The entry point's own frame is
 put back on the error by that raise, so its `finally` drops every local that holds a credential,
 a row or document, the user, or a value derived from them.
 
@@ -313,10 +313,12 @@ def stack_kept(plant: Plant, site: str) -> list[str]:
 
 
 EXPECTED_LINKS: dict[str, tuple[str | None, str | None]] = {
-    "none": (None, None),
-    "three links": (None, "RuntimeError"),
-    "cause and context differ": ("LookupError", "OSError"),
+    "none": LINKS_AFTER_THE_CUT,
+    "three links": LINKS_AFTER_THE_CUT,
+    "cause and context differ": LINKS_AFTER_THE_CUT,
 }
+"""`(__cause__, __context__)` by type name once the error has left or been logged: none, whatever
+was linked beneath it."""
 
 
 # ---------------------------------------------------------------- at emit

@@ -1,13 +1,12 @@
-"""`frameless`: every error a `MemoryError` links to loses its frames, and nothing is built doing it.
+"""`frameless`: a `MemoryError` is cut loose from what is beneath, and nothing is built doing it.
 
-The shapes are the ones the walk has to get right: a full tree of distinct causes and contexts
-deeper than the bound, the chains Python makes when one error is raised while another is handled,
-a cycle of causes, and a context chain under a different cause. For each, an error reachable in
-fewer than `LINK_DEPTH` links keeps its message and its links, every reachable error loses its
-traceback, and an error reached at `LINK_DEPTH` links has both links cut.
+After the call the failure has no traceback, no cause and no context, and `__suppress_context__` is
+`False`, whatever was linked to it: no chain, chains Python made, a cause and a context that
+differ, an error raised `from None` beneath, a linked group, a linked error whose class refuses
+writes.
 
 "Nothing is built" is measured with `tracemalloc`: from the moment the peak is reset to the moment
-it is read, the only code that runs is the walk, so any allocation it makes, freed or kept, raises
+it is read, the only code that runs is the call, so any allocation it makes, freed or kept, raises
 the peak. The instrument is proved first, on a twin that builds one tuple.
 """
 
@@ -20,13 +19,13 @@ import subprocess
 import sys
 import textwrap
 import tracemalloc
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 
 import pytest
 from exceptiongroup import ExceptionGroup
 
 from fastapi_better_auth._internal.containment import GROUP_TYPES
-from fastapi_better_auth._internal.frameless import LINK_DEPTH, frameless
+from fastapi_better_auth._internal.frameless import frameless
 
 
 def raised(error: BaseException) -> BaseException:
@@ -141,83 +140,12 @@ SHAPES: dict[str, Callable[[], BaseException]] = {
     "a lone error": lambda: raised(MemoryError()),
     "a full tree, one link deep": lambda: tree(1),
     "a full tree, three links deep": lambda: tree(3),
-    "a full tree, at the bound": lambda: tree(LINK_DEPTH),
-    "a full tree, past the bound": lambda: tree(LINK_DEPTH + 1),
+    "a full tree, nine links deep": lambda: tree(9),
     "a chain Python made, three long": lambda: python_chain(3),
-    "a chain Python made, at the bound": lambda: python_chain(LINK_DEPTH + 1),
-    "a chain Python made, past the bound": lambda: python_chain(LINK_DEPTH + 5),
+    "a chain Python made, thirteen long": lambda: python_chain(13),
     "a cycle of causes": cause_cycle,
     "a context chain under a different cause": context_chain_under_a_cause,
 }
-
-
-def reached(top: BaseException) -> Iterator[tuple[int, BaseException]]:
-    """Every `(links from the top, error)` pair, up to `LINK_DEPTH` links, by every route."""
-    pending: list[tuple[int, BaseException]] = [(0, top)]
-    while pending:
-        depth, error = pending.pop()
-        yield depth, error
-        if depth < LINK_DEPTH:
-            pending.extend(
-                (depth + 1, linked)
-                for linked in (error.__cause__, error.__context__)
-                if linked is not None
-            )
-
-
-def snapshot(top: BaseException) -> dict[int, tuple[BaseException, int, bool, str]]:
-    """What each reachable error is before the walk: itself, the shallowest depth it is reached
-    at, whether it is reached at the bound, and its message."""
-    seen: dict[int, tuple[BaseException, int, bool, str]] = {}
-    for depth, error in reached(top):
-        before = seen.get(id(error))
-        shallowest = depth if before is None else min(depth, before[1])
-        at_bound = depth == LINK_DEPTH or (before is not None and before[2])
-        seen[id(error)] = (error, shallowest, at_bound, str(error))
-    return seen
-
-
-@pytest.mark.parametrize("shape", list(SHAPES))
-def test_every_linked_error_loses_its_frames_and_keeps_its_message_and_links(shape: str) -> None:
-    top = SHAPES[shape]()
-    before = snapshot(top)
-    links = {key: (error.__cause__, error.__context__) for key, (error, *_) in before.items()}
-    suppressed = {key: error.__suppress_context__ for key, (error, *_) in before.items()}
-    assert any(error.__traceback__ is not None for error, *_ in before.values())
-
-    frameless(top)
-
-    framed = [str(error) for error, *_ in before.values() if error.__traceback__ is not None]
-    renamed = [text for error, _, _, text in before.values() if str(error) != text]
-    kept = {
-        key: (error.__cause__, error.__context__) == links[key]
-        and error.__suppress_context__ == suppressed[key]
-        for key, (error, _, at_bound, _) in before.items()
-        if not at_bound
-    }
-    cut = [
-        (error.__cause__, error.__context__) == (None, None)
-        for error, _, at_bound, _ in before.values()
-        if at_bound
-    ]
-    assert (framed, renamed) == ([], [])
-    assert all(kept.values())
-    assert all(cut)
-
-
-def test_a_shape_past_the_bound_is_cut_there_and_nowhere_else() -> None:
-    top = python_chain(LINK_DEPTH + 5)
-
-    frameless(top)
-
-    contexts = 0
-    current = top
-    while current.__context__ is not None:
-        contexts += 1
-        current = current.__context__
-    assert contexts == LINK_DEPTH
-    assert (current.__cause__, current.__context__) == (None, None)
-    assert max(depth for depth, _ in reached(top)) == LINK_DEPTH
 
 
 def everything_reachable(top: BaseException) -> list[BaseException]:
@@ -251,50 +179,13 @@ def test_a_linked_group_is_cut_from_the_chain_and_nothing_reachable_has_a_traceb
     assert [str(each) for each in reachable if each.__traceback__ is not None] == []
 
 
-def test_the_errors_above_a_cut_group_keep_their_messages_and_links() -> None:
-    top = a_group_two_links_down()
-    middle = top.__context__
-    assert middle is not None
-
-    frameless(top)
-
-    assert top.__context__ is middle
-    assert str(middle) == "middle"
-    assert (middle.__context__, middle.__cause__) == (None, None)
-
-
-def test_a_cause_that_is_no_group_stays_when_the_context_group_is_cut() -> None:
+def test_a_cause_that_is_no_group_is_cut_with_the_context_group() -> None:
     top = a_group_at_context()
-    cause = raised(LookupError("the cause"))
-    top.__cause__ = cause
+    top.__cause__ = raised(LookupError("the cause"))
 
     frameless(top)
 
-    assert top.__cause__ is cause
-    assert str(cause) == "the cause"
-    assert top.__context__ is None
-
-
-@pytest.mark.parametrize("where", ["the context", "the cause", "the cause alone", "two links down"])
-def test_a_group_loses_its_own_traceback_before_it_is_cut(where: str) -> None:
-    top = raised(MemoryError())
-    group = group_of(raised(ValueError("inner")))
-    assert group.__traceback__ is not None
-    if where == "the context":
-        top.__context__ = group
-    elif where == "the cause":
-        top.__cause__ = group
-        top.__context__ = group
-    elif where == "the cause alone":
-        top.__cause__ = group
-    else:
-        middle = raised(RuntimeError("middle"))
-        middle.__context__ = group
-        top.__context__ = middle
-
-    frameless(top)
-
-    assert group.__traceback__ is None
+    assert (top.__cause__, top.__context__) == (None, None)
 
 
 def raised_from_none_beneath() -> BaseException:
@@ -354,35 +245,6 @@ class Locked(Exception):
     __traceback__ = property(lambda self: None)  # pyright: ignore[reportAssignmentType]
 
 
-class Unreadable(Exception):
-    """An error whose `__cause__` cannot be read."""
-
-    @property
-    def __cause__(self) -> BaseException | None:  # pyright: ignore[reportIncompatibleVariableOverride]
-        raise RuntimeError("the link cannot be read")
-
-
-@pytest.mark.parametrize("kind", [Locked, Unreadable], ids=["refuses the write", "cannot be read"])
-@pytest.mark.parametrize("position", ["first link", "second link"])
-def test_an_error_the_walk_cannot_clear_cuts_both_links_of_the_failure(
-    kind: type[Exception], position: str
-) -> None:
-    top = raised(MemoryError())
-    awkward = raised(kind("awkward"))
-    if position == "first link":
-        top.__context__ = awkward
-    else:
-        middle = raised(RuntimeError("middle"))
-        middle.__context__ = awkward
-        top.__context__ = middle
-    top.__cause__ = raised(LookupError("the cause"))
-
-    frameless(top)
-
-    assert top.__traceback__ is None
-    assert (top.__context__, top.__cause__) == (None, None)
-
-
 def test_an_error_with_no_links_loses_its_frames() -> None:
     error = raised(MemoryError())
 
@@ -397,10 +259,10 @@ def test_an_error_with_no_links_loses_its_frames() -> None:
 def peak_while(call: Callable[[BaseException], object], argument: BaseException) -> int:
     """Bytes above the level at the start that `call(argument)` reached; 0 when it built nothing.
 
-    The first call frees whatever the walk cuts, so the measured one frees nothing, and anything
-    it builds is gone by the time it returns: the peak then stands above the current level. The
-    peak is reset just before the call and read just after it (`get_traced_memory` reads before
-    it builds its answer).
+    The first call frees whatever it cuts, so the measured one frees nothing, and anything it
+    builds is gone by the time it returns: the peak then stands above the current level. The peak
+    is reset just before the call and read just after it (`get_traced_memory` reads before it
+    builds its answer).
     """
     tracing = tracemalloc.is_tracing()
     tracer = sys.gettrace()
@@ -408,7 +270,7 @@ def peak_while(call: Callable[[BaseException], object], argument: BaseException)
         tracemalloc.start()
     try:
         call(argument)
-        sys.settrace(None)  # a coverage tracer records each line run, and that is not the walk's
+        sys.settrace(None)  # a coverage tracer records each line run, and that is not the call's
         tracemalloc.reset_peak()
         call(argument)
         current, peak = tracemalloc.get_traced_memory()
@@ -429,58 +291,39 @@ def test_the_instrument_sees_an_allocation() -> None:
     assert peak_while(builds_a_list, tree(2)) > 0
 
 
-BUILDING = (
-    ast.List,
-    ast.Tuple,
-    ast.Dict,
-    ast.Set,
-    ast.ListComp,
-    ast.SetComp,
-    ast.DictComp,
-    ast.GeneratorExp,
-    ast.JoinedStr,
-    ast.Lambda,
-    ast.Call,
-    ast.FunctionDef,
-    ast.LShift,
-    ast.RShift,
-)
-"""What the walk may not contain: a container, a comprehension, an f-string, a closure, a call
-(`range` included), and the shifts that allocate on 3.10. The one call it makes is `isinstance`,
-which answers a bool."""
-
-
-def builds(node: ast.AST) -> bool:
-    if not isinstance(node, BUILDING):
-        return False
-    return not (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "isinstance"
-    )
-
-
-def test_the_walk_s_body_builds_nothing_by_its_shape() -> None:
+def test_the_helper_s_body_is_four_attribute_writes_and_no_call() -> None:
     (function,) = ast.parse(textwrap.dedent(inspect.getsource(frameless))).body
     assert isinstance(function, ast.FunctionDef)
+    (guard,) = [each for each in function.body if isinstance(each, ast.Try)]
 
-    found = sorted(
+    writes = [
+        (each.targets[0].attr, ast.literal_eval(each.value))
+        for each in guard.body
+        if isinstance(each, ast.Assign) and isinstance(each.targets[0], ast.Attribute)
+    ]
+    anything_else = sorted(
         {
             type(node).__name__
-            for statement in function.body
-            for node in ast.walk(statement)
-            if builds(node)
+            for node in ast.walk(guard)
+            if isinstance(node, (ast.Call, ast.List, ast.Tuple, ast.Dict, ast.Set, ast.Lambda))
         }
     )
 
-    assert found == []
+    assert writes == [
+        ("__traceback__", None),
+        ("__cause__", None),
+        ("__context__", None),
+        ("__suppress_context__", False),
+    ]
+    assert len(guard.body) == len(writes)
+    assert anything_else == []
 
 
-ALL_SHAPES = {**SHAPES, **GROUP_SHAPES}
+ALL_SHAPES = {**SHAPES, **GROUP_SHAPES, **CUT_SHAPES}
 
 
 @pytest.mark.parametrize("shape", list(ALL_SHAPES))
-def test_the_walk_allocates_nothing(shape: str) -> None:
+def test_frameless_allocates_nothing(shape: str) -> None:
     assert peak_while(frameless, ALL_SHAPES[shape]()) == 0
 
 
@@ -522,7 +365,7 @@ def test_the_second_instrument_sees_a_kept_allocation() -> None:
 
 
 @pytest.mark.parametrize("shape", list(ALL_SHAPES))
-def test_the_walk_keeps_nothing(shape: str) -> None:
+def test_frameless_keeps_nothing(shape: str) -> None:
     assert kept_by(frameless, ALL_SHAPES[shape]()) == 0
 
 

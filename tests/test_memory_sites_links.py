@@ -1,10 +1,10 @@
 """A `MemoryError` with a group, or an error that refuses the write of `__traceback__`, linked to it.
 
-Through the real entry points, on asyncio and trio. A linked exception group is cut from the chain,
-so that no member of it is reachable from the error that leaves or is logged; when an error the
-walk cannot clear is linked, both links of the `MemoryError` are cut and the same object is raised
-or logged. At the places that contain an accident the answer, the message and the level are the
-ones a bare `MemoryError` gets. `tests/memory_sites.py` has the plant, the checks and the chains.
+Through the real entry points, on asyncio and trio. The `MemoryError` is cut loose from its links,
+so that no group is reachable from the error that leaves or is logged, and the same object is
+raised or logged. At the places that contain an accident the answer, the message and the level are
+the ones a bare `MemoryError` gets. `tests/memory_sites.py` has the plant, the checks and the
+chains.
 """
 
 from __future__ import annotations
