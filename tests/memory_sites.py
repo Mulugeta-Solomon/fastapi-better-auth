@@ -1,11 +1,11 @@
 """The entry points a memory failure leaves through, and the plant the suites put beneath them.
 
-When memory runs out inside the library, the error is raised from the public entry point that
-was called, or logged where the library contains it, with nothing beneath that entry point on the
-traceback: each entry point keeps a `MemoryError` outside its handler, takes the frames off it and
-off every error it links (`_internal/frameless.py`), and raises or logs the same object. The
-entry point's own frame is put back on the error by that raise, so its `finally` drops every
-local that holds a credential, a row or document, the user, or a value derived from them.
+A `MemoryError` that leaves one of these entry points is raised from it, or logged where the
+library contains it, with nothing beneath that entry point on the traceback: each entry point
+keeps a `MemoryError` outside its handler, takes the frames off it and off every error it links
+(`_internal/frameless.py`), and raises or logs the same object. The entry point's own frame is
+put back on the error by that raise, so its `finally` drops every local that holds a credential,
+a row or document, the user, or a value derived from them.
 
 * `RAISE_SITES` names every such entry point by file and qualified name, and `LOGGING_SITES` the
   four places that log a contained one. `EXEMPT` names every other public callable of an exported
@@ -358,7 +358,6 @@ LOGGING_SITES: frozenset[tuple[str, str]] = frozenset(
 
 _REQUEST = "the request or connection: it carries the credential, and SECURITY.md says so"
 _MODEL = "a user model class, chosen by the application: it holds no value from a request"
-_URL = "the upstream's address, from configuration: the credential is in `headers` and `content`"
 _SIZE = "a byte count from configuration"
 
 MAY_STAY: dict[tuple[str, str], dict[str, str]] = {
@@ -373,8 +372,8 @@ MAY_STAY: dict[tuple[str, str], dict[str, str]] = {
         "connection": _REQUEST,
         "policy": "the configured CSRF policy: the application's object, which outlives the request",
     },
-    ("httpx_transports.py", "_HttpxFamilyTransport.get"): {"url": _URL, "max_bytes": _SIZE},
-    ("httpx_transports.py", "_HttpxFamilyTransport.post"): {"url": _URL, "max_bytes": _SIZE},
+    ("httpx_transports.py", "_HttpxFamilyTransport.get"): {"max_bytes": _SIZE},
+    ("httpx_transports.py", "_HttpxFamilyTransport.post"): {"max_bytes": _SIZE},
     ("parsing.py", "parse_user"): {"user_model": _MODEL},
 }
 """A parameter a raise site's outer `finally` does not rebind, with the reason the frame may keep

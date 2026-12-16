@@ -353,6 +353,7 @@ class _HttpxFamilyTransport:
             frameless(starved)
             raise starved
         finally:
+            url = ""
             headers = None  # D-094: this frame is in the traceback too.
             starved = None
 
@@ -376,6 +377,7 @@ class _HttpxFamilyTransport:
             frameless(starved)
             raise starved
         finally:
+            url = ""
             headers = None  # D-094: this frame is in the traceback too.
             content = b""
             starved = None
