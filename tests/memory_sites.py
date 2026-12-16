@@ -362,6 +362,21 @@ EXEMPT: dict[tuple[str, str], str] = {
 """Every public callable of an exported name that is no site, and why. Constructors and
 properties are none by kind: they run while the application is built, or read a stored value."""
 
+DEPENDENCY_FILES = frozenset({"core.py", "authz.py"})
+"""Where the dependencies FastAPI calls are built, as closures no export names."""
+
+EXEMPT_DEPENDENCIES: dict[tuple[str, str], str] = {
+    ("core.py", "BetterAuth._resolve.<locals>.resolve"): "its one call is `_authenticate`, a site",
+    ("core.py", "BetterAuth._resolve.<locals>.documented"): "its one call is `_authenticate`",
+    ("core.py", "BetterAuth._require.<locals>.require"): (
+        "holds the verified session or `None`, and builds its refusal from the operator's labels"
+    ),
+    ("core.py", "BetterAuth._allow.<locals>.allow"): (
+        "holds the verified session or `None`, and returns it"
+    ),
+}
+"""Every dependency closure that is no site, and why."""
+
 GUIDE = (
     "a public entry point of a shipped component must keep a memory failure off its traceback:"
     " put its whole body in `try: try: ... except MemoryError as exc: starved = exc`, then"

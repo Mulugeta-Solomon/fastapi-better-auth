@@ -23,7 +23,15 @@ from dataclasses import dataclass
 import pytest
 
 import fastapi_better_auth as package
-from tests.memory_sites import EXEMPT, FRAMELESS_LOGGERS, GUIDE, LOGGING_SITES, RAISE_SITES
+from tests.memory_sites import (
+    DEPENDENCY_FILES,
+    EXEMPT,
+    EXEMPT_DEPENDENCIES,
+    FRAMELESS_LOGGERS,
+    GUIDE,
+    LOGGING_SITES,
+    RAISE_SITES,
+)
 
 SRC = pathlib.Path(__file__).resolve().parent.parent / "src"
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -288,15 +296,37 @@ def frameless_logger_problem(node: ast.FunctionDef | ast.AsyncFunctionDef) -> st
 # ---------------------------------------------------------------- the tripwire
 
 
+def unlisted(universe: frozenset[tuple[str, str]]) -> list[tuple[str, str]]:
+    return sorted(universe - RAISE_SITES - set(EXEMPT))
+
+
+def dependencies() -> frozenset[tuple[str, str]]:
+    """Every closure where the dependencies FastAPI calls are built."""
+    return frozenset(
+        key for key in src_functions() if key[0] in DEPENDENCY_FILES and "<locals>" in key[1]
+    )
+
+
 def test_every_public_entry_point_is_a_site_or_exempt_with_a_reason() -> None:
     universe = public_entry_points()
 
-    unlisted = sorted(universe - RAISE_SITES - set(EXEMPT))
-    assert not unlisted, "\n".join(f"{file}:{name} is no site: {GUIDE}" for file, name in unlisted)
+    new = unlisted(universe)
+    assert not new, "\n".join(f"{file}:{name} is no site: {GUIDE}" for file, name in new)
     stale = sorted(set(EXEMPT) - universe)
     assert not stale, f"EXEMPT names what is no public entry point: {stale}"
     assert all(reason.strip() for reason in EXEMPT.values())
     assert not set(EXEMPT) & RAISE_SITES
+
+
+def test_every_dependency_is_a_site_or_exempt_with_a_reason() -> None:
+    """The dependencies no export names: FastAPI calls them, so they are entry points too."""
+    found = dependencies()
+
+    new = sorted(found - RAISE_SITES - set(EXEMPT_DEPENDENCIES))
+    assert not new, "\n".join(f"{file}:{name} is no site: {GUIDE}" for file, name in new)
+    stale = sorted(set(EXEMPT_DEPENDENCIES) - found)
+    assert not stale, f"EXEMPT_DEPENDENCIES names what src/ no longer has: {stale}"
+    assert all(reason.strip() for reason in EXEMPT_DEPENDENCIES.values())
 
 
 def test_every_listed_site_is_in_src_with_its_whole_shape() -> None:
@@ -472,4 +502,5 @@ def test_the_universe_holds_what_the_lists_name_and_sees_a_new_public_method(
         package.CookieVerifier, "lookup_everything", lookup_everything, raising=False
     )
 
-    assert ("test_memory_tripwire.py", lookup_everything.__qualname__) in public_entry_points()
+    planted = ("test_memory_tripwire.py", lookup_everything.__qualname__)
+    assert unlisted(public_entry_points()) == [planted]

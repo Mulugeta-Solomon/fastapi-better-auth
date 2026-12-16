@@ -14,9 +14,16 @@ import pytest
 from starlette.datastructures import Headers
 from starlette.requests import HTTPConnection
 
-from fastapi_better_auth import CookieVerifier, CsrfDisabled, RemoteVerifier, User
+from fastapi_better_auth import (
+    CookieVerifier,
+    CsrfDisabled,
+    RemoteVerifier,
+    SignedDoubleSubmit,
+    User,
+)
 from fastapi_better_auth._internal import cookie_verifier, jwt_verifier, remote_verifier
 from tests import refusal_frames, remote_fixtures
+from tests.cookies import APP, CSRF_SECRET
 from tests.memory_sites import (
     ERRORS,
     OTHER_ERRORS,
@@ -98,6 +105,42 @@ async def test_remote_extract(kind: str, beneath: str, monkeypatch: pytest.Monke
     else:
         ignored: list[Any] = [connection, verifier, transport]
         assert frameless_from(left, plant, site, REMOTE_NEEDLES, ignore=ignored) == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["cookie", "remote"])
+async def test_extract_drops_the_csrf_facts_it_read(
+    mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under double submit the facts carry the submitted CSRF token, a value derived from the
+    session token: `extract` holds them once they are read, so its `finally` drops them too."""
+    plant = Plant("MemoryError")
+    policy = SignedDoubleSubmit(secret=CSRF_SECRET, allowed_origins=[APP])
+    if mode == "cookie":
+        monkeypatch.setattr(cookie_verifier, "CookieCredential", plant.stand_in_class())
+        verifier: Any = CookieVerifier(
+            secret=refusal_frames.SECRET,
+            store=refusal_frames.Store(session=refusal_frames.stored_session()),
+            csrf=policy,
+            secure_cookies=False,
+        )
+        cookie = f"{refusal_frames.COOKIE_NAME}={refusal_frames.COOKIE_VALUE}"
+        token = refusal_frames.TOKEN
+    else:
+        monkeypatch.setattr(remote_verifier, "RemoteCredential", plant.stand_in_class())
+        verifier = remote_fixtures.verifier(ScriptedTransport(json_reply(None)), csrf=policy)
+        cookie = f"{remote_fixtures.COOKIE_NAME}={remote_fixtures.COOKIE_VALUE}"
+        token = remote_fixtures.TOKEN
+    submitted = policy.token_for(token)
+    connection = refusal_frames.request(
+        "POST", cookies=[cookie], origin=APP, **{policy.required_header: submitted}
+    )
+
+    left = await left_by(lambda: verifier.extract(connection))
+
+    site = f"{mode}_verifier.py:extract"
+    ignored: list[Any] = [connection, verifier]
+    assert frameless_from(left, plant, site, [submitted], ignore=ignored) == []
 
 
 def bearer() -> str:
