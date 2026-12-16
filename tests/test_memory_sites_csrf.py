@@ -1,6 +1,6 @@
-"""The shipped CSRF policies and `CsrfFacts`: a memory failure beneath them leaves with nothing
-beneath the method that was called, and that method's own frame holds no session token and no
-header that carries a token.
+"""The shipped CSRF policies and `CsrfFacts`: a `MemoryError` that leaves them has nothing beneath
+the method that was called, and that method's own frame holds no session token and no header that
+carries a token.
 
 Driven as a custom verifier or a route calls them directly; on a request they run inside the
 shipped verifiers, whose rows are in `test_memory_sites_verifiers.py`. `tests/memory_sites.py`

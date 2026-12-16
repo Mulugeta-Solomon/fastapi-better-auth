@@ -1,5 +1,5 @@
-"""The shipped verifiers: a memory failure beneath `extract` or `verify` leaves with nothing
-beneath the method, and the method's own frame holds no credential, claim or cookie.
+"""The shipped verifiers: a `MemoryError` that leaves `extract` or `verify` has nothing beneath
+the method, and the method's own frame holds no credential, claim or cookie.
 
 Driven as a custom verifier composing a shipped one calls it, directly. On a request both run
 inside the dispatcher, whose rows are in `test_memory_sites_core.py`. `tests/memory_sites.py`

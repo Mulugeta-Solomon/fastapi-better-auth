@@ -1,5 +1,5 @@
-"""`parse_user`: a memory failure beneath it leaves with nothing beneath it, and its own frame no
-longer holds the payload.
+"""`parse_user`: a `MemoryError` that leaves it has nothing beneath it, and its own frame no longer
+holds the payload.
 
 Driven as a custom verifier calls it. The plant is the application's own model, whose validator
 runs while pydantic validates the payload. `tests/memory_sites.py` has the plant and the checks.

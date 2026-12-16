@@ -1,5 +1,5 @@
-"""The dispatcher, startup and the authorization gates: a memory failure leaves with nothing beneath
-the entry point, or is logged with no stack.
+"""The dispatcher, startup and the authorization gates: a `MemoryError` that leaves one has nothing
+beneath the entry point, and one the library logs is logged with no stack.
 
 Raise sites: `_authenticate` (what `current_session` and its kin resolve through), `startup`,
 `RemoteVerifier.prepare` and `probe`, and the two gate dependencies. Logging places: a verifier's

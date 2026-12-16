@@ -1,4 +1,4 @@
-"""The shipped stores: a memory failure beneath a lookup leaves with nothing beneath the lookup.
+"""The shipped stores: a `MemoryError` that leaves a lookup has nothing beneath the lookup.
 
 Driven as a custom verifier or an application calls a store directly. On a request the shipped
 verifiers turn a store's failure into `AuthServiceUnavailable`, which their own suites pin.

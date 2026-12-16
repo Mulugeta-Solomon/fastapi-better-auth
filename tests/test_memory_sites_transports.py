@@ -1,4 +1,4 @@
-"""The shipped transports: a memory failure beneath `get` or `post` leaves with nothing beneath it.
+"""The shipped transports: a `MemoryError` that leaves `get` or `post` has nothing beneath it.
 
 Planted on the cap check, which runs outside the exchange: inside it, every failure becomes a
 `TransportFailure`, which the transports' own suites pin. `HttpxTransport` and `Httpx2Transport`

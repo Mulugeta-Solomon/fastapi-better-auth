@@ -1,4 +1,4 @@
-"""What a request answers when memory runs out in a verifier, a rule or a membership lookup.
+"""What a request answers when a verifier, a rule or a membership lookup raises a `MemoryError`.
 
 The dispatcher and the authorization gates contain an accident: they log it at `ERROR` and answer
 the uniform refusal, whose `reason` names the accident's type. A `MemoryError` is answered the same
