@@ -6,7 +6,8 @@ way, with the same status, reason, message and level: these rows pin all four at
 places that contain one, through the dependency FastAPI calls.
 
 A refusal raised on purpose keeps its own path whatever else its class derives from, a
-`MemoryError` included: the last rows pin that too.
+`MemoryError` included, and so does a `MemoryError` that arrives as a task group's one leaf: the
+group is what was raised, and it is logged as it is today. The last rows pin both.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import logging
 from typing import Any, TypeVar
 
 import pytest
+from exceptiongroup import ExceptionGroup
 from starlette.requests import HTTPConnection
 
 from fastapi_better_auth import (
@@ -175,10 +177,74 @@ async def test_a_deployment_fault_that_is_also_a_memory_error_keeps_its_own_path
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", ["predicate", "lookup"])
-async def test_a_rule_s_refusal_that_is_also_a_memory_error_is_honoured(kind: str) -> None:
-    raised = RefusedOutOfMemory(status_code=403, detail="not this organization")
+@pytest.mark.parametrize("grouped", [False, True], ids=["bare", "a group's one leaf"])
+async def test_a_rule_s_refusal_that_is_also_a_memory_error_is_honoured(
+    kind: str, grouped: bool
+) -> None:
+    refusal = RefusedOutOfMemory(status_code=403, detail="not this organization")
+    raised = ExceptionGroup("a task group", [refusal]) if grouped else refusal
     with watching([]) as emitted:
         left = await left_the_gate(kind, raised)
 
-    assert left is raised
+    assert left is refusal
     assert emitted == []
+
+
+@pytest.mark.anyio
+async def test_a_refusal_that_is_also_a_memory_error_is_contained_out_of_extract() -> None:
+    """`extract` honours a `BetterAuthError` only: a session refusal there is an accident."""
+    raised = SessionRevokedOutOfMemory(reason="not extract's to raise")
+    with watching([]) as emitted:
+        left = await left_the_request(Failing("extract", raised))
+
+    assert type(left) is InvalidCredential
+    assert (left.status_code, getattr(left, "reason", None)) == (
+        401,
+        "SessionRevokedOutOfMemory escaped Failing.extract",
+    )
+    assert [(seen.message, seen.level, seen.logged) for seen in emitted] == [
+        ("Failing.extract raised", logging.ERROR, raised)
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("method", ["extract", "verify"])
+async def test_a_memory_error_as_a_group_s_one_leaf_in_a_verifier_is_logged_as_the_group(
+    method: str,
+) -> None:
+    group = ExceptionGroup("a task group", [MemoryError()])
+    with watching([]) as emitted:
+        left = await left_the_request(Failing(method, group))
+
+    assert type(left) is InvalidCredential
+    assert (left.status_code, getattr(left, "reason", None)) == (
+        401,
+        f"MemoryError escaped Failing.{method}",
+    )
+    assert [(seen.message, seen.level, seen.logged) for seen in emitted] == [
+        (f"Failing.{method} raised", logging.ERROR, group)
+    ]
+    assert group.__traceback__ is not None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("kind", "what"),
+    [("predicate", "authorization predicate"), ("lookup", "membership lookup")],
+)
+async def test_a_memory_error_as_a_group_s_one_leaf_in_a_rule_is_logged_as_the_group(
+    kind: str, what: str
+) -> None:
+    group = ExceptionGroup("a task group", [MemoryError()])
+    with watching([]) as emitted:
+        left = await left_the_gate(kind, group)
+
+    assert type(left) is NotAuthorized
+    assert (left.status_code, getattr(left, "reason", None)) == (
+        403,
+        f"MemoryError escaped the {what}",
+    )
+    assert [(seen.message, seen.level, seen.logged) for seen in emitted] == [
+        (f"the {what} raised", logging.ERROR, group)
+    ]
+    assert group.__traceback__ is not None

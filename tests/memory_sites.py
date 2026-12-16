@@ -1,0 +1,324 @@
+"""The entry points a memory failure leaves through, and the plant the suites put beneath them.
+
+When memory runs out inside the library, the error is raised from the public entry point that
+was called, or logged where the library contains it, with nothing beneath that entry point on the
+traceback: each entry point keeps a `MemoryError` outside its handler, takes the frames off it and
+off every error it links (`_internal/frameless.py`), and raises or logs the same object. The
+entry point's own frame is put back on the error by that raise, so its `finally` drops every
+local that holds a credential, a row or document, the user, or a value derived from them.
+
+* `RAISE_SITES` names every such entry point by file and qualified name, and `LOGGING_SITES` the
+  four places that log a contained one. `EXEMPT` names every other public callable of an exported
+  name, each with the reason it is none. `test_memory_tripwire.py` holds `src/` to all three.
+* `Plant` is what the rows put beneath an entry point: a stand-in that keeps `HELD` and whatever
+  it was handed in a frame of its own and raises an error a row chose, alone or with a chain whose
+  every link was raised in a frame that keeps `HELD` too.
+* `AtEmit` records what a log handler sees while the record is emitted: the record's traceback,
+  and `sys.exc_info()`.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import sys
+from collections.abc import Callable, Generator
+from dataclasses import dataclass
+from types import FrameType
+from typing import Any, NoReturn
+
+from tests.emit_frames import chained, function_of, traceback_frames
+from tests.log_hygiene import LIBRARY_LOGGER
+
+HELD = "memory-site-held-7c41d0a9e2f8b356"
+"""What every plant keeps in its own frame: found anywhere on an error, a frame beneath the entry
+point is still there."""
+
+PLANT_FRAME = "memory_sites.py:fire"
+
+
+class Interrupted(BaseException):
+    """An error that is no `Exception` and no `MemoryError`."""
+
+
+ERRORS: dict[str, Callable[[], BaseException]] = {
+    "MemoryError": MemoryError,
+    "RuntimeError": lambda: RuntimeError("a fault beneath the entry point"),
+    "RecursionError": lambda: RecursionError("a fault beneath the entry point"),
+    "no Exception": Interrupted,
+}
+OTHER_ERRORS = ("RuntimeError", "RecursionError", "no Exception")
+
+
+class Kept:
+    """What a plant's frame holds: `HELD`, and what it was handed."""
+
+    def __init__(self, *held: object) -> None:
+        self.held = held
+
+
+def _raised_holding(error: BaseException) -> NoReturn:
+    """Raise `error` from a frame that keeps `HELD`, so a link that keeps its frames is found."""
+    _kept = Kept(HELD)
+    raise error
+
+
+class Plant:
+    """One stand-in and the errors it raised.
+
+    `chain` is `"none"`, `"three links"` (raised while a `RuntimeError` was handled, which was
+    raised while an `OSError` was) or `"cause and context differ"` (raised `from` a `LookupError`
+    while an `OSError` was handled). Every link was raised in a frame that keeps `HELD`.
+    """
+
+    def __init__(self, kind: str, *, chain: str = "none") -> None:
+        self.kind = kind
+        self.chain = chain
+        self.raised: list[BaseException] = []
+
+    @property
+    def only(self) -> BaseException:
+        assert len(self.raised) == 1, f"the plant fired {len(self.raised)} times"
+        return self.raised[0]
+
+    def fire(self, *held: object) -> NoReturn:
+        _kept = Kept(HELD, held)
+        error = ERRORS[self.kind]()
+        self.raised.append(error)
+        if self.chain == "none":
+            raise error
+        cause: BaseException | None = None
+        try:
+            _raised_holding(LookupError("the cause"))
+        except LookupError as caught:
+            cause = caught
+        try:
+            _raised_holding(OSError("the first link"))
+        except OSError:
+            if self.chain == "three links":
+                try:
+                    _raised_holding(RuntimeError("the second link"))
+                except RuntimeError:
+                    raise error
+            raise error from cause
+
+    def function(self) -> Callable[..., Any]:
+        def stand_in(*args: Any, **kwargs: Any) -> NoReturn:
+            self.fire(args, kwargs)
+
+        return stand_in
+
+    def coroutine_function(self) -> Callable[..., Any]:
+        async def stand_in(*args: Any, **kwargs: Any) -> NoReturn:
+            self.fire(args, kwargs)
+
+        return stand_in
+
+    def stand_in_class(self) -> type[Any]:
+        plant = self
+
+        class StandIn:
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                plant.fire(args, kwargs)
+
+        return StandIn
+
+
+class RaisingText(str):
+    """A `str` whose methods the entry point calls raise a plant's error: a fault on a line of
+    the entry point itself, while it holds this value."""
+
+    plant: Plant
+
+    def strip(self, chars: str | None = None) -> str:
+        self.plant.fire(chars)
+
+    def partition(self, sep: str) -> tuple[str, str, str]:
+        self.plant.fire(sep)
+
+
+def raising_text(value: str, plant: Plant) -> RaisingText:
+    text = RaisingText(value)
+    text.plant = plant
+    return text
+
+
+class OddClass:
+    """An object whose `__class__` raises a plant's error, so `inspect.isawaitable` does."""
+
+    def __init__(self, credential: str, plant: Plant) -> None:
+        self.credential = credential
+        self.plant = plant
+
+    @property
+    def __class__(self) -> type[Any]:  # pyright: ignore[reportIncompatibleMethodOverride]
+        self.plant.fire()
+
+
+# ---------------------------------------------------------------- what leaves
+
+
+async def left_by(call: Callable[[], Any]) -> BaseException:
+    """What leaves `call()`, awaited when it answers an awaitable."""
+    try:
+        outcome = call()
+        if hasattr(outcome, "__await__"):
+            await outcome
+    except BaseException as error:  # noqa: BLE001 - the row is about what leaves, whatever it is
+        return error
+    raise AssertionError("the call returned")
+
+
+def frames_of(error: BaseException) -> list[str]:
+    return [function_of(frame) for frame in traceback_frames(error)]
+
+
+def framed_links(error: BaseException) -> list[str]:
+    """Every error `error` links to, itself included, that still has a traceback."""
+    return [type(each).__name__ for each in chained(error) if each.__traceback__ is not None]
+
+
+def link_kinds(error: BaseException) -> tuple[str | None, str | None]:
+    return (
+        None if error.__cause__ is None else type(error.__cause__).__name__,
+        None if error.__context__ is None else type(error.__context__).__name__,
+    )
+
+
+EXPECTED_LINKS: dict[str, tuple[str | None, str | None]] = {
+    "none": (None, None),
+    "three links": (None, "RuntimeError"),
+    "cause and context differ": ("LookupError", "OSError"),
+}
+
+
+# ---------------------------------------------------------------- at emit
+
+
+@dataclass(frozen=True)
+class Seen:
+    message: str
+    level: int
+    logged: BaseException | None
+    record_traceback: bool
+    handled: BaseException | None
+    handled_traceback: bool
+    frames: tuple[str, ...]
+
+
+class _AtEmit(logging.Handler):
+    def __init__(self, into: list[Seen]) -> None:
+        super().__init__(logging.DEBUG)
+        self._into = into
+
+    def emit(self, record: logging.LogRecord) -> None:
+        handled = sys.exc_info()
+        logged = record.exc_info[1] if record.exc_info else None
+        tb = record.exc_info[2] if record.exc_info else None
+        frames: list[FrameType] = []
+        while tb is not None:
+            frames.append(tb.tb_frame)
+            tb = tb.tb_next
+        self._into.append(
+            Seen(
+                record.getMessage(),
+                record.levelno,
+                logged,
+                record.exc_info is not None and record.exc_info[2] is not None,
+                handled[1],
+                handled[2] is not None,
+                tuple(function_of(frame) for frame in frames),
+            )
+        )
+
+
+@contextlib.contextmanager
+def at_emit() -> Generator[list[Seen], None, None]:
+    """Every record of the library's logger, and what `sys.exc_info()` was while it was emitted."""
+    seen: list[Seen] = []
+    library = logging.getLogger(LIBRARY_LOGGER)
+    handler = _AtEmit(seen)
+    library.addHandler(handler)
+    try:
+        yield seen
+    finally:
+        library.removeHandler(handler)
+
+
+# ---------------------------------------------------------------- the sites, for the tripwire
+
+
+RAISE_SITES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("core.py", "BetterAuth._authenticate"),
+        ("core.py", "BetterAuth.startup"),
+        ("authz.py", "require_dependency.<locals>.authorized"),
+        ("authz.py", "membership_dependency.<locals>.authorized"),
+        ("cookie_verifier.py", "CookieVerifier.extract"),
+        ("cookie_verifier.py", "CookieVerifier.verify"),
+        ("jwt_verifier.py", "JwtVerifier.extract"),
+        ("jwt_verifier.py", "JwtVerifier.verify"),
+        ("remote_verifier.py", "RemoteVerifier.extract"),
+        ("remote_verifier.py", "RemoteVerifier.verify"),
+        ("remote_verifier.py", "RemoteVerifier.prepare"),
+        ("remote_verifier.py", "RemoteVerifier.probe"),
+        ("csrf.py", "OriginCheck.check"),
+        ("csrf.py", "SignedDoubleSubmit.check"),
+        ("csrf.py", "SignedDoubleSubmit.token_for"),
+        ("csrf.py", "CsrfFacts.from_connection"),
+        ("sqlalchemy_store.py", "CoreStore.connect"),
+        ("sqlalchemy_store.py", "CoreStore.fetch_session_by_token"),
+        ("sqlalchemy_store.py", "CoreStore.fetch_user_by_id"),
+        ("redis_store.py", "RedisSessionStore.fetch_session_by_token"),
+        ("httpx_transports.py", "_HttpxFamilyTransport.get"),
+        ("httpx_transports.py", "_HttpxFamilyTransport.post"),
+        ("parsing.py", "parse_user"),
+    }
+)
+"""Every public entry point a memory failure leaves through, guarded as `CoreStore.connect` is."""
+
+LOGGING_SITES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("core.py", "_extracted"),
+        ("core.py", "_verified"),
+        ("authz.py", "permitted"),
+        ("authz.py", "granted"),
+    }
+)
+"""Every place that contains an accident and logs it, guarded as `_verified` is."""
+
+FRAMELESS_LOGGERS: frozenset[tuple[str, str]] = frozenset(
+    {("core.py", "_contained_frameless"), ("authz.py", "_contained_frameless")}
+)
+"""The two functions that log a memory failure: `frameless` first, then the log call."""
+
+EXEMPT: dict[tuple[str, str], str] = {
+    ("core.py", "BetterAuth.from_env"): "builds the bridge while the application starts",
+    ("core.py", "BetterAuth.current_session"): "builds a dependency; no request, no credential",
+    ("core.py", "BetterAuth.optional_session"): "builds a dependency; no request, no credential",
+    ("core.py", "BetterAuth.require"): "builds a dependency; no request, no credential",
+    ("core.py", "BetterAuth.require_membership"): "builds a dependency; no request, no credential",
+    ("core.py", "BetterAuth.lifespan"): "its one call is `startup`, a site",
+    ("csrf.py", "CsrfDisabled.check"): "`del session_token` and nothing else: nothing beneath it",
+    ("redis_store.py", "RedisSessionStore.fetch_user_by_id"): "`return None`: nothing beneath it",
+    ("redis_store.py", "RedisSessionStore.aclose"): "closes a client; holds no credential",
+    ("redis_store.py", "RedisSessionStore.__aenter__"): "`return self`",
+    ("redis_store.py", "RedisSessionStore.__aexit__"): "closes a client; holds no credential",
+    ("httpx_transports.py", "_HttpxFamilyTransport.aclose"): "closes a client; no credential",
+    ("httpx_transports.py", "_HttpxFamilyTransport.__aenter__"): "`return self`",
+    ("httpx_transports.py", "_HttpxFamilyTransport.__aexit__"): "closes a client; no credential",
+    ("shared_secret.py", "SharedSecret.get_secret_value"): "returns the secret it holds; no call",
+    ("urls.py", "normalize_base_url"): "configuration: a URL, read while the application starts",
+}
+"""Every public callable of an exported name that is no site, and why. Constructors and
+properties are none by kind: they run while the application is built, or read a stored value."""
+
+GUIDE = (
+    "a public entry point of a shipped component must keep a memory failure off its traceback:"
+    " put its whole body in `try: try: ... except MemoryError as exc: starved = exc`, then"
+    " `frameless(starved)` and `raise starved` straight after that inner try, inside a `finally`"
+    " that sets `starved = None` and rebinds every local holding a credential, a row or document,"
+    " the user, or a value derived from them (see `CoreStore.connect`); then add it to"
+    " `RAISE_SITES` in tests/memory_sites.py, or add it to `EXEMPT` there with the reason nothing"
+    " beneath it can hold such a value"
+)
