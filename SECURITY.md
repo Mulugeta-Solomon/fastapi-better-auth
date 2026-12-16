@@ -225,23 +225,25 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   with nothing beneath it on its traceback, and that frame holds no credential, row or user apart
   from the request; where the library logs one instead, the record has no stack. Where the library
   already answers such a failure with a refusal (a failed store lookup or upstream exchange), it
-  still does. Seven things are outside this. The request carries the credential, and every frame
-  that was handed it still holds it, the framework's and this library's alike, on a traceback and
-  on the call stack; the library cannot scrub it. While that exception is being logged, a
-  dispatcher frame further up the stack still holds the credential, so a handler that walks the
-  live call stack, rather than the logged traceback, finds it there. A third-party library that
-  this one hands the credential to (the JWT library, the database library, the Redis client, the
-  HTTP client) holds it in its own frames while it runs, and so does the validation library with
-  a user's payload when your user model's own validator raises. Depending on the library, those
-  frames come with the traceback that is logged when it raises something this library does not
-  expect, with the cancellation when a request is cancelled while it runs, and with its own
-  errors when your code calls a session store directly. The verified session is not scrubbed
-  anywhere: your routes, rules and membership lookups receive it, the frames that pass it to them
-  hold it, and in cookie mode its `raw` mapping carries the stored row, token included; its
-  `repr` masks the token. A database call whose caller was cancelled runs on until the driver
-  has wound it down, and until it has ended the store keeps it, with its parameters and, at the
-  very end, its result: it is not among the locals of the cancelled lookup's frames, but code
-  that walks from those frames into the store object reaches it. And if you write
+  still does. Seven things are
+  outside this. The request carries the credential, and every frame that was handed it still
+  holds it, the framework's and this library's alike, on a traceback and on the call stack; the
+  library cannot scrub it. While that exception is being logged, a dispatcher frame further up
+  the stack still holds the credential, so a handler that walks the live call stack, rather than
+  the logged traceback, finds it there. A third-party library that this one hands the credential
+  to (the JWT library, the database library, the Redis client, the HTTP client) holds it in its
+  own frames while it runs, and so does the validation library with a user's payload when your
+  user model's own validator raises. Depending on the library, those frames come with the traceback
+  that is logged when it raises
+  something this library does not expect, with the cancellation when a request is cancelled
+  while it runs, and with its own errors when your code calls a session store directly. The
+  verified session is not scrubbed anywhere: your routes, rules and membership lookups receive
+  it, the frames that pass it to them hold it, and in cookie mode its `raw` mapping carries the
+  stored row, token included; its `repr` masks the token. A database call whose caller was
+  cancelled runs on until the driver has wound it down, and until it has ended the store keeps
+  it, with its parameters and, at the very end, its result: it is not among the locals of the
+  cancelled lookup's frames, but code that walks from those frames into the store object reaches
+  it. And if you write
   your own `Verifier`, `SessionStore`, `CsrfPolicy` or `Transport`, the frames you own are yours
   to scrub the same way — the library cannot reach into them; and a `Transport` that answers
   outside its declared types (a header value that is not a string, say) makes the library raise
