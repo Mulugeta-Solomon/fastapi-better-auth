@@ -5,14 +5,16 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Protocol, cast, runtime_checkable
+from typing import Any, Protocol, cast, runtime_checkable
 
+from starlette.datastructures import Headers
 from starlette.requests import HTTPConnection
 
 from .errors import ConfigurationError, CsrfFailure
+from .frameless import frameless
 from .reasons import fingerprint, safe_label, safe_origin
 from .shared_secret import SharedSecret
 from .urls import normalize_base_url
@@ -126,22 +128,35 @@ class CsrfFacts:
         Returns:
             The facts, frozen.
         """
-        # Read first: it is the operator's code, the one thing here that can raise, and a raise
-        # must not leave the request's scope or headers on the traceback.
-        wanted = policy.required_header
-        name = wanted.strip().lower() if isinstance(wanted, str) and wanted.strip() else None
-        scope = connection.scope
-        headers = connection.headers
-        method = scope.get("method")
-        return cls(
-            method=method if isinstance(method, str) else None,
-            origin=headers.get("origin"),
-            origin_count=len(headers.getlist("origin")),
-            sec_fetch_site=headers.get("sec-fetch-site"),
-            header_name=name,
-            header_value=None if name is None else headers.get(name),
-            websocket=scope.get("type") == "websocket",
-        )
+        starved: MemoryError | None = None
+        scope: Mapping[str, Any] | None = None
+        headers: Headers | None = None
+        try:
+            try:
+                # Read first: it is the operator's code, the one thing here that can raise, and a
+                # raise must not leave the request's scope or headers on the traceback.
+                wanted = policy.required_header
+                name = (
+                    wanted.strip().lower() if isinstance(wanted, str) and wanted.strip() else None
+                )
+                scope = connection.scope
+                headers = connection.headers
+                method = scope.get("method")
+                return cls(
+                    method=method if isinstance(method, str) else None,
+                    origin=headers.get("origin"),
+                    origin_count=len(headers.getlist("origin")),
+                    sec_fetch_site=headers.get("sec-fetch-site"),
+                    header_name=name,
+                    header_value=None if name is None else headers.get(name),
+                    websocket=scope.get("type") == "websocket",
+                )
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
+        finally:
+            scope = headers = starved = None
 
     @property
     def requires_check(self) -> bool:
@@ -171,6 +186,10 @@ class CsrfFacts:
             f" header_value={'<absent>' if submitted is None else fingerprint(submitted)},"
             f" websocket={self.websocket})"
         )
+
+
+NO_FACTS = CsrfFacts()
+"""What a policy's frame holds once it is done with the facts of a request."""
 
 
 @runtime_checkable
@@ -313,16 +332,25 @@ class OriginCheck:
 
     def check(self, facts: CsrfFacts, session_token: str) -> None:
         """Walk the three rungs. See `CsrfPolicy.check`."""
+        starved: MemoryError | None = None
         try:
-            if not facts.requires_check:
+            try:
+                if not facts.requires_check:
+                    return
+                _reject_bad_origin(facts, self._allowed, self._encoded)
+                if self._header is not None:
+                    _presented_header(facts, self._header)
                 return
-            _reject_bad_origin(facts, self._allowed, self._encoded)
-            if self._header is not None:
-                _presented_header(facts, self._header)
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
         finally:
             # `del`, not `= ""`: this policy never reads the token, so a rebinding would be an
             # unused assignment. Either way the local is gone before the refusal propagates.
             del session_token
+            facts = NO_FACTS
+            starved = None
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(allowed_origins={self._allowed!r})"
@@ -413,19 +441,38 @@ class SignedDoubleSubmit:
         Raises:
             TypeError: If `session_token` is not a `str`.
         """
-        return _digest(self._secret, session_token)
+        starved: MemoryError | None = None
+        try:
+            try:
+                return _digest(self._secret, session_token)
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
+        finally:
+            session_token = ""
+            starved = None
 
     def check(self, facts: CsrfFacts, session_token: str) -> None:
         """Walk `OriginCheck`'s rungs, then the token. See `CsrfPolicy.check`."""
+        starved: MemoryError | None = None
         presented = ""
         try:
-            if not facts.requires_check:
+            try:
+                if not facts.requires_check:
+                    return
+                _reject_bad_origin(facts, self._allowed, self._encoded)
+                presented = _presented_header(facts, self._header)
+                _reject_forged_token(self._secret, session_token, presented, self._header)
                 return
-            _reject_bad_origin(facts, self._allowed, self._encoded)
-            presented = _presented_header(facts, self._header)
-            _reject_forged_token(self._secret, session_token, presented, self._header)
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
         finally:
             session_token = presented = ""
+            facts = NO_FACTS
+            starved = None
 
     def __repr__(self) -> str:
         return (
