@@ -222,10 +222,11 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   `RemoteVerifier.prepare()` and `probe()`, the shipped CSRF policies' `check` and `token_for`,
   `CsrfFacts.from_connection`, the shipped stores' lookups and `connect()`, the shipped HTTP
   adapters' `get` and `post`, and `parse_user`) is raised from that entry point with nothing
-  beneath it on its traceback, and that frame holds no credential, row or user apart from the
-  request; where the library logs one instead, the record has no stack. Where the library already
-  answers a memory failure with a refusal (a failed store lookup or upstream exchange, for
-  example), it still does. Seven things are
+  beneath it on its traceback and with no error from beneath it linked to it, and that frame
+  holds no credential, row or user apart from the request; where the library logs one instead,
+  the record has no stack and no linked error. Where the library already answers a memory failure
+  with a refusal (a failed store lookup or upstream exchange, for example), it still does. Seven
+  things are
   outside this. The request carries the credential, and every frame that was handed it still
   holds it, the framework's and this library's alike, on a traceback and on the call stack; the
   library cannot scrub it. While that exception is being logged, a dispatcher frame further up

@@ -722,8 +722,8 @@ def _contained_frameless(
 ) -> InvalidCredential:
     """`_contained` for a memory failure, called once the handler that caught it is left.
 
-    The frames come off it and everything it links first, so the record carries no traceback,
-    and nothing is being handled while it is emitted.
+    Its traceback and its links come off first, so the record carries no traceback and no linked
+    error, and nothing is being handled while it is emitted.
     """
     frameless(failure)
     name = type(verifier).__name__
