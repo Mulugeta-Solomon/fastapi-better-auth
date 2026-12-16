@@ -17,7 +17,7 @@ from __future__ import annotations
 import ast
 import inspect
 import pathlib
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 
 import pytest
@@ -31,6 +31,7 @@ from tests.memory_sites import (
     GUIDE,
     LOGGING_SITES,
     MAY_STAY,
+    OLDER_LOGGERS,
     RAISE_SITES,
 )
 
@@ -436,6 +437,75 @@ def test_every_listed_site_is_in_src_with_its_whole_shape() -> None:
     assert not problems, "\n".join([*problems, GUIDE, LOGGING_GUIDE])
 
 
+def _own_nodes(node: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[ast.AST]:
+    """Every node of a function's own body; a nested function is its own entry in the walk."""
+    pending: list[ast.AST] = list(node.body)
+    while pending:
+        each = pending.pop()
+        yield each
+        if not isinstance(each, (*FUNCTIONS, ast.Lambda)):
+            pending.extend(ast.iter_child_nodes(each))
+
+
+def _calls_the_frameless_logger(call: ast.Call) -> bool:
+    return _is_name(call.func, "_contained_frameless")
+
+
+def _logs_a_stack(call: ast.Call) -> bool:
+    """`.exception(...)`, or any call that passes `exc_info`."""
+    return (isinstance(call.func, ast.Attribute) and call.func.attr == "exception") or any(
+        keyword.arg == "exc_info" for keyword in call.keywords
+    )
+
+
+def functions_with_a_call(
+    found: Iterable[Function], wanted: Callable[[ast.Call], bool]
+) -> frozenset[tuple[str, str]]:
+    """Every function whose own body makes a call `wanted` accepts."""
+    return frozenset(
+        (each.file, each.qualname)
+        for each in found
+        if any(isinstance(n, ast.Call) and wanted(n) for n in _own_nodes(each.node))
+    )
+
+
+def list_problem(
+    what: str, derived: frozenset[tuple[str, str]], listed: frozenset[tuple[str, str]]
+) -> str | None:
+    missing, extra = sorted(derived - listed), sorted(listed - derived)
+    if not missing and not extra:
+        return None
+    return (
+        f"{what}: src/ has {missing} that tests/memory_sites.py does not list, and the list has"
+        f" {extra} that src/ no longer has: put each logging place in the list that names its"
+        " kind, or take the stale entry out"
+    )
+
+
+def test_the_logging_places_are_found_by_search_and_are_the_listed_ones() -> None:
+    found = src_functions().values()
+
+    problem = list_problem(
+        "the functions that call `_contained_frameless`",
+        functions_with_a_call(found, _calls_the_frameless_logger),
+        LOGGING_SITES,
+    )
+
+    assert problem is None, problem
+
+
+def test_every_function_that_logs_a_stack_is_a_listed_logger() -> None:
+    found = src_functions().values()
+
+    problem = list_problem(
+        "the functions that log with `exc_info` or `.exception(`",
+        functions_with_a_call(found, _logs_a_stack),
+        FRAMELESS_LOGGERS | OLDER_LOGGERS,
+    )
+
+    assert problem is None, problem
+
+
 # ---------------------------------------------------------------- the instrument, both ways
 
 
@@ -685,3 +755,39 @@ def test_the_universe_holds_what_the_lists_name_and_sees_a_new_public_method(
 
     planted = ("test_memory_tripwire.py", lookup_everything.__qualname__)
     assert unlisted(public_entry_points()) == [planted]
+
+
+LOGGING = """
+def outer(failure):
+    def inner(starved):
+        return _contained_frameless(starved, "x")
+    logger.error("kept", exc_info=failure)
+    return inner
+
+class Place:
+    def record(self):
+        logger.exception("with a stack")
+
+    def quiet(self):
+        logger.error("no stack")
+"""
+
+
+def test_the_search_for_logging_places_credits_a_call_to_its_own_function() -> None:
+    found = list(functions(ast.parse(LOGGING), "planted.py"))
+
+    assert functions_with_a_call(found, _calls_the_frameless_logger) == {
+        ("planted.py", "outer.<locals>.inner")
+    }
+    assert functions_with_a_call(found, _logs_a_stack) == {
+        ("planted.py", "outer"),
+        ("planted.py", "Place.record"),
+    }
+
+
+def test_a_logging_place_missing_from_its_list_or_stale_in_it_is_named() -> None:
+    derived = frozenset({("core.py", "a"), ("core.py", "b")})
+
+    assert list_problem("x", derived, derived) is None
+    assert "('core.py', 'b')" in str(list_problem("x", derived, frozenset({("core.py", "a")})))
+    assert "('core.py', 'c')" in str(list_problem("x", derived, derived | {("core.py", "c")}))

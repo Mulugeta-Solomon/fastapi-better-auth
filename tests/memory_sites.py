@@ -365,6 +365,11 @@ FRAMELESS_LOGGERS: frozenset[tuple[str, str]] = frozenset(
 )
 """The two functions that log a memory failure: `frameless` first, then the log call."""
 
+OLDER_LOGGERS: frozenset[tuple[str, str]] = frozenset(
+    {("core.py", "_contained"), ("authz.py", "_contained")}
+)
+"""The two older functions that log a contained accident with `logger.exception`."""
+
 EXEMPT: dict[tuple[str, str], str] = {
     ("core.py", "BetterAuth.from_env"): "builds the bridge while the application starts",
     ("core.py", "BetterAuth.current_session"): "builds a dependency; no request, no credential",
