@@ -304,7 +304,7 @@ def raise_site_problem(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | No
         return f"the inner `try` has handlers other than `except MemoryError as exc: {KEPT} = exc`"
     if inner.finalbody or inner.orelse:
         return "the inner `try` has an `else` or a `finally`"
-    # No behaviour row sees the next two (`raise starved` with no `from`, `starved = None`): only here.
+    # At some sites no behaviour row sees the next two (`raise starved` with no `from`, the reset).
     if not _walks_then_raises(after):
         return f"`frameless({KEPT})` and `raise {KEPT}` do not follow the inner `try`"
     if not _resets_kept(outer.finalbody):
@@ -456,7 +456,7 @@ def _calls_the_frameless_logger(call: ast.Call) -> bool:
     return _is_name(call.func, "_contained_frameless")
 
 
-def _logs_a_stack(call: ast.Call) -> bool:
+def _passes_exc_info_or_is_exception(call: ast.Call) -> bool:
     """`.exception(...)`, or any call that passes `exc_info`."""
     return (isinstance(call.func, ast.Attribute) and call.func.attr == "exception") or any(
         keyword.arg == "exc_info" for keyword in call.keywords
@@ -499,12 +499,12 @@ def test_the_logging_places_are_found_by_search_and_are_the_listed_ones() -> Non
     assert problem is None, problem
 
 
-def test_every_function_that_logs_a_stack_is_a_listed_logger() -> None:
+def test_every_function_that_passes_exc_info_or_calls_exception_is_a_listed_logger() -> None:
     found = src_functions().values()
 
     problem = list_problem(
         "the functions that log with `exc_info` or `.exception(`",
-        functions_with_a_call(found, _logs_a_stack),
+        functions_with_a_call(found, _passes_exc_info_or_is_exception),
         FRAMELESS_LOGGERS | OLDER_LOGGERS,
     )
 
@@ -882,10 +882,10 @@ def outer(failure):
 
 class Place:
     def record(self):
-        logger.exception("with a stack")
+        logger.exception("through exception")
 
     def quiet(self):
-        logger.error("no stack")
+        logger.error("plain")
 """
 
 
@@ -895,7 +895,7 @@ def test_the_search_for_logging_places_credits_a_call_to_its_own_function() -> N
     assert functions_with_a_call(found, _calls_the_frameless_logger) == {
         ("planted.py", "outer.<locals>.inner")
     }
-    assert functions_with_a_call(found, _logs_a_stack) == {
+    assert functions_with_a_call(found, _passes_exc_info_or_is_exception) == {
         ("planted.py", "outer"),
         ("planted.py", "Place.record"),
     }

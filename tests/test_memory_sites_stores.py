@@ -163,8 +163,15 @@ async def test_a_lookup_that_fails_on_the_adapter_s_worker_thread(
     else:
         left = await left_by(lambda: adapter.fetch_user_by_id(USER_ID))
 
-    entry = "fetch_session_by_token" if lookup == "session" else "fetch_user_by_id"
-    assert frameless_from(left, plant, site(entry), [TOKEN, EMAIL]) == []
+    entry, needle = (
+        ("fetch_session_by_token", TOKEN)
+        if lookup == "session"
+        else (
+            "fetch_user_by_id",
+            USER_ID,
+        )
+    )
+    assert frameless_from(left, plant, site(entry), [needle, EMAIL]) == []
     assert link_kinds(left) == EXPECTED_LINKS[chain]
 
 

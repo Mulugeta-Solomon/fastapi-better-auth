@@ -222,11 +222,7 @@ def frameless_from(
 
 
 def stack_kept(plant: Plant, site: str) -> list[str]:
-    """Everything wrong with the plant's error as one the memory guard did not touch; `[]` if none.
-
-    It must still end at the plant's own frame, with `site` on its traceback and the plant's frame
-    holding what it kept.
-    """
+    """Everything wrong with the plant's error as one the memory guard did not touch; `[]` if none."""
     wrong: list[str] = []
     frames = frames_of(plant.only)
     if frames[-1:] != [PLANT_FRAME]:

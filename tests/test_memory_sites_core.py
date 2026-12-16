@@ -304,11 +304,7 @@ def logged_frameless(seen: list[Seen], plant: Plant) -> list[str]:
 
 
 def logged_as_today(seen: list[Seen], plant: Plant) -> list[str]:
-    """Everything wrong with the one record as one the memory guard did not touch; `[]` if none.
-
-    The record's traceback must end at the plant's frame, and `sys.exc_info()` must show the error
-    being handled while the record is emitted.
-    """
+    """Everything wrong with the one record as one the memory guard did not touch; `[]` if none."""
     if len(seen) != 1:
         return [f"{len(seen)} records"]
     record = seen[0]
