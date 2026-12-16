@@ -590,9 +590,8 @@ def _extracted(verifier: Verifier, connection: HTTPConnection) -> object | None:
         except BetterAuthError:
             raise
         except MemoryError as exc:
-            starved = failure = (
-                exc  # `failure` bound on every path, for the checker; replaced below
-            )
+            # `failure` too, so it is bound on every path for the checker; replaced below.
+            starved = failure = exc
         except Exception as exc:  # noqa: BLE001 - see _contained: a 500 here is the leak
             failure = _resolved(exc, verifier, "extract", (BetterAuthError,))
         else:
@@ -664,9 +663,8 @@ async def _verified(
                 raise
         except MemoryError as exc:
             credential = answer = None
-            starved = failure = (
-                exc  # `failure` bound on every path, for the checker; replaced below
-            )
+            # `failure` too, so it is bound on every path for the checker; replaced below.
+            starved = failure = exc
         except Exception as exc:  # noqa: BLE001 - see _contained: a 500 here is the leak
             credential = None
             # One name only: a second one would keep the replaced leaf, and its traceback, alive.
