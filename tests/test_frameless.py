@@ -297,6 +297,57 @@ def test_a_group_loses_its_own_traceback_before_it_is_cut(where: str) -> None:
     assert group.__traceback__ is None
 
 
+def raised_from_none_beneath() -> BaseException:
+    try:
+        try:
+            raise ValueError("beneath")
+        except ValueError:
+            raise MemoryError from None
+    except MemoryError as caught:
+        return caught
+
+
+def a_chain_three_deep() -> BaseException:
+    return python_chain(4)
+
+
+def a_cause_and_a_context_that_differ() -> BaseException:
+    top = raised(MemoryError())
+    top.__cause__ = raised(LookupError("the cause"))
+    top.__context__ = raised(OSError("the context"))
+    return top
+
+
+def a_linked_error_that_refuses_writes() -> BaseException:
+    top = raised(MemoryError())
+    top.__context__ = raised(Locked("a link"))
+    return top
+
+
+CUT_SHAPES: dict[str, Callable[[], BaseException]] = {
+    "no chain": lambda: raised(MemoryError()),
+    "a chain three deep": a_chain_three_deep,
+    "a cause and a context that differ": a_cause_and_a_context_that_differ,
+    "raised from None beneath": raised_from_none_beneath,
+    "a linked group": a_group_at_context,
+    "a linked error that refuses writes": a_linked_error_that_refuses_writes,
+}
+
+
+@pytest.mark.parametrize("shape", list(CUT_SHAPES))
+def test_frameless_cuts_the_failure_loose(shape: str) -> None:
+    top = CUT_SHAPES[shape]()
+
+    frameless(top)
+
+    assert top.__traceback__ is None
+    assert (top.__cause__, top.__context__, top.__suppress_context__) == (None, None, False)
+
+
+def test_frameless_returns_when_the_failure_s_class_refuses_a_write() -> None:
+    frameless(raised(Locked("refuses")))
+
+
 class Locked(Exception):
     """An error whose class refuses the write of `__traceback__`."""
 
