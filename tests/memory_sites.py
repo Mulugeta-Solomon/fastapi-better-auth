@@ -22,14 +22,15 @@ from __future__ import annotations
 import contextlib
 import logging
 import sys
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from dataclasses import dataclass
 from types import FrameType
 from typing import Any, NoReturn, TypeVar
 
 from exceptiongroup import ExceptionGroup
 
-from tests.emit_frames import chained, function_of, traceback_frames
+from fastapi_better_auth._internal.containment import GROUP_TYPES
+from tests.emit_frames import function_of, traceback_frames
 from tests.log_hygiene import LIBRARY_LOGGER
 from tests.refusal_frames import holding
 
@@ -54,6 +55,22 @@ ERRORS: dict[str, Callable[[], BaseException]] = {
 OTHER_ERRORS = ("RuntimeError", "RecursionError", "no Exception", "a group of one MemoryError")
 """Every class but `MemoryError` itself: the memory guard does not touch them. A group is what was
 raised, whatever it holds."""
+
+
+class Locked(Exception):
+    """An error whose class refuses the write of `__traceback__`."""
+
+    __traceback__ = property(lambda self: None)  # pyright: ignore[reportAssignmentType]
+
+
+LINKED_GROUPS = ("group at context", "group at cause")
+"""Chains with an exception group linked to the plant's error, by `__context__` or by both
+`__cause__` and `__context__`; the group's member was raised in a frame that keeps `HELD`."""
+
+REFUSING = ("refusing first link", "refusing second link")
+"""Chains with a `Locked` error one link, or two, below the plant's error."""
+
+LINKS_AFTER_THE_CUT: tuple[str | None, str | None] = (None, None)
 
 
 class Kept:
@@ -93,6 +110,10 @@ class Plant:
         self.raised.append(error)
         if self.chain == "none":
             raise error
+        if self.chain in LINKED_GROUPS:
+            self._raise_with_a_group(error)
+        if self.chain in REFUSING:
+            self._raise_with_a_refusing_link(error)
         cause: BaseException | None = None
         try:
             _raised_holding(LookupError("the cause"))
@@ -107,6 +128,35 @@ class Plant:
                 except RuntimeError:
                     raise error
             raise error from cause
+
+    def _raise_with_a_group(self, error: BaseException) -> NoReturn:
+        """Raise `error` while a group is handled, or `from` it: the group's one member was
+        raised in a frame that keeps `HELD`."""
+        member: BaseException | None = None
+        try:
+            _raised_holding(ValueError("the member"))
+        except ValueError as caught:
+            member = caught
+        assert member is not None
+        try:
+            raise ExceptionGroup("a group", [member])
+        except ExceptionGroup as group:
+            if self.chain == "group at context":
+                raise error
+            raise error from group
+
+    def _raise_with_a_refusing_link(self, error: BaseException) -> NoReturn:
+        """Raise `error` while an error that refuses the write of its `__traceback__` is handled:
+        directly, or one error further down."""
+        try:
+            if self.chain == "refusing second link":
+                try:
+                    _raised_holding(OSError("the first link"))
+                except OSError:
+                    _raised_holding(Locked("the link"))
+            _raised_holding(Locked("the link"))
+        except Locked:
+            raise error
 
     def function(self) -> Callable[..., Any]:
         def stand_in(*args: Any, **kwargs: Any) -> NoReturn:
@@ -182,9 +232,36 @@ def frames_of(error: BaseException) -> list[str]:
     return [function_of(frame) for frame in traceback_frames(error)]
 
 
+def reachable(error: BaseException) -> Iterator[BaseException]:
+    """`error` and every error reachable from it, each once: through `__cause__`, `__context__`
+    and, for an exception group, each of its members and the links of those."""
+    seen: set[int] = set()
+    pending = [error]
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        yield current
+        pending.extend(
+            link for link in (current.__cause__, current.__context__) if link is not None
+        )
+        if isinstance(current, GROUP_TYPES):
+            pending.extend(getattr(current, "exceptions", ()))
+
+
 def framed_links(error: BaseException) -> list[str]:
     """Every error `error` links to, itself included, that still has a traceback."""
-    return [type(each).__name__ for each in chained(error) if each.__traceback__ is not None]
+    return [type(each).__name__ for each in reachable(error) if each.__traceback__ is not None]
+
+
+def linked_groups(error: BaseException) -> list[str]:
+    """Every exception group reachable from `error`, `error` itself left out."""
+    return [
+        type(each).__name__
+        for each in reachable(error)
+        if each is not error and isinstance(each, GROUP_TYPES)
+    ]
 
 
 def link_kinds(error: BaseException) -> tuple[str | None, str | None]:
@@ -214,6 +291,7 @@ def frameless_from(
     if not frames or frames[-1] != site:
         wrong.append(f"innermost frame {frames[-1:]}, not {site}")
     wrong += [f"linked {kind} keeps its traceback" for kind in framed_links(left)[1:]]
+    wrong += [f"a linked {kind} is still reachable" for kind in linked_groups(left)]
     for needle in (HELD, *needles):
         wrong += [
             f"{needle[:12]}... held at {entry}" for entry in holding(left, needle, ignore=ignore)
@@ -253,6 +331,8 @@ class Seen:
     handled: BaseException | None
     handled_traceback: bool
     frames: tuple[str, ...]
+    text: str = ""
+    """What the default formatter renders for the record, traceback included."""
 
 
 class _AtEmit(logging.Handler):
@@ -277,6 +357,7 @@ class _AtEmit(logging.Handler):
                 handled[1],
                 handled[2] is not None,
                 tuple(function_of(frame) for frame in frames),
+                self.format(record),
             )
         )
 

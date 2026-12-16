@@ -23,7 +23,9 @@ import tracemalloc
 from collections.abc import Callable, Iterator
 
 import pytest
+from exceptiongroup import ExceptionGroup
 
+from fastapi_better_auth._internal.containment import GROUP_TYPES
 from fastapi_better_auth._internal.frameless import LINK_DEPTH, frameless
 
 
@@ -78,6 +80,62 @@ def context_chain_under_a_cause() -> BaseException:
     top.__context__ = handled
     return top
 
+
+def group_of(*members: BaseException) -> BaseException:
+    """An exception group of `members`, raised and caught here, so it has a traceback of its own."""
+    return raised(
+        ExceptionGroup("a group", [each for each in members if isinstance(each, Exception)])
+    )
+
+
+def member(label: str = "member") -> BaseException:
+    return raised(ValueError(label))
+
+
+def a_group_at_context() -> BaseException:
+    top = raised(MemoryError())
+    top.__context__ = group_of(member())
+    return top
+
+
+def a_group_at_cause() -> BaseException:
+    top = raised(MemoryError())
+    group = group_of(member())
+    top.__cause__ = group
+    top.__context__ = group
+    return top
+
+
+def a_group_two_links_down() -> BaseException:
+    top = raised(MemoryError())
+    middle = raised(RuntimeError("middle"))
+    middle.__context__ = group_of(member())
+    top.__context__ = middle
+    return top
+
+
+def a_member_with_its_own_chain() -> BaseException:
+    inner = member("member")
+    inner.__cause__ = raised(LookupError("the member's cause"))
+    inner.__context__ = raised(OSError("the member's context"))
+    top = raised(MemoryError())
+    top.__context__ = group_of(inner)
+    return top
+
+
+def a_nested_group() -> BaseException:
+    top = raised(MemoryError())
+    top.__context__ = group_of(group_of(member()), member("second"))
+    return top
+
+
+GROUP_SHAPES: dict[str, Callable[[], BaseException]] = {
+    "a group at the context": a_group_at_context,
+    "a group at the cause": a_group_at_cause,
+    "a group two links down": a_group_two_links_down,
+    "a member with its own chain": a_member_with_its_own_chain,
+    "a nested group": a_nested_group,
+}
 
 SHAPES: dict[str, Callable[[], BaseException]] = {
     "a lone error": lambda: raised(MemoryError()),
@@ -162,6 +220,96 @@ def test_a_shape_past_the_bound_is_cut_there_and_nowhere_else() -> None:
     assert max(depth for depth, _ in reached(top)) == LINK_DEPTH
 
 
+def everything_reachable(top: BaseException) -> list[BaseException]:
+    """`top` and every error reachable from it through causes, contexts and group members."""
+    found: dict[int, BaseException] = {}
+    pending = [top]
+    while pending:
+        current = pending.pop()
+        if id(current) in found:
+            continue
+        found[id(current)] = current
+        pending.extend(
+            link for link in (current.__cause__, current.__context__) if link is not None
+        )
+        if isinstance(current, GROUP_TYPES):
+            pending.extend(getattr(current, "exceptions", ()))
+    return list(found.values())
+
+
+@pytest.mark.parametrize("shape", list(GROUP_SHAPES))
+def test_a_linked_group_is_cut_from_the_chain_and_nothing_reachable_has_a_traceback(
+    shape: str,
+) -> None:
+    top = GROUP_SHAPES[shape]()
+    assert any(isinstance(each, GROUP_TYPES) for each in everything_reachable(top))
+
+    frameless(top)
+
+    reachable = everything_reachable(top)
+    assert [type(each).__name__ for each in reachable if isinstance(each, GROUP_TYPES)] == []
+    assert [str(each) for each in reachable if each.__traceback__ is not None] == []
+
+
+def test_the_errors_above_a_cut_group_keep_their_messages_and_links() -> None:
+    top = a_group_two_links_down()
+    middle = top.__context__
+    assert middle is not None
+
+    frameless(top)
+
+    assert top.__context__ is middle
+    assert str(middle) == "middle"
+    assert (middle.__context__, middle.__cause__) == (None, None)
+
+
+def test_a_cause_that_is_no_group_stays_when_the_context_group_is_cut() -> None:
+    top = a_group_at_context()
+    cause = raised(LookupError("the cause"))
+    top.__cause__ = cause
+
+    frameless(top)
+
+    assert top.__cause__ is cause
+    assert str(cause) == "the cause"
+    assert top.__context__ is None
+
+
+class Locked(Exception):
+    """An error whose class refuses the write of `__traceback__`."""
+
+    __traceback__ = property(lambda self: None)  # pyright: ignore[reportAssignmentType]
+
+
+class Unreadable(Exception):
+    """An error whose `__cause__` cannot be read."""
+
+    @property
+    def __cause__(self) -> BaseException | None:  # pyright: ignore[reportIncompatibleVariableOverride]
+        raise RuntimeError("the link cannot be read")
+
+
+@pytest.mark.parametrize("kind", [Locked, Unreadable], ids=["refuses the write", "cannot be read"])
+@pytest.mark.parametrize("position", ["first link", "second link"])
+def test_an_error_the_walk_cannot_clear_cuts_both_links_of_the_failure(
+    kind: type[Exception], position: str
+) -> None:
+    top = raised(MemoryError())
+    awkward = raised(kind("awkward"))
+    if position == "first link":
+        top.__context__ = awkward
+    else:
+        middle = raised(RuntimeError("middle"))
+        middle.__context__ = awkward
+        top.__context__ = middle
+    top.__cause__ = raised(LookupError("the cause"))
+
+    frameless(top)
+
+    assert top.__traceback__ is None
+    assert (top.__context__, top.__cause__) == (None, None)
+
+
 def test_an_error_with_no_links_loses_its_frames() -> None:
     error = raised(MemoryError())
 
@@ -225,7 +373,18 @@ BUILDING = (
     ast.RShift,
 )
 """What the walk may not contain: a container, a comprehension, an f-string, a closure, a call
-(`range` included), and the shifts that allocate on 3.10."""
+(`range` included), and the shifts that allocate on 3.10. The one call it makes is `isinstance`,
+which answers a bool."""
+
+
+def builds(node: ast.AST) -> bool:
+    if not isinstance(node, BUILDING):
+        return False
+    return not (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "isinstance"
+    )
 
 
 def test_the_walk_s_body_builds_nothing_by_its_shape() -> None:
@@ -237,16 +396,19 @@ def test_the_walk_s_body_builds_nothing_by_its_shape() -> None:
             type(node).__name__
             for statement in function.body
             for node in ast.walk(statement)
-            if isinstance(node, BUILDING)
+            if builds(node)
         }
     )
 
     assert found == []
 
 
-@pytest.mark.parametrize("shape", list(SHAPES))
+ALL_SHAPES = {**SHAPES, **GROUP_SHAPES}
+
+
+@pytest.mark.parametrize("shape", list(ALL_SHAPES))
 def test_the_walk_allocates_nothing(shape: str) -> None:
-    assert peak_while(frameless, SHAPES[shape]()) == 0
+    assert peak_while(frameless, ALL_SHAPES[shape]()) == 0
 
 
 KEPT: list[object] = []
@@ -286,9 +448,9 @@ def test_the_second_instrument_sees_a_kept_allocation() -> None:
         KEPT.clear()
 
 
-@pytest.mark.parametrize("shape", list(SHAPES))
+@pytest.mark.parametrize("shape", list(ALL_SHAPES))
 def test_the_walk_keeps_nothing(shape: str) -> None:
-    assert kept_by(frameless, SHAPES[shape]()) == 0
+    assert kept_by(frameless, ALL_SHAPES[shape]()) == 0
 
 
 # ---------------------------------------------------------------- the first call
