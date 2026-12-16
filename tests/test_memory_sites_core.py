@@ -64,9 +64,16 @@ def accepting() -> FakeVerifier:
     return FakeVerifier(HEADER, accepts=CREDENTIAL, payload={"id": "u1", "email": EMAIL})
 
 
+OUT_OF_SCOPE: list[object] = []
+"""What a row's own objects are: the request that carries the credential, the bridge and the
+test's verifier, which keeps the credential it accepts. Read by `ignore=`, never as values."""
+
+
 def resolving(*verifiers: Any) -> Callable[[], Any]:
-    resolve = resolver_of(BetterAuth(verifiers=list(verifiers)).current_session())
+    auth = BetterAuth(verifiers=list(verifiers))
+    resolve = resolver_of(auth.current_session())
     request = connection(x_memory=CREDENTIAL)
+    OUT_OF_SCOPE[:] = [request, auth, *verifiers]
     return lambda: resolve(request)
 
 
@@ -93,7 +100,7 @@ async def test_authenticate(kind: str, chain: str, monkeypatch: pytest.MonkeyPat
     if kind in OTHER_ERRORS:
         assert stack_kept(plant, site) == []
     else:
-        assert frameless_from(left, plant, site, NEEDLES) == []
+        assert frameless_from(left, plant, site, NEEDLES, ignore=OUT_OF_SCOPE) == []
         assert link_kinds(left) == EXPECTED_LINKS[chain]
 
 
@@ -194,7 +201,8 @@ async def test_a_failure_of_the_walk_itself_leaves_the_site_s_frame_clean(
 
     assert left is walk_failed
     assert "core.py:_authenticate" in [function_of(frame) for frame in traceback_frames(left)]
-    assert library([entry for needle in NEEDLES for entry in holding(left, needle)]) == []
+    held = [entry for needle in NEEDLES for entry in holding(left, needle, ignore=OUT_OF_SCOPE)]
+    assert library(held) == []
 
 
 # ---------------------------------------------------------------- what `extract` returns
@@ -216,17 +224,11 @@ async def test_an_extract_answer_whose_class_cannot_be_read(kind: str) -> None:
     left = await left_by(resolving(Odd(HEADER)))
 
     assert left is plant.only
-    held = library(holding(left, CREDENTIAL))
-    assert [
-        entry
-        for entry in held
-        if entry.startswith(("core.py:_extracted", "core.py:_presence"))
-        and not entry.endswith(".connection")  # the request: the credential's carrier
-    ] == []
+    held = library(holding(left, CREDENTIAL, ignore=OUT_OF_SCOPE))
+    assert [e for e in held if e.startswith(("core.py:_extracted", "core.py:_presence"))] == []
     if kind == "MemoryError":
-        assert (
-            frameless_from(left, plant, "core.py:_authenticate", [CREDENTIAL], ignore=[odd]) == []
-        )
+        ignored = [odd, *OUT_OF_SCOPE]
+        assert frameless_from(left, plant, "core.py:_authenticate", [], ignore=ignored) == []
 
 
 # ---------------------------------------------------------------- logging places

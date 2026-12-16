@@ -1,0 +1,475 @@
+"""The tripwire: every public entry point keeps a memory failure off its traceback, by its shape.
+
+`tests/memory_sites.py` names every site. These tests read `src/` and the package's exports, and
+fail when:
+
+* a public callable of an exported name is neither a site nor exempt with a reason;
+* a name in the lists is no longer in `src/`;
+* a raise site lacks any part of the guard, or a logging place lacks any part of its own shape.
+
+The rows that drive each site are in the `test_memory_sites_*.py` files; these only read source.
+Constructors and properties are no sites by kind: they run while the application is built, or
+read a value already stored.
+"""
+
+from __future__ import annotations
+
+import ast
+import inspect
+import pathlib
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+import pytest
+
+import fastapi_better_auth as package
+from tests.memory_sites import EXEMPT, FRAMELESS_LOGGERS, GUIDE, LOGGING_SITES, RAISE_SITES
+
+SRC = pathlib.Path(__file__).resolve().parent.parent / "src"
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+PUBLIC_DUNDERS = frozenset({"__aenter__", "__aexit__", "__call__", "__enter__", "__exit__"})
+REFUSALS = frozenset({"BetterAuthError", "SessionError", "AuthorizationRefused"})
+KEPT = "starved"
+
+LOGGING_GUIDE = (
+    "a place that contains an accident must log a memory failure with no stack: an"
+    " `except MemoryError as exc: starved = failure = exc` after every refusal's own clause and"
+    " before `except Exception`, then `_contained_frameless(starved, ...)` once the handler is left"
+    " (see `_verified`)"
+)
+
+
+# ---------------------------------------------------------------- reading src
+
+
+@dataclass(frozen=True)
+class Function:
+    file: str
+    qualname: str
+    node: ast.FunctionDef | ast.AsyncFunctionDef
+
+
+def functions(tree: ast.Module, file: str) -> Iterator[Function]:
+    """Every function in `tree`, named as Python names it in `__qualname__`."""
+
+    def walk(node: ast.AST, prefix: str) -> Iterator[Function]:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef):
+                yield from walk(child, f"{prefix}{child.name}.")
+            elif isinstance(child, FUNCTIONS):
+                qualname = f"{prefix}{child.name}"
+                yield Function(file, qualname, child)
+                yield from walk(child, f"{qualname}.<locals>.")
+            else:
+                yield from walk(child, prefix)
+
+    yield from walk(tree, "")
+
+
+def src_functions() -> dict[tuple[str, str], Function]:
+    found: dict[tuple[str, str], Function] = {}
+    for path in sorted(SRC.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for each in functions(tree, path.name):
+            found[(each.file, each.qualname)] = each
+    return found
+
+
+def public_entry_points() -> frozenset[tuple[str, str]]:
+    """Every public method and function an exported name offers, inherited ones included, by the
+    file and qualified name of its definition. Constructors and properties are left out by kind,
+    and so are protocols, which only declare."""
+    found: set[tuple[str, str]] = set()
+    for name in package.__all__:
+        value = getattr(package, name)
+        if inspect.isfunction(value):
+            found.add(_located(value))
+        elif inspect.isclass(value) and not getattr(value, "_is_protocol", False):
+            found.update(_methods(value))
+    return frozenset(found)
+
+
+def _methods(kind: type) -> Iterator[tuple[str, str]]:
+    seen: set[str] = set()
+    for owner in kind.__mro__:
+        if not getattr(owner, "__module__", "").startswith(package.__name__):
+            continue
+        members: dict[str, object] = dict(vars(owner))
+        for attr, member in members.items():
+            if attr in seen or not (attr in PUBLIC_DUNDERS or not attr.startswith("_")):
+                continue
+            seen.add(attr)
+            function: object = getattr(member, "__func__", member)
+            if isinstance(member, (classmethod, staticmethod)) or inspect.isfunction(member):
+                yield _located(function)
+
+
+def _located(function: object) -> tuple[str, str]:
+    unwrapped = inspect.unwrap(function)  # pyright: ignore[reportArgumentType]
+    file = inspect.getsourcefile(unwrapped)
+    assert file is not None
+    return pathlib.Path(file).name, unwrapped.__qualname__
+
+
+# ---------------------------------------------------------------- judging a raise site
+
+
+def _body(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.stmt]:
+    """The statements after the docstring."""
+    body = node.body
+    first = body[0] if body else None
+    if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+        return body[1:]
+    return body
+
+
+def _binds_nothing_built(statement: ast.stmt) -> bool:
+    """An assignment of a constant, a name or an empty literal: nothing beneath it to keep."""
+    value = _assigned(statement)
+    if isinstance(value, (ast.Constant, ast.Name)):
+        return True
+    if isinstance(value, (ast.List, ast.Tuple)):
+        return not value.elts
+    return isinstance(value, ast.Dict) and not value.keys
+
+
+def _assigned(statement: ast.stmt) -> ast.expr | None:
+    if isinstance(statement, (ast.AnnAssign, ast.Assign)):
+        return statement.value
+    return None
+
+
+def _targets(statement: ast.stmt) -> list[str]:
+    if isinstance(statement, ast.Assign):
+        return [t.id for t in statement.targets if isinstance(t, ast.Name)]
+    if isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name):
+        return [statement.target.id]
+    return []
+
+
+def _is_name(node: ast.expr | None, name: str) -> bool:
+    return isinstance(node, ast.Name) and node.id == name
+
+
+def _keeps_memory_error(handler: ast.ExceptHandler) -> bool:
+    return (
+        _is_name(handler.type, "MemoryError")
+        and handler.name == "exc"
+        and len(handler.body) == 1
+        and KEPT in _targets(handler.body[0])
+        and _is_name(_assigned(handler.body[0]), "exc")
+    )
+
+
+def _walks_then_raises(statements: list[ast.stmt]) -> bool:
+    if len(statements) != 2:
+        return False
+    walk, raised = statements
+    return (
+        isinstance(walk, ast.Expr)
+        and isinstance(walk.value, ast.Call)
+        and _is_name(walk.value.func, "frameless")
+        and [_is_name(arg, KEPT) for arg in walk.value.args] == [True]
+        and isinstance(raised, ast.Raise)
+        and _is_name(raised.exc, KEPT)
+        and raised.cause is None
+    )
+
+
+def _resets_kept(statements: list[ast.stmt]) -> bool:
+    return any(
+        KEPT in _targets(each)
+        and isinstance(value := _assigned(each), ast.Constant)
+        and value.value is None
+        for each in statements
+    )
+
+
+def raise_site_problem(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
+    """What is missing from the guard, or `None` when the whole shape is there."""
+    body = _body(node)
+    outer = body[-1] if body else None
+    if not isinstance(outer, ast.Try):
+        return "its body does not end in the outer `try`"
+    prologue = body[:-1]
+    if not all(_binds_nothing_built(each) for each in prologue):
+        return "something before the outer `try` is more than a binding of a constant or a name"
+    if KEPT not in [name for each in prologue for name in _targets(each)]:
+        return f"`{KEPT}` is not bound before the outer `try`"
+    if outer.handlers or not outer.finalbody:
+        return "the outer `try` has a handler, or no `finally`"
+    inner = outer.body[0] if outer.body else None
+    if not isinstance(inner, ast.Try):
+        return "the outer `try` does not start with the inner one"
+    after = outer.body[1:]
+    if [_keeps_memory_error(handler) for handler in inner.handlers] != [True]:
+        return f"the inner `try` has handlers other than `except MemoryError as exc: {KEPT} = exc`"
+    if inner.finalbody or inner.orelse:
+        return "the inner `try` has an `else` or a `finally`"
+    if not _walks_then_raises(after):
+        return f"`frameless({KEPT})` and `raise {KEPT}` do not follow the inner `try`"
+    if not _resets_kept(outer.finalbody):
+        return f"the outer `finally` does not set `{KEPT} = None`"
+    return None
+
+
+# ---------------------------------------------------------------- judging a logging place
+
+
+def _handler_names(handler: ast.ExceptHandler) -> list[str]:
+    kind = handler.type
+    if isinstance(kind, ast.Tuple):
+        return [each.id for each in kind.elts if isinstance(each, ast.Name)]
+    return [kind.id] if isinstance(kind, ast.Name) else []
+
+
+def _logs_outside(node: ast.FunctionDef | ast.AsyncFunctionDef, handler: ast.Try) -> bool:
+    """`_contained_frameless(starved, ...)` is called, and not inside any handler."""
+    inside = {id(each) for h in handler.handlers for each in ast.walk(h)}
+    return any(
+        isinstance(each, ast.Call)
+        and _is_name(each.func, "_contained_frameless")
+        and each.args
+        and _is_name(each.args[0], KEPT)
+        and id(each) not in inside
+        for each in ast.walk(node)
+    )
+
+
+def logging_place_problem(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
+    tries = [each for each in ast.walk(node) if isinstance(each, ast.Try)]
+    guarded = [
+        each for each in tries if any(_handler_names(h) == ["MemoryError"] for h in each.handlers)
+    ]
+    if len(guarded) != 1:
+        return "no single `try` has an `except MemoryError` clause"
+    (guard,) = guarded
+    order = [_handler_names(h) for h in guard.handlers]
+    memory = order.index(["MemoryError"])
+    if any(set(names) & REFUSALS for names in order[memory + 1 :]):
+        return "a refusal's clause comes after `except MemoryError`"
+    if ["Exception"] not in order[memory + 1 :]:
+        return "`except Exception` does not come after `except MemoryError`"
+    handler = guard.handlers[memory]
+    kept = [name for each in handler.body for name in _targets(each)]
+    if handler.name != "exc" or KEPT not in kept:
+        return f"the `except MemoryError` clause does not keep the error in `{KEPT}`"
+    if not _logs_outside(node, guard):
+        return f"`_contained_frameless({KEPT}, ...)` is not called outside the handlers"
+    return None
+
+
+def frameless_logger_problem(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
+    body = _body(node)
+    first = body[0] if body else None
+    if not (
+        isinstance(first, ast.Expr)
+        and isinstance(first.value, ast.Call)
+        and _is_name(first.value.func, "frameless")
+    ):
+        return "its first statement is not `frameless(failure)`"
+    calls = [
+        (each.func.attr, each.keywords)
+        for each in ast.walk(node)
+        if isinstance(each, ast.Call)
+        and isinstance(each.func, ast.Attribute)
+        and _is_name(each.func.value, "logger")
+    ]
+    explicit = [
+        level
+        for level, keywords in calls
+        if any(k.arg == "exc_info" and _is_name(k.value, "failure") for k in keywords)
+    ]
+    if len(calls) != 1 or explicit != ["error"]:
+        return "it does not make exactly one `logger.error(..., exc_info=failure)` call"
+    return None
+
+
+# ---------------------------------------------------------------- the tripwire
+
+
+def test_every_public_entry_point_is_a_site_or_exempt_with_a_reason() -> None:
+    universe = public_entry_points()
+
+    unlisted = sorted(universe - RAISE_SITES - set(EXEMPT))
+    assert not unlisted, "\n".join(f"{file}:{name} is no site: {GUIDE}" for file, name in unlisted)
+    stale = sorted(set(EXEMPT) - universe)
+    assert not stale, f"EXEMPT names what is no public entry point: {stale}"
+    assert all(reason.strip() for reason in EXEMPT.values())
+    assert not set(EXEMPT) & RAISE_SITES
+
+
+def test_every_listed_site_is_in_src_with_its_whole_shape() -> None:
+    found = src_functions()
+
+    gone = sorted((RAISE_SITES | LOGGING_SITES | FRAMELESS_LOGGERS) - set(found))
+    assert not gone, f"tests/memory_sites.py names what src/ no longer has: {gone}"
+    problems = [
+        f"{file}:{name}: {problem}"
+        for (file, name), judge in [
+            *((key, raise_site_problem) for key in sorted(RAISE_SITES)),
+            *((key, logging_place_problem) for key in sorted(LOGGING_SITES)),
+            *((key, frameless_logger_problem) for key in sorted(FRAMELESS_LOGGERS)),
+        ]
+        if (problem := judge(found[(file, name)].node)) is not None
+    ]
+    assert not problems, "\n".join([*problems, GUIDE, LOGGING_GUIDE])
+
+
+# ---------------------------------------------------------------- the instrument, both ways
+
+
+GUARDED = '''
+async def fetch(token):
+    """A docstring is not part of the shape."""
+    starved: MemoryError | None = None
+    found = ()
+    try:
+        try:
+            return await lookup(token)
+        except MemoryError as exc:
+            starved = exc
+        frameless(starved)
+        raise starved
+    finally:
+        token = ""
+        found = starved = None
+'''
+
+
+def judged(source: str) -> str | None:
+    (function,) = [each for each in functions(ast.parse(source), "planted.py")]
+    return raise_site_problem(function.node)
+
+
+def test_the_tripwire_passes_the_whole_shape() -> None:
+    assert judged(GUARDED) is None
+
+
+@pytest.mark.parametrize(
+    ("what", "broken", "expected"),
+    [
+        ("no guard at all", "def fetch(token):\n    return lookup(token)\n", "outer `try`"),
+        (
+            "a call before the guard",
+            GUARDED.replace("    found = ()\n", "    found = token.strip()\n"),
+            "before the outer `try`",
+        ),
+        (
+            "no reset",
+            GUARDED.replace("found = starved = None", "found = None"),
+            "does not set `starved = None`",
+        ),
+        (
+            "no walk",
+            GUARDED.replace("        frameless(starved)\n", ""),
+            "do not follow the inner `try`",
+        ),
+        (
+            "raised from None",
+            GUARDED.replace("raise starved\n", "raise starved from None\n"),
+            "do not follow the inner `try`",
+        ),
+        (
+            "every exception kept",
+            GUARDED.replace("except MemoryError", "except Exception"),
+            "handlers other than",
+        ),
+        (
+            "a second handler",
+            GUARDED.replace(
+                "        except MemoryError as exc:\n",
+                "        except ValueError:\n            raise\n        except MemoryError as exc:\n",
+            ),
+            "handlers other than",
+        ),
+    ],
+)
+def test_the_tripwire_judges_the_whole_shape_of_a_guard(
+    what: str, broken: str, expected: str
+) -> None:
+    problem = judged(broken)
+
+    assert problem is not None and expected in problem, what
+
+
+LOGGED = """
+def contain(verifier, connection):
+    starved = None
+    try:
+        credential = verifier.extract(connection)
+    except BetterAuthError:
+        raise
+    except MemoryError as exc:
+        starved = failure = exc
+    except Exception as exc:
+        failure = resolved(exc)
+    else:
+        return credential
+    if starved is not None:
+        failure = _contained_frameless(starved, verifier, "extract")
+    raise failure from None
+"""
+
+
+def logged(source: str) -> str | None:
+    (function,) = [each for each in functions(ast.parse(source), "planted.py")]
+    return logging_place_problem(function.node)
+
+
+@pytest.mark.parametrize(
+    ("what", "broken", "expected"),
+    [
+        ("the whole shape", LOGGED, None),
+        (
+            "a refusal after the memory clause",
+            LOGGED.replace("    except BetterAuthError:\n        raise\n", "").replace(
+                "    except Exception as exc:\n",
+                "    except BetterAuthError:\n        raise\n    except Exception as exc:\n",
+            ),
+            "a refusal's clause comes after",
+        ),
+        (
+            "logged inside the handler",
+            LOGGED.replace(
+                "        starved = failure = exc\n",
+                "        starved = failure = exc\n"
+                "        failure = _contained_frameless(starved, verifier, 'extract')\n",
+            ).replace(
+                '    if starved is not None:\n        failure = _contained_frameless(starved, verifier, "extract")\n',
+                "",
+            ),
+            "not called outside",
+        ),
+        (
+            "no memory clause",
+            LOGGED.replace("    except MemoryError as exc:\n        starved = failure = exc\n", ""),
+            "no single `try`",
+        ),
+    ],
+)
+def test_the_tripwire_judges_a_logging_place(what: str, broken: str, expected: str | None) -> None:
+    problem = logged(broken)
+
+    assert (
+        (problem is None) if expected is None else (problem is not None and expected in problem)
+    ), what
+
+
+def test_the_universe_holds_what_the_lists_name_and_sees_a_new_public_method(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The instrument's other half: an exported name's new public method is in the universe, so
+    an unlisted one fails the first test above."""
+    universe = public_entry_points()
+    assert ("parsing.py", "parse_user") in universe
+    assert ("sqlalchemy_store.py", "CoreStore.connect") in universe
+
+    def lookup_everything(self: object) -> None:
+        del self
+
+    monkeypatch.setattr(
+        package.CookieVerifier, "lookup_everything", lookup_everything, raising=False
+    )
+
+    assert ("test_memory_tripwire.py", lookup_everything.__qualname__) in public_entry_points()
