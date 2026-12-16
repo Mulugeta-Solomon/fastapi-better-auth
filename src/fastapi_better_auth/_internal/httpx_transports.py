@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Protocol, TypeVar
 import anyio
 
 from .errors import ConfigurationError
+from .frameless import frameless
 from .transport import (
     ContentEncodingRejected,
     ResponseTooLarge,
@@ -341,10 +342,19 @@ class _HttpxFamilyTransport:
         self, url: str, *, headers: Mapping[str, str] | None = None, max_bytes: int
     ) -> TransportResponse:
         """Fetch `url`, reading at most `max_bytes` of body. See `Transport.get`."""
+        starved: MemoryError | None = None
         try:
-            return await self._fetch("GET", url, headers=headers, content=b"", max_bytes=max_bytes)
+            try:
+                return await self._fetch(
+                    "GET", url, headers=headers, content=b"", max_bytes=max_bytes
+                )
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
         finally:
             headers = None  # D-094: this frame is in the traceback too.
+            starved = None
 
     async def post(
         self,
@@ -355,13 +365,20 @@ class _HttpxFamilyTransport:
         max_bytes: int,
     ) -> TransportResponse:
         """Send `content` to `url`, reading at most `max_bytes` of body. See `Transport.post`."""
+        starved: MemoryError | None = None
         try:
-            return await self._fetch(
-                "POST", url, headers=headers, content=content, max_bytes=max_bytes
-            )
+            try:
+                return await self._fetch(
+                    "POST", url, headers=headers, content=content, max_bytes=max_bytes
+                )
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
         finally:
             headers = None  # D-094: this frame is in the traceback too.
             content = b""
+            starved = None
 
     async def aclose(self) -> None:
         """Close the clients this adapter built. An injected one is left alone: its lifetime
