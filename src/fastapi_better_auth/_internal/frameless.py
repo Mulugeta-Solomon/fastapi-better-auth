@@ -69,7 +69,7 @@ def frameless(failure: BaseException) -> None:
                 rest = rest // 2
                 bit = bit + bit
             path = path + 1
-    except Exception:
+    except Exception:  # noqa: BLE001 - whatever the walk met, what it could not clear is cut
         failure.__context__ = None
         failure.__cause__ = None
 
