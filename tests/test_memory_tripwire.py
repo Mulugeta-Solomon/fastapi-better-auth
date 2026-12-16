@@ -193,6 +193,50 @@ def _resets_kept(statements: list[ast.stmt]) -> bool:
     )
 
 
+def _clears_without_building(statement: ast.stmt) -> bool:
+    """One statement that allocates nothing: a rebind to a constant, an empty tuple, a name or an
+    attribute; a `del` of names; a bare `.clear()` call; or an `if name is not None:` with no
+    `else`, around statements of those kinds (a dict that may not exist yet is cleared so)."""
+    if isinstance(statement, ast.If):
+        test = statement.test
+        return (
+            isinstance(test, ast.Compare)
+            and isinstance(test.left, ast.Name)
+            and len(test.ops) == 1
+            and isinstance(test.ops[0], ast.IsNot)
+            and isinstance(test.comparators[0], ast.Constant)
+            and test.comparators[0].value is None
+            and not statement.orelse
+            and all(_clears_without_building(each) for each in statement.body)
+        )
+    if isinstance(statement, ast.Delete):
+        return all(isinstance(target, ast.Name) for target in statement.targets)
+    if isinstance(statement, ast.Expr):
+        call = statement.value
+        return (
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Attribute)
+            and call.func.attr == "clear"
+            and not call.args
+            and not call.keywords
+        )
+    value = _assigned(statement)
+    if isinstance(value, ast.Tuple):
+        return not value.elts
+    return isinstance(value, (ast.Constant, ast.Name, ast.Attribute))
+
+
+def _building_in(finalbody: list[ast.stmt]) -> str | None:
+    for statement in finalbody:
+        if not _clears_without_building(statement):
+            return (
+                f"line {statement.lineno}: the outer `finally` runs after memory failed, so it may"
+                " only rebind to a constant, a name or an attribute, `del` names, or call a bare"
+                " `.clear()`; write `None` (or `()`) where this builds a `{}`, a `[]` or a call"
+            )
+    return None
+
+
 def raise_site_problem(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
     """What is missing from the guard, or `None` when the whole shape is there."""
     body = _body(node)
@@ -218,7 +262,7 @@ def raise_site_problem(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | No
         return f"`frameless({KEPT})` and `raise {KEPT}` do not follow the inner `try`"
     if not _resets_kept(outer.finalbody):
         return f"the outer `finally` does not set `{KEPT} = None`"
-    return None
+    return _building_in(outer.finalbody)
 
 
 # ---------------------------------------------------------------- judging a logging place
@@ -413,6 +457,31 @@ def test_the_tripwire_passes_the_whole_shape() -> None:
             ),
             "handlers other than",
         ),
+        (
+            "a dict built in the finally",
+            GUARDED.replace('token = ""', "token = {}"),
+            "line 14: the outer `finally`",
+        ),
+        (
+            "a list built in the finally",
+            GUARDED.replace("found = starved = None", "found = []\n        starved = None"),
+            "line 15: the outer `finally`",
+        ),
+        (
+            "a call in the finally",
+            GUARDED.replace('token = ""', "token = str(token)"),
+            "line 14: the outer `finally`",
+        ),
+        (
+            "a dict built under a condition",
+            GUARDED.replace('token = ""', "if found is not None:\n            found = {}"),
+            "line 14: the outer `finally`",
+        ),
+        (
+            "a condition that is no presence check",
+            GUARDED.replace('token = ""', "if found:\n            found.clear()"),
+            "line 14: the outer `finally`",
+        ),
     ],
 )
 def test_the_tripwire_judges_the_whole_shape_of_a_guard(
@@ -421,6 +490,30 @@ def test_the_tripwire_judges_the_whole_shape_of_a_guard(
     problem = judged(broken)
 
     assert problem is not None and expected in problem, what
+
+
+@pytest.mark.parametrize(
+    "clearing",
+    [
+        "token = other",
+        "token = self.empty",
+        "del token, found",
+        "found.clear()",
+        "found = ()",
+        "if found is not None:\n            found.clear()",
+    ],
+)
+def test_the_tripwire_lets_a_finally_clear_without_building(clearing: str) -> None:
+    source = GUARDED.replace('token = ""', clearing)
+
+    assert judged(source) is None, clearing
+
+
+def test_the_tripwire_says_where_a_finally_builds() -> None:
+    problem = judged(GUARDED.replace('token = ""', "token = {}"))
+
+    assert problem is not None
+    assert "write `None`" in problem and "line 14" in problem
 
 
 LOGGED = """

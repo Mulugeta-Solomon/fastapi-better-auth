@@ -288,7 +288,7 @@ class JwtVerifier:
             # decoded claims are the user's personal data, as the token is a credential.
             credential = ""
             token = ""
-            claims = {}
+            claims = None
             starved = None
 
     async def _key_for(self, kid: str, algorithm: str, marker: str) -> Jwk:
