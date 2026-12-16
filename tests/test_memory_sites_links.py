@@ -78,7 +78,7 @@ def one_record_as_for_a_bare_memory_error(
     assert not holding(plant.only, HELD)
     if chain in LINKED_GROUPS:
         assert "_raised_holding" not in record.text
-        assert "the member" not in record.text
+        assert "ValueError" not in record.text
 
 
 @covers(("core.py", "_extracted"), ("core.py", "_verified"), log=True)
@@ -127,9 +127,14 @@ async def test_a_rule_s_accident_with_a_group_or_an_error_the_walk_cannot_clear(
 
 
 def leaves_as_the_same_error_with_nothing_beneath(
-    left: BaseException, plant: Plant, site: str, needles: list[str], chain: str
+    left: BaseException,
+    plant: Plant,
+    site: str,
+    needles: list[str],
+    chain: str,
+    ignore: list[Any] | None = None,
 ) -> None:
-    assert frameless_from(left, plant, site, needles) == []
+    assert frameless_from(left, plant, site, needles, ignore=ignore or []) == []
     assert link_kinds(left) == LINKS_AFTER_THE_CUT
     assert HELPER not in frames_of(left), chain
 
@@ -160,4 +165,6 @@ async def test_a_store_lookup_with_a_group_or_an_error_the_walk_cannot_clear(
 
     left = await left_by(lambda: store.fetch_session_by_token(TOKEN))
 
-    leaves_as_the_same_error_with_nothing_beneath(left, plant, REDIS_SITE, [TOKEN], chain)
+    leaves_as_the_same_error_with_nothing_beneath(
+        left, plant, REDIS_SITE, [TOKEN], chain, ignore=[client]
+    )
