@@ -22,13 +22,14 @@ from __future__ import annotations
 import contextlib
 import logging
 import sys
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from types import FrameType
 from typing import Any, NoReturn
 
 from tests.emit_frames import chained, function_of, traceback_frames
 from tests.log_hygiene import LIBRARY_LOGGER
+from tests.refusal_frames import holding
 
 HELD = "memory-site-held-7c41d0a9e2f8b356"
 """What every plant keeps in its own frame: found anywhere on an error, a frame beneath the entry
@@ -183,6 +184,46 @@ def link_kinds(error: BaseException) -> tuple[str | None, str | None]:
         None if error.__cause__ is None else type(error.__cause__).__name__,
         None if error.__context__ is None else type(error.__context__).__name__,
     )
+
+
+def frameless_from(
+    left: BaseException,
+    plant: Plant,
+    site: str,
+    needles: Sequence[str] = (),
+    *,
+    ignore: Sequence[object] = (),
+) -> list[str]:
+    """Everything wrong with `left` as a memory failure that left through `site`; `[]` if none.
+
+    It must be the plant's own error, `site` the innermost frame on its traceback, no linked
+    error may keep a traceback, and no frame left on any of them may hold `HELD` or a needle.
+    """
+    wrong: list[str] = []
+    if left is not plant.only:
+        wrong.append(f"left as {type(left).__name__}, not the plant's own error")
+    frames = frames_of(left)
+    if not frames or frames[-1] != site:
+        wrong.append(f"innermost frame {frames[-1:]}, not {site}")
+    wrong += [f"linked {kind} keeps its traceback" for kind in framed_links(left)[1:]]
+    for needle in (HELD, *needles):
+        wrong += [
+            f"{needle[:12]}... held at {entry}" for entry in holding(left, needle, ignore=ignore)
+        ]
+    return wrong
+
+
+def stack_kept(plant: Plant, site: str) -> list[str]:
+    """Everything wrong with the plant's error as one that kept today's stack; `[]` if none."""
+    wrong: list[str] = []
+    frames = frames_of(plant.only)
+    if frames[-1:] != [PLANT_FRAME]:
+        wrong.append(f"innermost frame {frames[-1:]}, not the plant's")
+    if site not in frames:
+        wrong.append(f"{site} is not on its traceback")
+    if not holding(plant.only, HELD):
+        wrong.append("the plant's frame no longer holds what it kept")
+    return wrong
 
 
 EXPECTED_LINKS: dict[str, tuple[str | None, str | None]] = {
