@@ -245,3 +245,45 @@ def test_the_walk_s_body_builds_nothing_by_its_shape() -> None:
 @pytest.mark.parametrize("shape", list(SHAPES))
 def test_the_walk_allocates_nothing(shape: str) -> None:
     assert peak_while(frameless, SHAPES[shape]()) == 0
+
+
+KEPT: list[object] = []
+
+
+def keeps_a_list(error: BaseException) -> None:
+    """The second instrument's control: a list that outlives the call."""
+    KEPT.append([error.__cause__, error.__context__])
+
+
+def kept_by(call: Callable[[BaseException], object], argument: BaseException) -> int:
+    """How many blocks allocated on a line of `call`'s own file are still alive after it ran.
+
+    The peak cannot see a block that is still alive when it is read: this counts those.
+    """
+    file = inspect.getsourcefile(call)
+    assert file is not None
+    tracer = sys.gettrace()
+    tracemalloc.start()
+    try:
+        call(argument)
+        sys.settrace(None)
+        call(argument)
+        sys.settrace(tracer)
+        snapshot = tracemalloc.take_snapshot()
+    finally:
+        sys.settrace(tracer)
+        tracemalloc.stop()
+    traces = snapshot.filter_traces([tracemalloc.Filter(True, file)]).traces
+    return len(traces)
+
+
+def test_the_second_instrument_sees_a_kept_allocation() -> None:
+    try:
+        assert kept_by(keeps_a_list, tree(1)) > 0
+    finally:
+        KEPT.clear()
+
+
+@pytest.mark.parametrize("shape", list(SHAPES))
+def test_the_walk_keeps_nothing(shape: str) -> None:
+    assert kept_by(frameless, SHAPES[shape]()) == 0
