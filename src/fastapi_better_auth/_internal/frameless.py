@@ -18,16 +18,22 @@ from __future__ import annotations
 def frameless(failure: BaseException) -> None:
     """Cut `failure` loose from what is beneath: its traceback, its cause and its context.
 
-    If `failure`'s class refuses one of the writes, the helper returns and the entry point raises
-    or logs the error as it is.
+    Each write is tried on its own: one that `failure`'s class refuses is skipped and the others
+    are still made. `__suppress_context__` is reset with the context, after that write.
     """
     try:
         failure.__traceback__ = None
+    except Exception:  # noqa: BLE001, S110 - a refused write is skipped; the others are still made
+        pass
+    try:
         failure.__cause__ = None
+    except Exception:  # noqa: BLE001, S110 - as above
+        pass
+    try:
         failure.__context__ = None
         failure.__suppress_context__ = False
-    except Exception:  # noqa: BLE001 - a class that refuses a write is handed back as it is
-        return
+    except Exception:  # noqa: BLE001, S110 - as above
+        pass
 
 
 # On 3.10 a function's first call allocates its frame, and later calls reuse it: made here, not
