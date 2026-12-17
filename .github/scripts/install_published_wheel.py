@@ -7,14 +7,24 @@ version of the distribution after each install and, while it differs, waits and 
 until a deadline that counts install time too. Empty `--expect-version` (every scheduled run):
 one install, no wait.
 
-When the deadline comes and the index still serves another version, this script prints one
-warning and exits 0 with that wheel installed. The next step, `assert_published_wheel.py`, then
-reads the installed version and fails the leg with its own error, and the reporter files nothing
-for that failure and prints one error. A leg that failed here, before the guard had read a
-version, would be filed as an issue, and a leg the job's timeout cancelled records nothing. So
-only a first install that fails (uv's own exit code, or 124 when it timed out) fails the step, as
-it always did: nothing is installed then. A later install that fails is printed and waited out,
-because the earlier wheel is still installed and the guard must give the verdict.
+The step ends in one of three ways:
+
+- Exit 0, settled: an install that exited 0, then a read that is the expected version or one
+  that cannot be judged (None, or not a plausible version: one warning, the guard decides).
+- Exit 0, stale: the deadline came and a plausible version other than the expected one is
+  installed, whether the last install exited 0 or failed. One warning names both versions. The
+  next step, `assert_published_wheel.py`, reads the installed version and fails the leg with its
+  own error, and the reporter files nothing for that failure and prints one error. A leg that
+  failed here, before the guard had read a version, would be filed as an issue, and a leg the
+  job's timeout cancelled records nothing.
+- Non-zero: an install failed (uv's own exit code, or 124 when it timed out) and left nothing
+  for the guard to refuse. That is a first install that fails, and it is the deadline coming
+  after a later install that failed while what is installed is not a plausible other version.
+  One error and that install's exit code.
+
+Only an install that exited 0 may settle the wait: a failed one is printed and followed by
+another try whatever the read says, because the read may be the expected version from an install
+that uv reported as failed, or nothing at all.
 
 A `wheel-version` the index will never serve (a typo, or a version older than the newest) costs
 the whole wait on every leg before the guard refuses it: versions are compared for equality, not
@@ -117,6 +127,42 @@ def settled(found: str | None, expected: str, dist: str, attempt: int, seconds: 
     return False
 
 
+def plausible_other(found: str | None, expected: str) -> str | None:
+    """`found` if it is a plausible version other than `expected`; the only read worth printing."""
+    if found is None or found == expected or not VERSION.fullmatch(found):
+        return None
+    return found
+
+
+def at_deadline(dist: str, expected: str, code: int, stale: str | None, seconds: int) -> int:
+    if stale is not None:
+        say(
+            f"::warning::{dist} {stale} is still installed after {seconds} seconds, "
+            f"but this run must find {expected}; the index is still serving another wheel, "
+            f"and the guard step gives the verdict"
+        )
+        return 0
+    # Only a failed install gets here: one that exited 0 and is not settled left `stale`.
+    print(
+        f"::error::the install failed with exit code {code} and no other plausible wheel is "
+        f"installed for the guard step to refuse, after {seconds} seconds",
+        file=sys.stderr,
+    )
+    return code
+
+
+def waiting_line(
+    dist: str, expected: str, code: int, stale: str | None, attempt: int, seconds: int
+) -> str:
+    where = f"attempt {attempt}, {seconds} seconds"
+    if code != 0 or stale is None:
+        return f"waiting {WAIT_SECONDS} seconds before the next attempt ({where})"
+    return (
+        f"{dist} {stale} is installed, not {expected} yet ({where}); "
+        f"waiting {WAIT_SECONDS} seconds for the index"
+    )
+
+
 def wait_for_version(
     python: str,
     dist: str,
@@ -139,26 +185,21 @@ def wait_for_version(
         if code != 0:
             say(
                 f"::warning::install attempt {attempt} failed with exit code {code}; "
-                f"the earlier wheel is still installed"
+                f"the step tries again until the deadline"
             )
         elif not expected:
             say("no wheel version was required (wheel-version was empty): installed once")
             return 0
         found = reader(python, dist)
         elapsed = clock() - start
-        if settled(found, expected, dist, attempt, round(elapsed)):
+        # A failed install never settles the wait, whatever the read says.
+        if code == 0 and settled(found, expected, dist, attempt, round(elapsed)):
             return 0
+        # An install that exited 0 and did not settle left a plausible other version: `stale`.
+        stale = plausible_other(found, expected)
         if elapsed + WAIT_SECONDS > DEADLINE_SECONDS:
-            say(
-                f"::warning::{dist} {found} is still installed after {round(elapsed)} seconds, "
-                f"but this run must find {expected}; the index is still serving another wheel, "
-                f"and the guard step gives the verdict"
-            )
-            return 0
-        say(
-            f"{dist} {found} is installed, not {expected} yet (attempt {attempt}, "
-            f"{round(elapsed)} seconds); waiting {WAIT_SECONDS} seconds for the index"
-        )
+            return at_deadline(dist, expected, code, stale, round(elapsed))
+        say(waiting_line(dist, expected, code, stale, attempt, round(elapsed)))
         sleeper(WAIT_SECONDS)
 
 
