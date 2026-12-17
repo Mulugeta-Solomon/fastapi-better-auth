@@ -18,7 +18,8 @@ notes". The full release notes for each version are on the
   wheel for minutes after 0.8.0 and again after 0.9.1, and a leg that got it failed before its
   tests. If the index still serves another version after the wait, nothing else changes: the leg
   fails before its tests, one error names both versions and no issue is filed. A scheduled run
-  installs once and does not wait. `CONTRIBUTING.md` says what to do after a release.
+  installs once and does not wait. The job's timeout rose from 25 to 40 minutes, so a full wait
+  takes no time from the rest of the leg. `CONTRIBUTING.md` says what to do after a release.
 
 ## [0.9.1] - 2026-12-17
 

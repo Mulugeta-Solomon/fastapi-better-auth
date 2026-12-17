@@ -53,8 +53,9 @@ INSTALL_TIMEOUT_SECONDS = 180
 READ_TIMEOUT_SECONDS = 30
 """A new attempt starts only if its wait ends by the deadline, and its install and read each
 have a timeout, so the step takes at most the deadline plus one install's timeout and one read's,
-13.5 minutes, of the job's 25: the harness and the lane need the rest. The two lags seen so far
-were of two and three minutes."""
+13.5 minutes. The job's timeout is set that much above the 25 minutes the rest of the leg had
+before this step could wait, and a test holds the two together. The two lags seen so far were of
+two and three minutes."""
 TIMEOUT_EXIT_CODE = 124
 """What the `timeout` command exits with: an install this script stopped."""
 READ_VERSION = "import importlib.metadata, sys; print(importlib.metadata.version(sys.argv[1]))"

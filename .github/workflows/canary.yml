@@ -144,7 +144,10 @@ jobs:
       && (needs.upstream-check.result != 'success'
       || needs.upstream-check.outputs.should-run == 'true') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # 40 is the 25 minutes the leg had before the install step could wait for the index, plus
+    # that step's worst case (13.5 minutes): a full wait takes nothing from the harness, the
+    # guard, the lane and the verdict.
+    timeout-minutes: 40
     # A pre-release leg is information, not a verdict: its failure files its own issue (the
     # report job reads every leg's verdict) but never turns this job or the run red, so a green
     # run means every released-version leg passed. canary_tags names the pre-release tags, and
