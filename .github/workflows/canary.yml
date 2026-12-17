@@ -144,9 +144,9 @@ jobs:
       && (needs.upstream-check.result != 'success'
       || needs.upstream-check.outputs.should-run == 'true') }}
     runs-on: ubuntu-latest
-    # 40 is the 25 minutes the leg had before the install step could wait for the index, plus
-    # that step's worst case (13.5 minutes): a full wait takes nothing from the harness, the
-    # guard, the lane and the verdict.
+    # The 25 minutes the leg had before the install step could wait for the index, plus that
+    # step's worst case (13.5 minutes), rounded up: a full wait takes nothing from the harness,
+    # the guard, the lane and the verdict. A test holds the timeout to at least that sum.
     timeout-minutes: 40
     # A pre-release leg is information, not a verdict: its failure files its own issue (the
     # report job reads every leg's verdict) but never turns this job or the run red, so a green
