@@ -42,8 +42,9 @@ NEW = "0.9.1"
 NEWER = "0.9.2"
 WORST_CASE_SECONDS = 13 * 60
 """The deadline plus one install's timeout: the longest the step may take."""
-JOB_SLACK_SECONDS = 10 * 60
-"""What the rest of the leg (the harness start, the lane, the report) needs of the job's time."""
+REST_OF_THE_LEG_SECONDS = 25 * 60
+"""The job's whole timeout before the install step could wait: the harness start, the guard, the
+lane and the verdict keep all of it."""
 TIMEOUT_CODE = 124
 
 Installer = Callable[[Sequence[str]], int]
@@ -280,14 +281,16 @@ def test_a_sleep_that_would_end_after_the_deadline_is_not_started(script: Instal
     assert len(rig.installs.calls) == 1
 
 
-def test_the_worst_case_fits_the_jobs_timeout(script: InstallScript) -> None:
+def test_the_jobs_timeout_holds_the_worst_case_and_all_of_the_rest_of_the_leg(
+    script: InstallScript,
+) -> None:
     (minutes,) = JOB_TIMEOUT.findall(jobs(CANARY)["published-wheel"])
     # The last attempt starts by the deadline and may run one install and one read.
     worst = script.DEADLINE_SECONDS + script.INSTALL_TIMEOUT_SECONDS + script.READ_TIMEOUT_SECONDS
 
     assert script.DEADLINE_SECONDS + script.INSTALL_TIMEOUT_SECONDS <= WORST_CASE_SECONDS
     assert script.WAIT_SECONDS < script.DEADLINE_SECONDS
-    assert int(minutes) * 60 - worst >= JOB_SLACK_SECONDS
+    assert int(minutes) * 60 - worst >= REST_OF_THE_LEG_SECONDS
 
 
 # --- no expectation ----------------------------------------------------------------------------
