@@ -182,9 +182,11 @@ jobs:
       # psycopg and psycopg2 are the synchronous drivers the SyncStoreAdapter live modules run on.
       # A case that needs one skips where it is absent, so both are installed as the dev group has.
       # install_published_wheel.py runs the install, with the runner's python3. Given a dispatched
-      # version it reads what the index served and, while that differs, installs again for up to
-      # ten minutes; when the time is up it still exits 0 with the older wheel installed, so the
-      # next step reads that version, fails the leg and the reporter files no issue for it.
+      # version it reads what the index served and, while that differs, installs again until a
+      # ten-minute deadline that counts install time; when it comes the script still exits 0 with
+      # the older wheel installed, so the next step reads that version, fails the leg and the
+      # reporter files no issue for it. A version the index will never serve (a typo, or one older
+      # than the newest) costs the whole wait on every leg before the guard refuses it.
       - name: Install the published wheel and the conformance lane's test dependencies
         env:
           # Empty on a schedule: the inputs context is empty there.

@@ -283,9 +283,7 @@ def test_a_sleep_that_would_end_after_the_deadline_is_not_started(script: Instal
 def test_the_worst_case_fits_the_jobs_timeout(script: InstallScript) -> None:
     (minutes,) = JOB_TIMEOUT.findall(jobs(CANARY)["published-wheel"])
     # The last attempt starts by the deadline and may run one install and one read.
-    worst = (
-        script.DEADLINE_SECONDS + script.INSTALL_TIMEOUT_SECONDS + script.READ_TIMEOUT_SECONDS
-    )
+    worst = script.DEADLINE_SECONDS + script.INSTALL_TIMEOUT_SECONDS + script.READ_TIMEOUT_SECONDS
 
     assert script.DEADLINE_SECONDS + script.INSTALL_TIMEOUT_SECONDS <= WORST_CASE_SECONDS
     assert script.WAIT_SECONDS < script.DEADLINE_SECONDS
@@ -414,11 +412,14 @@ def test_later_installs_that_keep_failing_end_at_the_deadline_with_exit_zero(
     for command in rig.installs.calls:
         assert command[:3] == ["uv", "pip", "install"]
     out = capsys.readouterr()
-    assert out.out.count(f"exit code {TIMEOUT_CODE}") == waits, "every failed attempt prints its code"
+    failed_lines = out.out.count(f"exit code {TIMEOUT_CODE}")
+    assert failed_lines == waits, "every failed attempt prints its code"
     assert "::error::" not in out.out + out.err
     warnings = [line for line in out.out.splitlines() if line.startswith("::warning::")]
-    assert [line for line in warnings if "still installed after waiting" in line] != []
-    assert all(OLD in line or "exit code" in line for line in warnings)
+    (verdict,) = [line for line in warnings if "still installed after" in line]
+    assert OLD in verdict
+    assert NEW in verdict
+    assert f"{script.DEADLINE_SECONDS} seconds" in verdict
 
 
 # --- the default installer and reader ----------------------------------------------------------
