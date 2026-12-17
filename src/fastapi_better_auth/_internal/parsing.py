@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from pydantic_core import ErrorDetails
 
 from .errors import InvalidCredential
+from .frameless import frameless
 from .models import User
 from .once import OnceByKey
 
@@ -92,6 +93,20 @@ def parse_user(user_model: type[UserModelT], payload: Any) -> UserModelT:
     Raises:
         InvalidCredential: If the payload does not validate. Renders the uniform 401.
     """
+    starved: MemoryError | None = None
+    try:
+        try:
+            return _parsed_user(user_model, payload)
+        except MemoryError as exc:
+            starved = exc
+        frameless(starved)
+        raise starved
+    finally:
+        payload = None
+        starved = None
+
+
+def _parsed_user(user_model: type[UserModelT], payload: Any) -> UserModelT:
     try:
         try:
             return user_model.model_validate(payload)

@@ -36,7 +36,7 @@ from .cookie_parsing import (
     resolve_named_cookie,
     session_data_names,
 )
-from .csrf import CsrfFacts, CsrfPolicy, enforce_policy, validated_policy
+from .csrf import NO_FACTS, CsrfFacts, CsrfPolicy, enforce_policy, validated_policy
 from .errors import (
     AuthServiceUnavailable,
     BetterAuthError,
@@ -45,6 +45,7 @@ from .errors import (
     SessionError,
     SessionRevoked,
 )
+from .frameless import frameless
 from .labels import cookie_source
 from .lookup_deadline import (
     DEFAULT_LOOKUP_TIMEOUT,
@@ -293,31 +294,41 @@ class CookieVerifier:
         Synchronous and non-raising. The one side effect is a single, once-only warning if the
         out-of-scope `session_data` cookie is seen (CVE-2026-67337); its value is never read.
         """
-        header = _joined_cookie_header(connection)
+        starved: MemoryError | None = None
         failure: BaseException | None = None
+        facts = NO_FACTS
         try:
-            if len(header) > MAX_COOKIE_HEADER_BYTES:
-                return None
-            pairs = cookie_pairs(header)
-            if len(pairs) > MAX_COOKIE_PAIRS:
-                return None
-            self._observe_session_data(tuple(name for name, _value in pairs))
-            matched = tuple(
-                (name, value) for name, value in pairs if name in self._acceptable and value.strip()
-            )
-            if not matched:
-                return None
-            facts = CsrfFacts.from_connection(connection, policy=self._csrf)
             try:
-                return CookieCredential(pairs=matched, facts=facts)
-            except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
-                failure = exc
-            failure.__traceback__ = None  # as `parse_signed_value`: the constructor's frames go
-            raise failure
+                header = _joined_cookie_header(connection)
+                if len(header) > MAX_COOKIE_HEADER_BYTES:
+                    return None
+                pairs = cookie_pairs(header)
+                if len(pairs) > MAX_COOKIE_PAIRS:
+                    return None
+                self._observe_session_data(tuple(name for name, _value in pairs))
+                matched = tuple(
+                    (name, value)
+                    for name, value in pairs
+                    if name in self._acceptable and value.strip()
+                )
+                if not matched:
+                    return None
+                facts = CsrfFacts.from_connection(connection, policy=self._csrf)
+                try:
+                    return CookieCredential(pairs=matched, facts=facts)
+                except BaseException as exc:  # noqa: BLE001 - the same object is raised below
+                    failure = exc
+                failure.__traceback__ = None  # as `parse_signed_value`: the constructor's frames go
+                raise failure
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
         finally:
             # The operator's policy and the log call above can raise: nothing raw rides out.
             header = pairs = matched = None
-            failure = None
+            facts = NO_FACTS
+            failure = starved = None
 
     async def verify(self, credential: Any, user_model: type[UserModelT]) -> Session[UserModelT]:
         """Verify a cookie `extract` found, in the pinned order, and build the session it proves.
@@ -342,25 +353,33 @@ class CookieVerifier:
                 once, as a WARNING naming its class and SQLSTATE, per kind of failure until a call
                 of that lookup returns again; an overrun is the kind `LookupDeadlineExceeded`.
         """
-        if not isinstance(credential, CookieCredential):
-            raise InvalidCredential(reason="cookie credential snapshot is not this verifier's")
+        starved: MemoryError | None = None
         material = name = token = signature = ""
         parsed: ParsedCookie | None = None
         try:
-            name, material = resolve_named_cookie(credential.pairs, self._base)
-            parsed = parse_signed_value(material)
-            token = parsed.token
-            signature = parsed.signature
-            marker = fingerprint(token)
-            origin = enforce_policy(self._csrf, credential.facts, token)
-            verify_signature(self._secrets, token, signature, marker)
-            return await self._resolved(token, marker, user_model, (name, material), origin)
+            try:
+                if not isinstance(credential, CookieCredential):
+                    raise InvalidCredential(
+                        reason="cookie credential snapshot is not this verifier's"
+                    )
+                name, material = resolve_named_cookie(credential.pairs, self._base)
+                parsed = parse_signed_value(material)
+                token = parsed.token
+                signature = parsed.signature
+                marker = fingerprint(token)
+                origin = enforce_policy(self._csrf, credential.facts, token)
+                verify_signature(self._secrets, token, signature, marker)
+                return await self._resolved(token, marker, user_model, (name, material), origin)
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
         finally:
             # `credential` is a parameter, and a parameter is a frame local like any other
             # (D-094, D-180): it carries the whole cookie value, signature included.
             credential = None
             material = name = token = signature = ""
-            parsed = None
+            parsed = starved = None
 
     async def _resolved(
         self,

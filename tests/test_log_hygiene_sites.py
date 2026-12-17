@@ -65,6 +65,7 @@ from tests.log_hygiene import (
     STORED_USER_ID,
     UNREADABLE,
     LeakyVerifier,
+    OutOfMemoryVerifier,
     QuietlyRaisingVerifier,
     assert_no_leak,
     assert_template_fired,
@@ -114,10 +115,33 @@ async def test_a_contained_verifier_escape_logs_no_credential(
     with pytest.raises(SessionError) as caught:
         await resolve(connection(x_quiet=token))
 
-    assert_template_fired(records, next(s for s in COVERED_BY if s.module == "core"))
+    assert_template_fired(records, manifest_site("%s.%s raised", level="exception"))
     assert_no_leak(records, token)
     assert fingerprint(token) not in rendered(records)
     assert "RuntimeError" in caught.value.reason
+
+
+@pytest.mark.anyio
+async def test_a_verifier_s_memory_failure_logs_no_credential_and_no_stack(
+    records: list[logging.LogRecord],
+) -> None:
+    """`core._contained_frameless` logs a memory failure with no traceback at all: the line is
+    the message and the exception's own text, and no frame is rendered."""
+    token = SIGNER.sign(claims(issuer=ORIGIN))
+    auth = BetterAuth(verifiers=[OutOfMemoryVerifier()])
+    resolve = resolver_of(auth.current_session())
+
+    with pytest.raises(SessionError) as caught:
+        await resolve(connection(x_quiet=token))
+
+    site = manifest_site("%s.%s raised", level="error")
+    assert_template_fired(records, site)
+    assert_no_leak(records, token)
+    assert fingerprint(token) not in rendered(records)
+    (record,) = [r for r in records if r.msg == site.template]
+    assert record.exc_info is not None and record.exc_info[2] is None
+    assert "Traceback" not in rendered(records)
+    assert "MemoryError" in caught.value.reason
 
 
 @pytest.mark.anyio
@@ -162,10 +186,38 @@ def test_an_escaped_authorization_callback_logs_no_credential(
     with pytest.raises(NotAuthorized) as caught:
         permitted(explode, session, UnavailablePolicy(retry_after=None))
 
-    assert_template_fired(records, manifest_site("the %s raised"))
+    assert_template_fired(records, manifest_site("the %s raised", level="exception"))
     assert_no_leak(records, token)
     assert "RuntimeError" in caught.value.reason
     assert token not in caught.value.reason
+
+
+def test_a_rule_s_memory_failure_logs_no_credential_and_no_stack(
+    records: list[logging.LogRecord],
+) -> None:
+    """`authz._contained_frameless` logs a memory failure with no traceback at all, so the rule's
+    frame, which holds the session and its token, is never rendered."""
+    token = SIGNER.sign(claims(issuer=ORIGIN))
+    session: Session[User] = Session(
+        user=User(id=STORED_USER_ID),
+        expires_at=None,
+        token=SecretStr(token),
+        raw={"token": token},
+    )
+
+    def exhausted(_session: Session[User]) -> bool:
+        raise MemoryError
+
+    with pytest.raises(NotAuthorized) as caught:
+        permitted(exhausted, session, UnavailablePolicy(retry_after=None))
+
+    site = manifest_site("the %s raised", level="error")
+    assert_template_fired(records, site)
+    assert_no_leak(records, token)
+    (record,) = [r for r in records if r.msg == site.template]
+    assert record.exc_info is not None and record.exc_info[2] is None
+    assert "Traceback" not in rendered(records)
+    assert "MemoryError" in caught.value.reason
 
 
 def test_a_refusal_the_gate_will_not_honour_logs_no_header_no_detail_and_no_credential(

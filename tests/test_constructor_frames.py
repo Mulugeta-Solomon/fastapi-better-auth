@@ -440,6 +440,11 @@ def left_by_call(call: Callable[[], object]) -> BaseException:
     raise AssertionError("the call returned")
 
 
+ENTRY_POINT_SITES = frozenset({"S2", "S3"})
+"""The sites that are `extract`, a public entry point: a `MemoryError` leaves one with its
+`__cause__` and `__context__` cut and `__suppress_context__` false."""
+
+
 @pytest.mark.parametrize("chain", CHAINS)
 @pytest.mark.parametrize("error", list(ERRORS))
 @pytest.mark.parametrize("site", list(SITE_CALLS))
@@ -456,9 +461,12 @@ def test_the_error_that_leaves_a_site_keeps_the_chain_it_carried(
 
     assert planting.only is planted.error
     assert left is planted.error
-    assert left.__cause__ is planted.cause
-    assert left.__context__ is planted.context
-    assert left.__suppress_context__ is planted.suppressed
+    if error == "MemoryError" and site in ENTRY_POINT_SITES:
+        assert (left.__cause__, left.__context__, left.__suppress_context__) == (None, None, False)
+    else:
+        assert left.__cause__ is planted.cause
+        assert left.__context__ is planted.context
+        assert left.__suppress_context__ is planted.suppressed
 
 
 # ---------------------------------------------------------------- the tripwire

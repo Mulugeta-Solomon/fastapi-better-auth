@@ -12,6 +12,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from ..errors import ConfigurationError
+from ..frameless import frameless
 from ..newest_first import NewestFirstLock
 from .outage import OutageLatch, report_once
 from .records import StoredSession, StoredUser
@@ -93,26 +94,44 @@ class CoreStore(ABC):
                 `statement_timeout=` bound ended included. Nothing is kept: the next call, or
                 the first lookup, reads the schema again.
         """
-        await self._ready()
+        starved: MemoryError | None = None
+        try:
+            try:
+                await self._ready()
+                return
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
+        finally:
+            starved = None
 
     async def fetch_session_by_token(self, token: str) -> StoredSession | None:
         """The session stored under this raw token, with its user, in one SELECT.
 
         See `SessionStore.fetch_session_by_token`. A blank token never reaches the database.
         """
-        if not token.strip():
-            return None
+        starved: MemoryError | None = None
+        found: Rows = ()
         try:
-            plan = await self._ready()
-            found = await self._select(plan.session_statement, {self._sql.TOKEN_PARAM: token})
-            self._outage.rearm()
-            return self._sql.session_from(found, plan, token)
+            try:
+                if not token.strip():
+                    return None
+                plan = await self._ready()
+                found = await self._select(plan.session_statement, {self._sql.TOKEN_PARAM: token})
+                self._outage.rearm()
+                return self._sql.session_from(found, plan, token)
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
         finally:
             # Whatever propagates through here - a refusal, a cancellation, a warning a broken log
             # filter raised - a reporter that captures frame locals would find the token, and the
             # rows that repeat it. The return value is already computed; these are not it.
             token = ""
             found = ()
+            starved = None
 
     async def fetch_user_by_id(self, user_id: str) -> StoredUser | None:
         """The user row with this id. See `SessionStore.fetch_user_by_id`.
@@ -121,21 +140,31 @@ class CoreStore(ABC):
         `"7"` for a serial id, lowercase hyphenated for a uuid - and is bound as the column's own
         type. Any other spelling of it (`"07"`, upper-case hex) is a miss, never a query.
         """
-        if not user_id.strip():
-            return None
-        plan = await self._ready()
-        bound = self._sql.bound_user_id(plan, user_id)
-        if bound is None:
-            return None
+        starved: MemoryError | None = None
+        bound: object = None
         found: Rows = ()
         try:
-            found = await self._select(plan.user_statement, {self._sql.USER_ID_PARAM: bound})
-            self._outage.rearm()
-            return self._sql.user_from(found, plan, user_id, check_identity=True)
+            try:
+                if not user_id.strip():
+                    return None
+                plan = await self._ready()
+                bound = self._sql.bound_user_id(plan, user_id)
+                if bound is None:
+                    return None
+                found = await self._select(plan.user_statement, {self._sql.USER_ID_PARAM: bound})
+                self._outage.rearm()
+                return self._sql.user_from(found, plan, user_id, check_identity=True)
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
         finally:
             # The rows are the user's own data, and a warning a broken log filter raised in
             # `user_from` propagates through here, as in `fetch_session_by_token`.
+            user_id = ""
+            bound = None
             found = ()
+            starved = None
 
     async def _ready(self) -> Plan:
         """Discovery happens once, whoever gets there first.

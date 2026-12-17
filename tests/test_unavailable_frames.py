@@ -8,7 +8,6 @@ same instrument as every other refusal, through the resolver FastAPI itself awai
 from __future__ import annotations
 
 import dataclasses
-import inspect
 import time
 from collections.abc import Callable
 from types import FrameType
@@ -150,9 +149,10 @@ async def test_a_rule_s_converted_refusal_holds_no_cookie_material(needle: str) 
     assert caught.value.__context__ is None
 
 
-VERIFIED_SESSION_HOLDERS = ["authz.py:authorized.session", "authz.py:permitted.session"]
-"""The rule's own frames, which hold the verified session (its user included) as a parameter:
-the product, outside the user-half promise, named so any other holder is still found."""
+VERIFIED_SESSION_HOLDERS = ["authz.py:permitted.session"]
+"""The rule's own frame, which holds the verified session (its user included) as a parameter:
+the product, outside the user-half promise, named so any other holder is still found. The
+dependency that called it drops the session before anything leaves it."""
 
 
 @pytest.mark.anyio
@@ -328,5 +328,4 @@ async def test_after_a_replacement_the_dispatcher_frame_holds_no_refusal_and_no_
     assert kept["failure"] is None, "the dispatcher frame still keeps the refusal it raised"
     assert kept["credential"] is None
     assert not any(isinstance(value, BaseException) for value in kept.values())
-    assert inspect.iscoroutine(kept["answer"])
-    assert kept["answer"].cr_frame is None, "the verifier's coroutine still holds its frame"
+    assert kept["answer"] is None, "the dispatcher frame still keeps the verifier's coroutine"

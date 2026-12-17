@@ -11,6 +11,7 @@ import jwt
 from starlette.requests import HTTPConnection
 
 from .errors import ConfigurationError, InvalidCredential, SessionExpired
+from .frameless import frameless
 from .httpx_transports import default_transport, usable_default
 from .jwks import CACHE_TTL, MAX_STALE, SUPPORTED_ALGORITHMS, Jwk, JwksClient
 from .models import Session, User
@@ -214,16 +215,26 @@ class JwtVerifier:
         credential: a marker `verify` turns into a refusal, rather than the first of the two
         being taken silently.
         """
-        headers = connection.headers.getlist(AUTHORIZATION)
-        if len(headers) > 1:
-            return _AMBIGUOUS_BEARER
-        header = headers[0] if headers else None
-        if not header:
-            return None
-        scheme, separator, rest = header.partition(" ")
-        if not separator or scheme.lower() != SCHEME:
-            return None
-        return rest.strip() or None
+        starved: MemoryError | None = None
+        try:
+            try:
+                headers = connection.headers.getlist(AUTHORIZATION)
+                if len(headers) > 1:
+                    return _AMBIGUOUS_BEARER
+                header = headers[0] if headers else None
+                if not header:
+                    return None
+                scheme, separator, rest = header.partition(" ")
+                if not separator or scheme.lower() != SCHEME:
+                    return None
+                return rest.strip() or None
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
+        finally:
+            # A request's own header lines, the bearer token among them.
+            headers = header = scheme = separator = rest = starved = None
 
     async def verify(
         self, credential: str | _AmbiguousBearer, user_model: type[UserModelT]
@@ -247,31 +258,38 @@ class JwtVerifier:
             AuthServiceUnavailable: When the key set could not be fetched or trusted. Still a
                 refusal: a session this library cannot verify is one it must not honour.
         """
+        starved: MemoryError | None = None
         token = ""
         try:
-            if isinstance(credential, _AmbiguousBearer):
-                raise InvalidCredential(
-                    reason="more than one Authorization header on one request; a bearer"
-                    " credential is carried by exactly one"
-                )
-            token = credential
-            marker = _checked_shape(token)
-            header = _unverified_header(token, marker)
-            _no_critical_extensions(header, marker)
-            kid = _usable_kid(header, marker)
-            algorithm = _allowed_algorithm(header, self._algorithms, marker)
-            key = await self._key_for(kid, algorithm, marker)
-            claims = _decoded(token, key, self, marker)
-            _check_subject(claims, marker)
-            _check_not_before(claims, marker)
-            _check_lifetime(claims, self._max_token_lifetime, marker)
-            return _session(claims, user_model)
+            try:
+                if isinstance(credential, _AmbiguousBearer):
+                    raise InvalidCredential(
+                        reason="more than one Authorization header on one request; a bearer"
+                        " credential is carried by exactly one"
+                    )
+                token = credential
+                marker = _checked_shape(token)
+                header = _unverified_header(token, marker)
+                _no_critical_extensions(header, marker)
+                kid = _usable_kid(header, marker)
+                algorithm = _allowed_algorithm(header, self._algorithms, marker)
+                key = await self._key_for(kid, algorithm, marker)
+                claims = _decoded(token, key, self, marker)
+                _check_subject(claims, marker)
+                _check_not_before(claims, marker)
+                _check_lifetime(claims, self._max_token_lifetime, marker)
+                return _session(claims, user_model)
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
         finally:
             # Reporters capture frame locals; this frame is the one they would blame us for. The
             # decoded claims are the user's personal data, as the token is a credential.
             credential = ""
             token = ""
-            claims = {}
+            claims = None
+            starved = None
 
     async def _key_for(self, kid: str, algorithm: str, marker: str) -> Jwk:
         found = await self._keys.key_for(kid)
