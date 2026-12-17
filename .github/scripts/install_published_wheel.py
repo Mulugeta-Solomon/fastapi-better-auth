@@ -107,7 +107,7 @@ def wait_for_version(
             return 0
         if found is None or not VERSION.fullmatch(found):
             # The package's own text is never printed; the guard refuses it with its own error.
-            say(f"::warning::no plausible installed version of {dist} to wait on; the guard decides")
+            say(f"::warning::no plausible installed version of {dist} to wait on; guard decides")
             return 0
         if attempt == ATTEMPTS:
             waited = (attempt - 1) * WAIT_SECONDS
