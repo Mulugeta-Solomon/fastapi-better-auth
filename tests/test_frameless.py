@@ -235,8 +235,25 @@ def test_frameless_cuts_the_failure_loose(shape: str) -> None:
     assert (top.__cause__, top.__context__, top.__suppress_context__) == (None, None, False)
 
 
-def test_frameless_returns_when_the_failure_s_class_refuses_a_write() -> None:
-    frameless(raised(Locked("refuses")))
+def refusing_with(refusal: type[Exception]) -> type[Exception]:
+    """An error class whose write of `__traceback__` raises `refusal`."""
+
+    def refuse(self: Exception, value: object) -> None:
+        raise refusal("refused")
+
+    class Refusing(Exception):
+        __traceback__ = property(lambda self: None, refuse)  # pyright: ignore[reportAssignmentType]
+
+    return Refusing
+
+
+@pytest.mark.parametrize(
+    "refusal", [AttributeError, TypeError, RuntimeError], ids=lambda c: c.__name__
+)
+def test_frameless_returns_when_the_failure_s_class_refuses_a_write(
+    refusal: type[Exception],
+) -> None:
+    frameless(raised(refusing_with(refusal)("refuses")))
 
 
 class Locked(Exception):
