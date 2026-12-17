@@ -176,15 +176,15 @@ def _keeps_memory_error(handler: ast.ExceptHandler) -> bool:
     )
 
 
-def _walks_then_raises(statements: list[ast.stmt]) -> bool:
+def _cuts_then_raises(statements: list[ast.stmt]) -> bool:
     if len(statements) != 2:
         return False
-    walk, raised = statements
+    cut, raised = statements
     return (
-        isinstance(walk, ast.Expr)
-        and isinstance(walk.value, ast.Call)
-        and _is_name(walk.value.func, "frameless")
-        and [_is_name(arg, KEPT) for arg in walk.value.args] == [True]
+        isinstance(cut, ast.Expr)
+        and isinstance(cut.value, ast.Call)
+        and _is_name(cut.value.func, "frameless")
+        and [_is_name(arg, KEPT) for arg in cut.value.args] == [True]
         and isinstance(raised, ast.Raise)
         and _is_name(raised.exc, KEPT)
         and raised.cause is None
@@ -305,7 +305,7 @@ def raise_site_problem(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | No
     if inner.finalbody or inner.orelse:
         return "the inner `try` has an `else` or a `finally`"
     # At some sites no behaviour row sees the next two (`raise starved` with no `from`, the reset).
-    if not _walks_then_raises(after):
+    if not _cuts_then_raises(after):
         return f"`frameless({KEPT})` and `raise {KEPT}` do not follow the inner `try`"
     if not _resets_kept(outer.finalbody):
         return f"the outer `finally` does not set `{KEPT} = None`"
@@ -667,7 +667,7 @@ def test_the_tripwire_passes_the_whole_shape() -> None:
             "does not set `starved = None`",
         ),
         (
-            "no walk",
+            "no cut",
             GUARDED.replace("        frameless(starved)\n", ""),
             "do not follow the inner `try`",
         ),

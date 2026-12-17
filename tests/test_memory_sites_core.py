@@ -215,23 +215,23 @@ async def test_a_membership_gate_drops_the_grant_it_holds(monkeypatch: pytest.Mo
 
 
 @pytest.mark.anyio
-async def test_a_failure_of_the_walk_itself_leaves_the_site_s_frame_clean(
+async def test_a_failure_of_the_helper_itself_leaves_the_site_s_frame_clean(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Memory can run out in the call to `frameless`: that new error leaves from the site."""
     plant = Plant("MemoryError")
     monkeypatch.setattr(core, "_checked", plant.function())
-    walk_failed = MemoryError()
+    helper_failed = MemoryError()
 
     def failing(failure: BaseException) -> None:
         del failure
-        raise walk_failed
+        raise helper_failed
 
     monkeypatch.setattr(core, "frameless", failing)
 
     left = await left_by(resolving(accepting()))
 
-    assert left is walk_failed
+    assert left is helper_failed
     assert "core.py:_authenticate" in [function_of(frame) for frame in traceback_frames(left)]
     held = [entry for needle in NEEDLES for entry in holding(left, needle, ignore=OUT_OF_SCOPE)]
     assert library(held) == []

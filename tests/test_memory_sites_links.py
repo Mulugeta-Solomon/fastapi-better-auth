@@ -85,7 +85,7 @@ def one_record_as_for_a_bare_memory_error(
 @pytest.mark.anyio
 @pytest.mark.parametrize("method", ["extract", "verify"])
 @pytest.mark.parametrize("chain", CHAINS)
-async def test_a_verifier_s_accident_with_a_group_or_an_error_the_walk_cannot_clear(
+async def test_a_verifier_s_accident_with_a_group_or_a_refusing_error_linked(
     method: str, chain: str
 ) -> None:
     plant = Plant("MemoryError", chain=chain)
@@ -107,7 +107,7 @@ async def test_a_verifier_s_accident_with_a_group_or_an_error_the_walk_cannot_cl
     [("require", "authorization predicate"), ("membership", "membership lookup")],
 )
 @pytest.mark.parametrize("chain", CHAINS)
-async def test_a_rule_s_accident_with_a_group_or_an_error_the_walk_cannot_clear(
+async def test_a_rule_s_accident_with_a_group_or_a_refusing_error_linked(
     dependency: str, what: str, chain: str
 ) -> None:
     plant = Plant("MemoryError", chain=chain)
@@ -142,7 +142,7 @@ def leaves_as_the_same_error_with_nothing_beneath(
 @covers(("parsing.py", "parse_user"))
 @pytest.mark.anyio
 @pytest.mark.parametrize("chain", CHAINS)
-async def test_parse_user_with_a_group_or_an_error_the_walk_cannot_clear(chain: str) -> None:
+async def test_parse_user_with_a_group_or_a_refusing_error_linked(chain: str) -> None:
     plant = Plant("MemoryError", chain=chain)
     model = model_firing(plant)
 
@@ -156,7 +156,7 @@ async def test_parse_user_with_a_group_or_an_error_the_walk_cannot_clear(chain: 
 @covers(("redis_store.py", "RedisSessionStore.fetch_session_by_token"))
 @pytest.mark.anyio
 @pytest.mark.parametrize("chain", CHAINS)
-async def test_a_store_lookup_with_a_group_or_an_error_the_walk_cannot_clear(
+async def test_a_store_lookup_with_a_group_or_a_refusing_error_linked(
     chain: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store, client = redis_store()
