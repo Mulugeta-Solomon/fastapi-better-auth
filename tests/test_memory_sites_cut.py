@@ -14,7 +14,7 @@ import logging
 import pathlib
 import traceback
 from collections.abc import AsyncIterator
-from typing import Any, TypeVar
+from typing import Any, NoReturn, TypeVar
 
 import pytest
 from sqlalchemy.exc import DBAPIError
@@ -23,7 +23,14 @@ from starlette.requests import HTTPConnection
 from fastapi_better_auth import Session, SyncStoreAdapter, User, parse_user
 from fastapi_better_auth._internal import parsing
 from fastapi_better_auth._internal.stores import sqlalchemy_core
-from tests.memory_sites import Plant, at_emit, covers, frames_of, left_by
+from tests.memory_sites import (
+    Plant,
+    at_emit,
+    covers,
+    frames_of,
+    left_by,
+    refusing_the_write_of,
+)
 from tests.stores import TOKEN, USER_ID, StoreFixture
 from tests.test_memory_sites_core import HEADER, gate, resolving
 from tests.test_memory_sites_stores import site
@@ -272,3 +279,111 @@ async def test_a_rule_that_meets_a_memory_failure_while_handling(
         f"MemoryError escaped the {what}",
     )
     one_record(seen, plant, f"the {what} raised")
+
+
+# ---------------------------------------------------------------- a class that refuses a write
+
+RefusedWrite = refusing_the_write_of("__traceback__", AttributeError)
+
+
+def refused_while_handling() -> NoReturn:
+    """Raise `RefusedWrite` while an error whose text holds `MARKER` is being handled."""
+    try:
+        raise ValueError(f"bad token {MARKER}")
+    except ValueError:
+        raise RefusedWrite
+
+
+class RefusedWhileHandling:
+    """A custom verifier whose `extract` or `verify` raises `RefusedWrite` while handling."""
+
+    credential_source = f"header:{HEADER}"
+
+    def __init__(self, method: str) -> None:
+        self.method = method
+
+    def extract(self, connection: HTTPConnection) -> str | None:
+        if self.method == "extract":
+            refused_while_handling()
+        return connection.headers.get(HEADER)
+
+    async def verify(self, credential: str, user_model: type[UserModelT]) -> Session[UserModelT]:
+        del credential, user_model
+        refused_while_handling()
+
+
+def one_record_without_links(seen: list[Any], message: str) -> None:
+    assert [(each.message, each.level) for each in seen] == [(message, logging.ERROR)]
+    logged = seen[0].logged
+    assert type(logged) is RefusedWrite
+    assert (logged.__cause__, logged.__context__) == (None, None)
+    assert MARKER not in seen[0].text
+
+
+@covers(("core.py", "_extracted"), ("core.py", "_verified"), log=True)
+@pytest.mark.anyio
+@pytest.mark.parametrize("method", ["extract", "verify"])
+async def test_a_verifier_whose_failure_refuses_the_traceback_write_while_handling(
+    method: str,
+) -> None:
+    with at_emit() as seen:
+        left = await left_by(resolving(RefusedWhileHandling(method)))
+
+    assert type(left).__name__ == "InvalidCredential"
+    assert (getattr(left, "status_code", None), getattr(left, "reason", None)) == (
+        401,
+        f"RefusingMemoryError escaped RefusedWhileHandling.{method}",
+    )
+    one_record_without_links(seen, f"RefusedWhileHandling.{method} raised")
+
+
+@covers(("authz.py", "permitted"), ("authz.py", "granted"), log=True)
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("dependency", "what"),
+    [("require", "authorization predicate"), ("membership", "membership lookup")],
+)
+async def test_a_rule_whose_failure_refuses_the_traceback_write_while_handling(
+    dependency: str, what: str
+) -> None:
+    def rule(session: Session[Any]) -> bool:
+        del session
+        refused_while_handling()
+
+    async def lookup(resource_id: str, session: Session[Any]) -> str:
+        del resource_id, session
+        refused_while_handling()
+
+    with at_emit() as seen:
+        left = await left_by(gate(dependency, rule if dependency == "require" else lookup))
+
+    assert type(left).__name__ == "NotAuthorized"
+    assert (getattr(left, "status_code", None), getattr(left, "reason", None)) == (
+        403,
+        f"RefusingMemoryError escaped the {what}",
+    )
+    one_record_without_links(seen, f"the {what} raised")
+
+
+@covers(("parsing.py", "parse_user"))
+@pytest.mark.anyio
+async def test_parse_user_whose_failure_refuses_the_traceback_write_while_handling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raised: list[BaseException] = []
+
+    def summarizing(*args: Any, **kwargs: Any) -> NoReturn:
+        try:
+            refused_while_handling()
+        except RefusedWrite as error:
+            raised.append(error)
+            raise
+
+    monkeypatch.setattr(parsing, "_summarize", summarizing)
+    payload = {"id": "u1", "email": "cut@example.com", "age": MARKER}
+
+    left = await left_by(lambda: parse_user(Aged, payload))
+
+    assert [left] == raised
+    assert (left.__cause__, left.__context__, left.__suppress_context__) == (None, None, False)
+    assert MARKER not in "".join(traceback.format_exception(left))

@@ -63,6 +63,25 @@ class Locked(Exception):
     __traceback__ = property(lambda self: None)  # pyright: ignore[reportAssignmentType]
 
 
+def refusing_the_write_of(name: str, refusal: type[Exception]) -> type[MemoryError]:
+    """A `MemoryError` class whose write of the attribute `name` raises `refusal`, and whose other
+    writes are made as usual, so reading every attribute still gives its real value.
+
+    The refusal is on while the class attribute `armed` is true; an instance turns it off to link
+    its errors first and on again after.
+    """
+
+    class RefusingMemoryError(MemoryError):
+        armed = True
+
+        def __setattr__(self, attribute: str, value: object) -> None:
+            if attribute == name and self.armed:
+                raise refusal("refused")
+            super().__setattr__(attribute, value)
+
+    return RefusingMemoryError
+
+
 LINKED_GROUPS = ("group at context", "group at cause")
 """Chains with an exception group linked to the plant's error, by `__context__` or by both
 `__cause__` and `__context__`; the group's member was raised in a frame that keeps `HELD`."""

@@ -26,6 +26,7 @@ from exceptiongroup import ExceptionGroup
 
 from fastapi_better_auth._internal.containment import GROUP_TYPES
 from fastapi_better_auth._internal.frameless import frameless
+from tests.memory_sites import refusing_the_write_of
 
 
 def raised(error: BaseException) -> BaseException:
@@ -235,25 +236,34 @@ def test_frameless_cuts_the_failure_loose(shape: str) -> None:
     assert (top.__cause__, top.__context__, top.__suppress_context__) == (None, None, False)
 
 
-def refusing_with(refusal: type[Exception]) -> type[Exception]:
-    """An error class whose write of `__traceback__` raises `refusal`."""
-
-    def refuse(self: Exception, value: object) -> None:
-        raise refusal("refused")
-
-    class Refusing(Exception):
-        __traceback__ = property(lambda self: None, refuse)  # pyright: ignore[reportAssignmentType]
-
-    return Refusing
+WRITTEN: dict[str, dict[str, object]] = {
+    "__traceback__": {"__cause__": None, "__context__": None, "__suppress_context__": False},
+    "__cause__": {"__traceback__": None, "__context__": None},
+    # The flag is reset right after the context write, which this refusal skips: it keeps the
+    # `True` that the cause write left.
+    "__context__": {"__traceback__": None, "__cause__": None, "__suppress_context__": True},
+    "__suppress_context__": {"__traceback__": None, "__cause__": None, "__context__": None},
+}
+"""For each write the class refuses, the attributes the helper still writes and their values."""
 
 
 @pytest.mark.parametrize(
     "refusal", [AttributeError, TypeError, RuntimeError], ids=lambda c: c.__name__
 )
-def test_frameless_returns_when_the_failure_s_class_refuses_a_write(
-    refusal: type[Exception],
+@pytest.mark.parametrize("refused", list(WRITTEN))
+def test_frameless_makes_each_write_the_class_does_not_refuse(
+    refused: str, refusal: type[Exception]
 ) -> None:
-    frameless(raised(refusing_with(refusal)("refuses")))
+    failure = raised(refusing_the_write_of(refused, refusal)("refuses"))
+    failure.armed = False  # pyright: ignore[reportAttributeAccessIssue]
+    failure.__cause__ = raised(LookupError("the cause"))
+    failure.__context__ = raised(OSError("the context"))
+    failure.armed = True  # pyright: ignore[reportAttributeAccessIssue]
+
+    frameless(failure)
+
+    made = {name: getattr(failure, name) for name in WRITTEN[refused]}
+    assert made == WRITTEN[refused]
 
 
 class Locked(Exception):
@@ -308,32 +318,58 @@ def test_the_instrument_sees_an_allocation() -> None:
     assert peak_while(builds_a_list, tree(2)) > 0
 
 
-def test_the_helper_s_body_is_four_attribute_writes_and_no_call() -> None:
+def test_the_helper_s_body_is_three_tries_of_attribute_writes_and_no_call() -> None:
     (function,) = ast.parse(textwrap.dedent(inspect.getsource(frameless))).body
     assert isinstance(function, ast.FunctionDef)
-    (guard,) = [each for each in function.body if isinstance(each, ast.Try)]
+    statements = [
+        each
+        for each in function.body
+        if not (isinstance(each, ast.Expr) and isinstance(each.value, ast.Constant))
+    ]
+    assert all(isinstance(each, ast.Try) for each in statements)
+    tries = [each for each in statements if isinstance(each, ast.Try)]
 
     writes = [
-        (each.targets[0].attr, ast.literal_eval(each.value))
-        for each in guard.body
-        if isinstance(each, ast.Assign) and isinstance(each.targets[0], ast.Attribute)
+        [
+            (target.attr, ast.literal_eval(each.value))
+            for each in guard.body
+            if isinstance(each, ast.Assign)
+            for target in each.targets
+            if isinstance(target, ast.Attribute) and _is_failure(target.value)
+        ]
+        for guard in tries
+    ]
+    handlers = [
+        [
+            (
+                isinstance(handler.type, ast.Name) and handler.type.id,
+                [type(s) for s in handler.body],
+            )
+            for handler in guard.handlers
+        ]
+        for guard in tries
     ]
     anything_else = sorted(
         {
             type(node).__name__
-            for node in ast.walk(guard)
+            for statement in statements
+            for node in ast.walk(statement)
             if isinstance(node, (ast.Call, ast.List, ast.Tuple, ast.Dict, ast.Set, ast.Lambda))
         }
     )
 
     assert writes == [
-        ("__traceback__", None),
-        ("__cause__", None),
-        ("__context__", None),
-        ("__suppress_context__", False),
+        [("__traceback__", None)],
+        [("__cause__", None)],
+        [("__context__", None), ("__suppress_context__", False)],
     ]
-    assert len(guard.body) == len(writes)
+    assert [len(guard.body) for guard in tries] == [1, 1, 2]
+    assert handlers == [[("Exception", [ast.Pass])]] * 3
     assert anything_else == []
+
+
+def _is_failure(node: ast.expr) -> bool:
+    return isinstance(node, ast.Name) and node.id == "failure"
 
 
 ALL_SHAPES = {**SHAPES, **GROUP_SHAPES, **CUT_SHAPES}
