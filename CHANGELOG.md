@@ -10,7 +10,15 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
-Nothing yet.
+### Project
+
+- A dispatched canary run now waits for the package index. A published-wheel leg given
+  `wheel-version` installs the wheel, reads the version it got and, while that is not the version
+  asked for, tries again every 30 seconds for up to ten minutes. The index served the previous
+  wheel for minutes after 0.8.0 and again after 0.9.1, and a leg that got it failed before its
+  tests. If the index still serves another version after the wait, nothing else changes: the leg
+  fails before its tests, one error names both versions and no issue is filed. A scheduled run
+  installs once and does not wait. `CONTRIBUTING.md` says what to do after a release.
 
 ## [0.9.1] - 2026-12-17
 
