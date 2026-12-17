@@ -10,6 +10,10 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.9.1] - 2026-12-17
+
 ### Security
 
 - **A failure inside the constructor of an object built from a credential left the constructor's
@@ -556,7 +560,8 @@ it.
 
 Name reservation on PyPI. Not usable.
 
-[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.9.0...main
+[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.9.1...main
+[0.9.1]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.1
 [0.9.0]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.0
 [0.8.1]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.8.1
 [0.8.0]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.8.0
