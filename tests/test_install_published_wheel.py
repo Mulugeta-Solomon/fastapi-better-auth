@@ -422,6 +422,73 @@ def test_later_installs_that_keep_failing_end_at_the_deadline_with_exit_zero(
     assert f"{script.DEADLINE_SECONDS} seconds" in verdict
 
 
+def test_a_failed_install_never_settles_the_wait_even_if_the_read_is_the_expected_version(
+    script: InstallScript, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Only an install that exited 0 may settle: the next one decides, here at attempt 3."""
+    rig = Rig(OLD, NEW, NEW, codes=(0, 3, 0))
+
+    assert rig.run(script, NEW) == 0
+
+    assert len(rig.installs.calls) == 3
+    assert len(rig.sleeps.waits) == 2
+    out = capsys.readouterr().out
+    (settled_line,) = [line for line in out.splitlines() if "is the required version" in line]
+    assert "attempt 3" in settled_line
+
+
+def test_a_failed_install_that_leaves_nothing_readable_does_not_end_the_wait(
+    script: InstallScript, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rig = Rig(OLD, None, NEW, codes=(0, TIMEOUT_CODE, 0))
+
+    assert rig.run(script, NEW) == 0
+
+    assert len(rig.installs.calls) == 3
+    out = capsys.readouterr()
+    assert not [line for line in (out.out + out.err).splitlines() if "None" in line]
+
+
+def test_the_deadline_after_a_failed_install_with_the_expected_version_read_is_the_failure(
+    script: InstallScript, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The guard would pass that wheel, on an install uv reported as failed."""
+    rig = Rig(OLD, NEW, codes=(0,), after=3)
+
+    assert rig.run(script, NEW) == 3
+
+    assert len(rig.installs.calls) == full_waits(script) + 1
+    out = capsys.readouterr()
+    assert out.err.count("::error::") == 1
+    assert "exit code 3" in out.err
+    assert "is the required version" not in out.out
+
+
+def test_the_deadline_after_a_failed_install_with_nothing_readable_is_the_failure(
+    script: InstallScript, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rig = Rig(OLD, None, codes=(0,), after=TIMEOUT_CODE)
+
+    assert rig.run(script, NEW) == TIMEOUT_CODE
+
+    assert len(rig.installs.calls) == full_waits(script) + 1
+    out = capsys.readouterr()
+    assert out.err.count("::error::") == 1
+    assert not [line for line in (out.out + out.err).splitlines() if "None" in line]
+
+
+def test_the_deadline_after_a_failed_install_with_an_implausible_read_never_prints_it(
+    script: InstallScript, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rig = Rig(OLD, "1.0\n::error::forged", codes=(0,), after=3)
+
+    assert rig.run(script, NEW) == 3
+
+    out = capsys.readouterr()
+    assert "forged" not in out.out + out.err
+    assert out.err.count("::error::") == 1
+
+
 # --- the default installer and reader ----------------------------------------------------------
 
 
