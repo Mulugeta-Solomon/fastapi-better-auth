@@ -328,21 +328,19 @@ def peak_while(
 
     With `drained`, after the first call small tuples are built and kept alive until the free
     lists are empty, so a call that needs a tuple has to build one instead of being handed one.
-    The garbage collector is off from before that build until after the reading.
+    A tuple that goes back to a free list is still counted as allocated, so the reading is the
+    peak above the level at the start, and the same reading for a call that does nothing is taken
+    off (it holds the tuple the instrument itself needs).
     """
+    if drained:
+        return _drained_peak(call, argument) - _drained_peak(_does_nothing, argument)
     tracing = tracemalloc.is_tracing()
     tracer = sys.gettrace()
-    collecting = gc.isenabled()
-    if drained:
-        gc.disable()
     if not tracing:
         tracemalloc.start()
     try:
         call(argument)
         sys.settrace(None)  # a coverage tracer records each line run, and that is not the call's
-        kept: list[list[tuple[int, ...]]] = []
-        if drained:
-            kept = [[tuple([i] * size) for i in range(6000)] for size in (1, 2, 3, 4)]
         tracemalloc.reset_peak()
         call(argument)
         current, peak = tracemalloc.get_traced_memory()
@@ -350,10 +348,40 @@ def peak_while(
         sys.settrace(tracer)
         if not tracing:
             tracemalloc.stop()
-        if drained and collecting:
+    return peak - current
+
+
+def _does_nothing(error: BaseException) -> None:
+    del error
+
+
+def _drained_peak(call: Callable[[BaseException], object], argument: BaseException) -> int:
+    """The peak above the level at the start while `call(argument)` ran, free lists drained.
+
+    The garbage collector is off from before the drain until after the reading.
+    """
+    tracing = tracemalloc.is_tracing()
+    tracer = sys.gettrace()
+    collecting = gc.isenabled()
+    gc.disable()
+    if not tracing:
+        tracemalloc.start()
+    try:
+        call(argument)
+        sys.settrace(None)
+        kept = [[tuple([i] * size) for i in range(6000)] for size in (1, 2, 3, 4)]
+        before = tracemalloc.get_traced_memory()  # kept alive: freed, it would feed the call
+        tracemalloc.reset_peak()
+        call(argument)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        sys.settrace(tracer)
+        if not tracing:
+            tracemalloc.stop()
+        if collecting:
             gc.enable()
     del kept
-    return peak - current
+    return peak - before[0]
 
 
 def builds_a_list(error: BaseException) -> object:
