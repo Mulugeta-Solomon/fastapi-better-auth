@@ -24,12 +24,14 @@ from fastapi_better_auth import Session, SyncStoreAdapter, User, parse_user
 from fastapi_better_auth._internal import parsing
 from fastapi_better_auth._internal.stores import sqlalchemy_core
 from tests.memory_sites import (
+    SITE_KINDS,
     Plant,
     at_emit,
     covers,
     frames_of,
     left_by,
-    refusing_the_write_of,
+    real_frames_of,
+    slots_of,
 )
 from tests.stores import TOKEN, USER_ID, StoreFixture
 from tests.test_memory_sites_core import HEADER, gate, resolving
@@ -283,76 +285,79 @@ async def test_a_rule_that_meets_a_memory_failure_while_handling(
 
 # ---------------------------------------------------------------- a class that refuses a write
 
-RefusedWrite = refusing_the_write_of("__traceback__", AttributeError)
 
-
-def refused_while_handling() -> NoReturn:
-    """Raise `RefusedWrite` while an error whose text holds `MARKER` is being handled."""
+def refused_while_handling(kind: type[BaseException]) -> NoReturn:
+    """Raise `kind()` while an error whose text holds `MARKER` is being handled."""
     try:
         raise ValueError(f"bad token {MARKER}")
     except ValueError:
-        raise RefusedWrite
+        raise kind()
 
 
 class RefusedWhileHandling:
-    """A custom verifier whose `extract` or `verify` raises `RefusedWrite` while handling."""
+    """A custom verifier whose `extract` or `verify` raises `kind()` while handling."""
 
     credential_source = f"header:{HEADER}"
 
-    def __init__(self, method: str) -> None:
+    def __init__(self, method: str, kind: type[BaseException]) -> None:
         self.method = method
+        self.kind = kind
 
     def extract(self, connection: HTTPConnection) -> str | None:
         if self.method == "extract":
-            refused_while_handling()
+            refused_while_handling(self.kind)
         return connection.headers.get(HEADER)
 
     async def verify(self, credential: str, user_model: type[UserModelT]) -> Session[UserModelT]:
         del credential, user_model
-        refused_while_handling()
+        refused_while_handling(self.kind)
 
 
-def one_record_without_links(seen: list[Any], message: str) -> None:
+def one_record_without_links(seen: list[Any], message: str, kind: type[BaseException]) -> None:
     assert [(each.message, each.level) for each in seen] == [(message, logging.ERROR)]
     logged = seen[0].logged
-    assert type(logged) is RefusedWrite
-    assert (logged.__cause__, logged.__context__) == (None, None)
+    assert type(logged) is kind
+    assert slots_of(logged) == (None, None, None, False)
+    assert not seen[0].record_traceback
+    assert seen[0].frames == ()
     assert MARKER not in seen[0].text
 
 
 @covers(("core.py", "_extracted"), ("core.py", "_verified"), log=True)
 @pytest.mark.anyio
+@pytest.mark.parametrize("kind", list(SITE_KINDS.values()), ids=list(SITE_KINDS))
 @pytest.mark.parametrize("method", ["extract", "verify"])
-async def test_a_verifier_whose_failure_refuses_the_traceback_write_while_handling(
-    method: str,
+async def test_a_verifier_whose_failure_refuses_writes_while_handling(
+    method: str, kind: type[BaseException]
 ) -> None:
     with at_emit() as seen:
-        left = await left_by(resolving(RefusedWhileHandling(method)))
+        left = await left_by(resolving(RefusedWhileHandling(method, kind)))
 
     assert type(left).__name__ == "InvalidCredential"
     assert (getattr(left, "status_code", None), getattr(left, "reason", None)) == (
         401,
-        f"RefusingMemoryError escaped RefusedWhileHandling.{method}",
+        f"{kind.__name__} escaped RefusedWhileHandling.{method}",
     )
-    one_record_without_links(seen, f"RefusedWhileHandling.{method} raised")
+    one_record_without_links(seen, f"RefusedWhileHandling.{method} raised", kind)
 
 
 @covers(("authz.py", "permitted"), ("authz.py", "granted"), log=True)
 @pytest.mark.anyio
+@pytest.mark.parametrize("kind", list(SITE_KINDS.values()), ids=list(SITE_KINDS))
 @pytest.mark.parametrize(
     ("dependency", "what"),
     [("require", "authorization predicate"), ("membership", "membership lookup")],
 )
-async def test_a_rule_whose_failure_refuses_the_traceback_write_while_handling(
-    dependency: str, what: str
+async def test_a_rule_whose_failure_refuses_writes_while_handling(
+    dependency: str, what: str, kind: type[BaseException]
 ) -> None:
     def rule(session: Session[Any]) -> bool:
         del session
-        refused_while_handling()
+        refused_while_handling(kind)
 
     async def lookup(resource_id: str, session: Session[Any]) -> str:
         del resource_id, session
-        refused_while_handling()
+        refused_while_handling(kind)
 
     with at_emit() as seen:
         left = await left_by(gate(dependency, rule if dependency == "require" else lookup))
@@ -360,22 +365,23 @@ async def test_a_rule_whose_failure_refuses_the_traceback_write_while_handling(
     assert type(left).__name__ == "NotAuthorized"
     assert (getattr(left, "status_code", None), getattr(left, "reason", None)) == (
         403,
-        f"RefusingMemoryError escaped the {what}",
+        f"{kind.__name__} escaped the {what}",
     )
-    one_record_without_links(seen, f"the {what} raised")
+    one_record_without_links(seen, f"the {what} raised", kind)
 
 
 @covers(("parsing.py", "parse_user"))
 @pytest.mark.anyio
-async def test_parse_user_whose_failure_refuses_the_traceback_write_while_handling(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("kind", list(SITE_KINDS.values()), ids=list(SITE_KINDS))
+async def test_parse_user_whose_failure_refuses_writes_while_handling(
+    kind: type[BaseException], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     raised: list[BaseException] = []
 
     def summarizing(*args: Any, **kwargs: Any) -> NoReturn:
         try:
-            refused_while_handling()
-        except RefusedWrite as error:
+            refused_while_handling(kind)
+        except BaseException as error:
             raised.append(error)
             raise
 
@@ -384,6 +390,7 @@ async def test_parse_user_whose_failure_refuses_the_traceback_write_while_handli
 
     left = await left_by(lambda: parse_user(Aged, payload))
 
-    assert [left] == raised
-    assert (left.__cause__, left.__context__, left.__suppress_context__) == (None, None, False)
+    assert len(raised) == 1 and left is raised[0]
+    assert real_frames_of(left)[-1:] == ["parsing.py:parse_user"]
+    assert slots_of(left)[1:] == (None, None, False)
     assert MARKER not in "".join(traceback.format_exception(left))

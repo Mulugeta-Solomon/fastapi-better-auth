@@ -3,16 +3,22 @@
 After the call the failure has no traceback, no cause and no context, and `__suppress_context__` is
 `False`, whatever was linked to it: no chain, chains Python made, a cause and a context that
 differ, an error raised `from None` beneath, a linked group, a linked error whose class refuses
-writes.
+writes. The same holds for a failure whose own class refuses writes, in the eighteen ways of
+`REFUSING_KINDS`: the traceback is cleared through `BaseException` itself, and a link write the
+class refuses is made through `BaseException`'s own setters. The slots of such a failure are read
+through `BaseException` (`slots_of`), never through the instance.
 
 "Nothing is built" is measured with `tracemalloc`: from the moment the peak is reset to the moment
 it is read, the only code that runs is the call, so any allocation it makes, freed or kept, raises
-the peak. The instrument is proved first, on a twin that builds one tuple.
+the peak. With `drained` the free lists the interpreter hands small tuples from are emptied first,
+so a call that needs a tuple has to build one. The instrument is proved first, on a twin that
+builds one tuple and on a call that needs one.
 """
 
 from __future__ import annotations
 
 import ast
+import gc
 import inspect
 import os
 import subprocess
@@ -24,9 +30,10 @@ from collections.abc import Callable
 import pytest
 from exceptiongroup import ExceptionGroup
 
+import fastapi_better_auth._internal.frameless as helper_module
 from fastapi_better_auth._internal.containment import GROUP_TYPES
 from fastapi_better_auth._internal.frameless import frameless
-from tests.memory_sites import refusing_the_write_of
+from tests.memory_sites import REFUSING_KINDS, refusing_the_write_of, slots_of
 
 
 def raised(error: BaseException) -> BaseException:
@@ -236,34 +243,60 @@ def test_frameless_cuts_the_failure_loose(shape: str) -> None:
     assert (top.__cause__, top.__context__, top.__suppress_context__) == (None, None, False)
 
 
-WRITTEN: dict[str, dict[str, object]] = {
-    "__traceback__": {"__cause__": None, "__context__": None, "__suppress_context__": False},
-    "__cause__": {"__traceback__": None, "__context__": None},
-    # The flag is reset right after the context write, which this refusal skips: it keeps the
-    # `True` that the cause write left.
-    "__context__": {"__traceback__": None, "__cause__": None, "__suppress_context__": True},
-    "__suppress_context__": {"__traceback__": None, "__cause__": None, "__context__": None},
-}
-"""For each write the class refuses, the attributes the helper still writes and their values."""
+def linked(kind: type[BaseException]) -> BaseException:
+    """`kind("refuses")`, raised `from` a raised `LookupError` while an `OSError` is handled.
+
+    Python's own `raise` sets the traceback, the cause, the context and the flag, so no setter of
+    the class runs.
+    """
+    cause = raised(LookupError("the cause"))
+    try:
+        try:
+            raise OSError("handled")
+        except OSError:
+            raise kind("refuses") from cause
+    except BaseException as caught:  # noqa: BLE001 - what the shape raised, whatever its class
+        return caught
+    raise AssertionError("nothing was raised")
 
 
-@pytest.mark.parametrize(
-    "refusal", [AttributeError, TypeError, RuntimeError], ids=lambda c: c.__name__
-)
-@pytest.mark.parametrize("refused", list(WRITTEN))
-def test_frameless_makes_each_write_the_class_does_not_refuse(
-    refused: str, refusal: type[Exception]
-) -> None:
-    failure = raised(refusing_the_write_of(refused, refusal)("refuses"))
-    failure.armed = False  # pyright: ignore[reportAttributeAccessIssue]
-    failure.__cause__ = raised(LookupError("the cause"))
-    failure.__context__ = raised(OSError("the context"))
-    failure.armed = True  # pyright: ignore[reportAttributeAccessIssue]
+@pytest.mark.parametrize("kind", list(REFUSING_KINDS))
+def test_frameless_clears_every_slot_whatever_the_class_refuses(kind: str) -> None:
+    failure = linked(REFUSING_KINDS[kind])
+    before = slots_of(failure)
+    assert all(slot is not None for slot in before[:3])
 
     frameless(failure)
 
-    made = {name: getattr(failure, name) for name in WRITTEN[refused]}
-    assert made == WRITTEN[refused]
+    assert slots_of(failure) == (None, None, None, False)
+
+
+@pytest.mark.parametrize(
+    ("setter", "refused", "kept"),
+    [
+        ("_SET_CAUSE", "__cause__", (None, "kept", None, False)),
+        ("_SET_CONTEXT", "__context__", (None, None, "kept", True)),
+        ("_SET_SUPPRESS_CONTEXT", "__suppress_context__", (None, None, None, True)),
+    ],
+)
+def test_frameless_returns_when_a_fallback_write_fails(
+    setter: str,
+    refused: str,
+    kept: tuple[object, ...],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def failing(error: BaseException, value: object) -> None:
+        raise MemoryError("the call could not be made")
+
+    monkeypatch.setattr(helper_module, setter, failing)
+    failure = linked(refusing_the_write_of(refused, AttributeError))
+    before = slots_of(failure)
+
+    frameless(failure)
+
+    after = slots_of(failure)
+    expected = tuple(before[index] if slot == "kept" else slot for index, slot in enumerate(kept))
+    assert after == expected
 
 
 class Locked(Exception):
@@ -283,21 +316,33 @@ def test_an_error_with_no_links_loses_its_frames() -> None:
 # ---------------------------------------------------------------- nothing is built
 
 
-def peak_while(call: Callable[[BaseException], object], argument: BaseException) -> int:
+def peak_while(
+    call: Callable[[BaseException], object], argument: BaseException, *, drained: bool = False
+) -> int:
     """Bytes above the level at the start that `call(argument)` reached; 0 when it built nothing.
 
     The first call frees whatever it cuts, so the measured one frees nothing, and anything it
     builds is gone by the time it returns: the peak then stands above the current level. The peak
     is reset just before the call and read just after it (`get_traced_memory` reads before it
     builds its answer).
+
+    With `drained`, after the first call small tuples are built and kept alive until the free
+    lists are empty, so a call that needs a tuple has to build one instead of being handed one.
+    The garbage collector is off from before that build until after the reading.
     """
     tracing = tracemalloc.is_tracing()
     tracer = sys.gettrace()
+    collecting = gc.isenabled()
+    if drained:
+        gc.disable()
     if not tracing:
         tracemalloc.start()
     try:
         call(argument)
         sys.settrace(None)  # a coverage tracer records each line run, and that is not the call's
+        kept: list[list[tuple[int, ...]]] = []
+        if drained:
+            kept = [[tuple([i] * size) for i in range(6000)] for size in (1, 2, 3, 4)]
         tracemalloc.reset_peak()
         call(argument)
         current, peak = tracemalloc.get_traced_memory()
@@ -305,6 +350,9 @@ def peak_while(call: Callable[[BaseException], object], argument: BaseException)
         sys.settrace(tracer)
         if not tracing:
             tracemalloc.stop()
+        if drained and collecting:
+            gc.enable()
+    del kept
     return peak - current
 
 
@@ -318,7 +366,44 @@ def test_the_instrument_sees_an_allocation() -> None:
     assert peak_while(builds_a_list, tree(2)) > 0
 
 
-def test_the_helper_s_body_is_three_tries_of_attribute_writes_and_no_call() -> None:
+def _is_name(node: ast.AST | None, name: str) -> bool:
+    return isinstance(node, ast.Name) and node.id == name
+
+
+def _attribute_writes(statements: list[ast.stmt]) -> list[tuple[str, object]]:
+    """`failure.<name> = <constant>` for each statement, as `(name, constant)`."""
+    found: list[tuple[str, object]] = []
+    for each in statements:
+        assert isinstance(each, ast.Assign) and len(each.targets) == 1
+        (target,) = each.targets
+        assert isinstance(target, ast.Attribute) and _is_name(target.value, "failure")
+        found.append((target.attr, ast.literal_eval(each.value)))
+    return found
+
+
+def _setter_calls(statements: list[ast.stmt]) -> list[tuple[str, object]]:
+    """`_SET_X(failure, <constant>)` for each statement, as `(name, constant)`."""
+    found: list[tuple[str, object]] = []
+    for each in statements:
+        assert isinstance(each, ast.Expr) and isinstance(each.value, ast.Call)
+        call = each.value
+        assert isinstance(call.func, ast.Name) and not call.keywords and len(call.args) == 2
+        assert _is_name(call.args[0], "failure")
+        found.append((call.func.id, ast.literal_eval(call.args[1])))
+    return found
+
+
+def _handler_only_trying(guard: ast.Try) -> ast.Try:
+    """The one `except Exception` handler of `guard`, whose body is exactly one `try`."""
+    assert not guard.orelse and not guard.finalbody and len(guard.handlers) == 1
+    (handler,) = guard.handlers
+    assert _is_name(handler.type, "Exception") and handler.name is None
+    (inner,) = handler.body
+    assert isinstance(inner, ast.Try)
+    return inner
+
+
+def test_the_helper_s_body_is_one_call_and_two_tries_with_a_fallback_each() -> None:
     (function,) = ast.parse(textwrap.dedent(inspect.getsource(frameless))).body
     assert isinstance(function, ast.FunctionDef)
     statements = [
@@ -326,58 +411,64 @@ def test_the_helper_s_body_is_three_tries_of_attribute_writes_and_no_call() -> N
         for each in function.body
         if not (isinstance(each, ast.Expr) and isinstance(each.value, ast.Constant))
     ]
-    assert all(isinstance(each, ast.Try) for each in statements)
-    tries = [each for each in statements if isinstance(each, ast.Try)]
+    first, *rest = statements
+    assert isinstance(first, ast.Expr) and isinstance(first.value, ast.Call)
+    call = first.value
+    assert isinstance(call.func, ast.Attribute) and call.func.attr == "with_traceback"
+    assert _is_name(call.func.value, "BaseException") and not call.keywords
+    assert len(call.args) == 2 and _is_name(call.args[0], "failure")
+    assert isinstance(call.args[1], ast.Constant) and call.args[1].value is None
+    assert len(rest) == 2 and all(isinstance(each, ast.Try) for each in rest)
+    tries = [each for each in rest if isinstance(each, ast.Try)]
 
-    writes = [
-        [
-            (target.attr, ast.literal_eval(each.value))
-            for each in guard.body
-            if isinstance(each, ast.Assign)
-            for target in each.targets
-            if isinstance(target, ast.Attribute) and _is_failure(target.value)
-        ]
-        for guard in tries
-    ]
-    handlers = [
-        [
-            (
-                isinstance(handler.type, ast.Name) and handler.type.id,
-                [type(s) for s in handler.body],
-            )
-            for handler in guard.handlers
-        ]
-        for guard in tries
-    ]
-    anything_else = sorted(
-        {
-            type(node).__name__
-            for statement in statements
-            for node in ast.walk(statement)
-            if isinstance(node, (ast.Call, ast.List, ast.Tuple, ast.Dict, ast.Set, ast.Lambda))
-        }
-    )
+    inners = [_handler_only_trying(guard) for guard in tries]
 
-    assert writes == [
-        [("__traceback__", None)],
+    assert [_attribute_writes(guard.body) for guard in tries] == [
         [("__cause__", None)],
         [("__context__", None), ("__suppress_context__", False)],
     ]
-    assert [len(guard.body) for guard in tries] == [1, 1, 2]
-    assert handlers == [[("Exception", [ast.Pass])]] * 3
-    assert anything_else == []
-
-
-def _is_failure(node: ast.expr) -> bool:
-    return isinstance(node, ast.Name) and node.id == "failure"
+    assert [_setter_calls(inner.body) for inner in inners] == [
+        [("_SET_CAUSE", None)],
+        [("_SET_CONTEXT", None), ("_SET_SUPPRESS_CONTEXT", False)],
+    ]
+    for inner in inners:
+        assert not inner.orelse and not inner.finalbody and len(inner.handlers) == 1
+        (handler,) = inner.handlers
+        assert _is_name(handler.type, "Exception")
+        assert [type(each) for each in handler.body] == [ast.Pass]
+    outside = [
+        node
+        for statement in (first, *(each for guard in tries for each in guard.body))
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Call)
+    ]
+    assert outside == [call]
+    builders = sorted(
+        {
+            type(node).__name__
+            for node in ast.walk(function)
+            if isinstance(node, (ast.List, ast.Tuple, ast.Dict, ast.Set, ast.Lambda))
+        }
+    )
+    assert builders == []
 
 
 ALL_SHAPES = {**SHAPES, **GROUP_SHAPES, **CUT_SHAPES}
 
 
+def sets_the_cause_through_the_base_class(error: BaseException) -> None:
+    helper_module._SET_CAUSE(error, None)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_the_drained_instrument_sees_a_tuple_built_for_a_call() -> None:
+    assert (
+        peak_while(sets_the_cause_through_the_base_class, raised(MemoryError()), drained=True) > 0
+    )
+
+
 @pytest.mark.parametrize("shape", list(ALL_SHAPES))
 def test_frameless_allocates_nothing(shape: str) -> None:
-    assert peak_while(frameless, ALL_SHAPES[shape]()) == 0
+    assert peak_while(frameless, ALL_SHAPES[shape](), drained=True) == 0
 
 
 KEPT: list[object] = []

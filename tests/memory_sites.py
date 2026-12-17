@@ -24,8 +24,8 @@ import logging
 import sys
 from collections.abc import Callable, Generator, Iterator, Sequence
 from dataclasses import dataclass
-from types import FrameType
-from typing import Any, NoReturn, TypeVar
+from types import FrameType, TracebackType
+from typing import Any, NoReturn, TypeVar, cast
 
 from exceptiongroup import ExceptionGroup
 
@@ -80,6 +80,84 @@ def refusing_the_write_of(name: str, refusal: type[Exception]) -> type[MemoryErr
             super().__setattr__(attribute, value)
 
     return RefusingMemoryError
+
+
+SLOT_NAMES = ("__traceback__", "__cause__", "__context__", "__suppress_context__")
+
+
+def _slot(error: BaseException, name: str) -> object:
+    return BaseException.__dict__[name].__get__(error)
+
+
+def slots_of(error: BaseException) -> tuple[object, object, object, object]:
+    """The real traceback, cause, context and flag of `error`, each read through `BaseException`
+    itself: a class that answers for one of them with a property of its own is not asked."""
+    return (
+        _slot(error, "__traceback__"),
+        _slot(error, "__cause__"),
+        _slot(error, "__context__"),
+        _slot(error, "__suppress_context__"),
+    )
+
+
+def real_frames_of(error: BaseException) -> list[str]:
+    """The frames on the real traceback of `error`, outermost first (see `slots_of`)."""
+    found: list[str] = []
+    traceback = cast("TracebackType | None", slots_of(error)[0])
+    while traceback is not None:
+        found.append(function_of(traceback.tb_frame))
+        traceback = traceback.tb_next
+    return found
+
+
+def refusing_by_property(name: str) -> type[MemoryError]:
+    """A `MemoryError` class that carries `name` as a property with a getter that answers `None`
+    and no setter."""
+    return type("RefusingByProperty", (MemoryError,), {name: property(lambda self: None)})
+
+
+class RefusingEveryWrite(MemoryError):
+    """A `MemoryError` that refuses every attribute write and overrides `with_traceback`."""
+
+    def __setattr__(self, attribute: str, value: object) -> None:
+        raise AttributeError(attribute)
+
+    def with_traceback(self, tb: object, /) -> NoReturn:
+        raise RuntimeError("refused")
+
+
+@dataclass(frozen=True)
+class FrozenMemoryError(MemoryError):
+    """A `MemoryError` that is a frozen dataclass."""
+
+    note: str = ""
+
+
+def _refusing_kinds() -> dict[str, type[BaseException]]:
+    kinds: dict[str, type[BaseException]] = {}
+    for name in SLOT_NAMES:
+        for refusal in (AttributeError, TypeError, RuntimeError):
+            kinds[f"{name} by __setattr__, {refusal.__name__}"] = refusing_the_write_of(
+                name, refusal
+            )
+    for name in SLOT_NAMES:
+        kinds[f"{name} by a property"] = refusing_by_property(name)
+    kinds["every write"] = RefusingEveryWrite
+    kinds["a frozen dataclass"] = FrozenMemoryError
+    return kinds
+
+
+REFUSING_KINDS: dict[str, type[BaseException]] = _refusing_kinds()
+"""Eighteen failure classes: each slot refused by `__setattr__` with three errors, each slot
+refused by a property, a class that refuses every write, and a frozen dataclass."""
+
+SITE_KINDS: dict[str, type[BaseException]] = {
+    "traceback by __setattr__": refusing_the_write_of("__traceback__", AttributeError),
+    "traceback by a property": refusing_by_property("__traceback__"),
+    "every write": RefusingEveryWrite,
+    "a frozen dataclass": FrozenMemoryError,
+}
+"""The four classes the site rows use."""
 
 
 LINKED_GROUPS = ("group at context", "group at cause")
