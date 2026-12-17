@@ -4,13 +4,15 @@
 environment. After a release the maintainer dispatches the canary with `wheel-version` set to the
 version just uploaded, and the index can still serve the older wheel for a few minutes (it did
 after 0.8.0, and on 2026-12-17 after 0.9.1). The script reads the installed version after each
-install and, while it differs, waits and installs again for a bounded time. When patience runs
-out it still exits 0 with the stale wheel installed: the guard step reads that version and fails
-the leg, and the reporter then files nothing and prints one error. A leg that failed here instead
-would be filed as an issue.
+install and, while it differs, waits and installs again until a deadline, install time included.
+When patience runs out it still exits 0 with the stale wheel installed: the guard step reads that
+version and fails the leg, and the reporter then files nothing and prints one error. A leg that
+failed here instead would be filed as an issue, and one the job's timeout cancelled would record
+nothing at all.
 
-No test runs `uv`, sleeps or reaches a network: the installer, the version reader and the
-sleeper are passed in.
+No test runs `uv`, sleeps or reaches a network: the installer, the version reader, the sleeper
+and the clock are passed in. The default installer and reader are run against the test
+interpreter.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from typing import Protocol, cast
 import pytest
 
 from tests.script_loader import load_script_module
-from tests.test_ci_guardrails import jobs, run_blocks, steps
+from tests.test_ci_guardrails import JOB_TIMEOUT, jobs, run_blocks, steps
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CANARY = ROOT / ".github" / "workflows" / "canary.yml"
@@ -37,17 +39,25 @@ REQUIREMENTS = ("fastapi-better-auth-bridge[httpx,httpx2]", "pytest>=8", "trio>=
 INDEX = "https://pypi.org/simple/"
 OLD = "0.9.0"
 NEW = "0.9.1"
-MAX_WAIT_SECONDS = 600
-"""The job's own timeout is 25 minutes; the wait must leave the rest of the leg its time."""
+NEWER = "0.9.2"
+WORST_CASE_SECONDS = 13 * 60
+"""The deadline plus one install's timeout: the longest the step may take."""
+JOB_SLACK_SECONDS = 10 * 60
+"""What the rest of the leg (the harness start, the lane, the report) needs of the job's time."""
+TIMEOUT_CODE = 124
 
 Installer = Callable[[Sequence[str]], int]
 Reader = Callable[[str, str], "str | None"]
 Sleeper = Callable[[float], None]
+Clock = Callable[[], float]
 
 
 class InstallScript(Protocol):
-    ATTEMPTS: int
+    DEADLINE_SECONDS: int
     WAIT_SECONDS: int
+    INSTALL_TIMEOUT_SECONDS: int
+    READ_TIMEOUT_SECONDS: int
+    READ_VERSION: str
     VERSION: re.Pattern[str]
     DIST: str
 
@@ -58,15 +68,16 @@ class InstallScript(Protocol):
         installer: Installer,
         reader: Reader,
         sleeper: Sleeper,
+        clock: Clock,
     ) -> int: ...
 
     def install_command(
         self, python: str, dist: str, requirements: Sequence[str], *, afresh: bool
     ) -> list[str]: ...
 
-    def run_install(self, command: Sequence[str]) -> int: ...
+    def run_install(self, command: Sequence[str], timeout: float = ...) -> int: ...
 
-    def installed_version(self, python: str, dist: str) -> str | None: ...
+    def installed_version(self, python: str, dist: str, timeout: float = ...) -> str | None: ...
 
 
 @pytest.fixture(scope="module")
@@ -76,16 +87,31 @@ def script() -> InstallScript:
     return cast(InstallScript, load_script_module("install_published_wheel"))
 
 
-class Installs:
-    """An installer that records every command and answers with the next exit code."""
+class FakeClock:
+    """A clock only the fakes below move."""
 
-    def __init__(self, *codes: int) -> None:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class Installs:
+    """An installer that records every command, takes `took` seconds on the clock for each, and
+    answers with the next exit code, then with `after` for every call beyond the list."""
+
+    def __init__(self, clock: FakeClock, *codes: int, took: float = 0, after: int = 0) -> None:
+        self.clock = clock
         self.codes = list(codes)
+        self.took = took
+        self.after = after
         self.calls: list[list[str]] = []
 
     def __call__(self, command: Sequence[str]) -> int:
         self.calls.append(list(command))
-        return self.codes.pop(0) if self.codes else 0
+        self.clock.now += self.took
+        return self.codes.pop(0) if self.codes else self.after
 
 
 class Reads:
@@ -101,27 +127,44 @@ class Reads:
 
 
 class Sleeps:
-    def __init__(self) -> None:
+    """A sleeper that moves the clock and notes the moment each sleep ended."""
+
+    def __init__(self, clock: FakeClock) -> None:
+        self.clock = clock
         self.waits: list[float] = []
+        self.ends: list[float] = []
+        self.start = clock.now
 
     def __call__(self, seconds: float) -> None:
         self.waits.append(seconds)
+        self.clock.now += seconds
+        self.ends.append(self.clock.now - self.start)
 
 
-def argv(expect: str, *requirements: str) -> list[str]:
-    return [
-        "--python",
-        PYTHON,
-        "--expect-version",
-        expect,
-        *(requirements or REQUIREMENTS),
-    ]
+class Rig:
+    """The four fakes, wired to one clock."""
+
+    def __init__(
+        self, *versions: str | None, codes: tuple[int, ...] = (), took: float = 0, after: int = 0
+    ) -> None:
+        self.clock = FakeClock()
+        self.installs = Installs(self.clock, *codes, took=took, after=after)
+        self.reads = Reads(*versions)
+        self.sleeps = Sleeps(self.clock)
+
+    def run(self, script: InstallScript, expect: str, *requirements: str) -> int:
+        return script.main(
+            ["--python", PYTHON, "--expect-version", expect, *(requirements or REQUIREMENTS)],
+            installer=self.installs,
+            reader=self.reads,
+            sleeper=self.sleeps,
+            clock=self.clock,
+        )
 
 
-def run(
-    script: InstallScript, expect: str, installs: Installs, reads: Reads, sleeps: Sleeps
-) -> int:
-    return script.main(argv(expect), installer=installs, reader=reads, sleeper=sleeps)
+def full_waits(script: InstallScript) -> int:
+    """Sleeps in a run where no install takes time and the version never arrives."""
+    return script.DEADLINE_SECONDS // script.WAIT_SECONDS
 
 
 # --- the loop ----------------------------------------------------------------------------------
@@ -130,11 +173,11 @@ def run(
 def test_a_stale_index_is_waited_out_and_the_second_install_resolves_afresh(
     script: InstallScript, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    installs, reads, sleeps = Installs(), Reads(OLD, NEW), Sleeps()
+    rig = Rig(OLD, NEW)
 
-    assert run(script, NEW, installs, reads, sleeps) == 0
+    assert rig.run(script, NEW) == 0
 
-    first, second = installs.calls
+    first, second = rig.installs.calls
     assert first == [
         "uv",
         "pip",
@@ -161,8 +204,8 @@ def test_a_stale_index_is_waited_out_and_the_second_install_resolves_afresh(
         INDEX,
         *REQUIREMENTS,
     ]
-    assert sleeps.waits == [script.WAIT_SECONDS]
-    assert reads.asked == [(PYTHON, DIST), (PYTHON, DIST)]
+    assert rig.sleeps.waits == [script.WAIT_SECONDS]
+    assert rig.reads.asked == [(PYTHON, DIST), (PYTHON, DIST)]
     out = capsys.readouterr().out
     assert f"{DIST} {OLD} is installed" in out
     assert f"{DIST} {NEW}" in out
@@ -173,45 +216,80 @@ def test_a_stale_index_is_waited_out_and_the_second_install_resolves_afresh(
 def test_the_expected_version_at_the_first_install_waits_for_nothing(
     script: InstallScript, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    installs, reads, sleeps = Installs(), Reads(NEW), Sleeps()
+    rig = Rig(NEW)
 
-    assert run(script, NEW, installs, reads, sleeps) == 0
+    assert rig.run(script, NEW) == 0
 
-    assert len(installs.calls) == 1
-    assert "--upgrade-package" not in installs.calls[0]
-    assert sleeps.waits == []
+    assert len(rig.installs.calls) == 1
+    assert "--upgrade-package" not in rig.installs.calls[0]
+    assert rig.sleeps.waits == []
     out = capsys.readouterr().out
     assert NEW in out
     assert "attempt 1" in out
 
 
-def test_an_index_that_never_catches_up_ends_with_the_stale_wheel_installed_and_exit_zero(
-    script: InstallScript, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("never", [OLD, NEWER], ids=["older", "newer"])
+def test_an_index_that_never_serves_the_version_ends_with_that_wheel_installed_and_exit_zero(
+    script: InstallScript, capsys: pytest.CaptureFixture[str], never: str
 ) -> None:
-    """The guard step is the verdict, and the reporter files a leg that failed before it."""
-    installs, reads, sleeps = Installs(), Reads(OLD), Sleeps()
+    """The guard step is the verdict, and the reporter files a leg that failed before it. A newer
+    version is waited out like any other (the loop does no ordering); the guard refuses it."""
+    rig = Rig(never)
 
-    assert run(script, NEW, installs, reads, sleeps) == 0
+    assert rig.run(script, NEW) == 0
 
-    assert len(installs.calls) == script.ATTEMPTS
-    assert len(sleeps.waits) == script.ATTEMPTS - 1
-    assert all(wait == script.WAIT_SECONDS for wait in sleeps.waits)
-    assert installs.calls[0] == script.install_command(PYTHON, DIST, REQUIREMENTS, afresh=False)
+    waits = full_waits(script)
+    assert len(rig.sleeps.waits) == waits
+    assert len(rig.installs.calls) == waits + 1
+    assert all(wait == script.WAIT_SECONDS for wait in rig.sleeps.waits)
+    assert rig.installs.calls[0] == script.install_command(PYTHON, DIST, REQUIREMENTS, afresh=False)
     later = script.install_command(PYTHON, DIST, REQUIREMENTS, afresh=True)
-    assert installs.calls[1:] == [later] * (script.ATTEMPTS - 1)
+    assert rig.installs.calls[1:] == [later] * waits
     # The environment is never emptied: nothing in any command removes a package.
-    for command in installs.calls:
+    for command in rig.installs.calls:
         assert command[:3] == ["uv", "pip", "install"]
     warnings = [line for line in capsys.readouterr().out.splitlines() if "::warning::" in line]
     assert len(warnings) == 1
-    assert OLD in warnings[0]
+    assert never in warnings[0]
     assert NEW in warnings[0]
-    assert f"{(script.ATTEMPTS - 1) * script.WAIT_SECONDS} seconds" in warnings[0]
+    assert f"{script.DEADLINE_SECONDS} seconds" in warnings[0]
 
 
-def test_the_whole_wait_stays_well_inside_the_jobs_timeout(script: InstallScript) -> None:
-    assert script.ATTEMPTS >= 2
-    assert (script.ATTEMPTS - 1) * script.WAIT_SECONDS <= MAX_WAIT_SECONDS
+# --- the bound ---------------------------------------------------------------------------------
+
+
+def test_install_time_counts_against_the_deadline(script: InstallScript) -> None:
+    """Sleeping alone would allow twenty waits; with each install taking 100 seconds, the same
+    deadline allows fewer, and no sleep begins that would end after it."""
+    rig = Rig(OLD, took=100)
+
+    assert rig.run(script, NEW) == 0
+
+    assert len(rig.sleeps.waits) < full_waits(script)
+    assert len(rig.sleeps.waits) >= 1
+    assert all(end <= script.DEADLINE_SECONDS for end in rig.sleeps.ends)
+    assert len(rig.installs.calls) == len(rig.sleeps.waits) + 1
+
+
+def test_a_sleep_that_would_end_after_the_deadline_is_not_started(script: InstallScript) -> None:
+    rig = Rig(OLD, took=script.DEADLINE_SECONDS - script.WAIT_SECONDS + 1)
+
+    assert rig.run(script, NEW) == 0
+
+    assert rig.sleeps.waits == []
+    assert len(rig.installs.calls) == 1
+
+
+def test_the_worst_case_fits_the_jobs_timeout(script: InstallScript) -> None:
+    (minutes,) = JOB_TIMEOUT.findall(jobs(CANARY)["published-wheel"])
+    # The last attempt starts by the deadline and may run one install and one read.
+    worst = (
+        script.DEADLINE_SECONDS + script.INSTALL_TIMEOUT_SECONDS + script.READ_TIMEOUT_SECONDS
+    )
+
+    assert script.DEADLINE_SECONDS + script.INSTALL_TIMEOUT_SECONDS <= WORST_CASE_SECONDS
+    assert script.WAIT_SECONDS < script.DEADLINE_SECONDS
+    assert int(minutes) * 60 - worst >= JOB_SLACK_SECONDS
 
 
 # --- no expectation ----------------------------------------------------------------------------
@@ -222,19 +300,20 @@ def test_no_expectation_is_one_install_with_no_version_read_and_no_wait(
     script: InstallScript, spelling: list[str]
 ) -> None:
     """Every scheduled run: the inputs context is empty there."""
-    installs, reads, sleeps = Installs(), Reads(OLD), Sleeps()
+    rig = Rig(OLD)
 
     code = script.main(
         ["--python", PYTHON, *spelling, *REQUIREMENTS],
-        installer=installs,
-        reader=reads,
-        sleeper=sleeps,
+        installer=rig.installs,
+        reader=rig.reads,
+        sleeper=rig.sleeps,
+        clock=rig.clock,
     )
 
     assert code == 0
-    assert installs.calls == [script.install_command(PYTHON, DIST, REQUIREMENTS, afresh=False)]
-    assert reads.asked == []
-    assert sleeps.waits == []
+    assert rig.installs.calls == [script.install_command(PYTHON, DIST, REQUIREMENTS, afresh=False)]
+    assert rig.reads.asked == []
+    assert rig.sleeps.waits == []
 
 
 # --- refusals ----------------------------------------------------------------------------------
@@ -244,17 +323,17 @@ def test_no_expectation_is_one_install_with_no_version_read_and_no_wait(
 def test_an_implausible_expected_version_is_refused_before_any_install(
     script: InstallScript, expected: str
 ) -> None:
-    installs, reads, sleeps = Installs(), Reads(NEW), Sleeps()
+    rig = Rig(NEW)
 
     with pytest.raises(SystemExit) as exited:
-        run(script, expected, installs, reads, sleeps)
+        rig.run(script, expected)
 
     assert exited.value.code != 0
     assert str(exited.value.code).startswith("::error::")
     assert "--expect-version is not a plausible version" in str(exited.value.code)
-    assert installs.calls == []
-    assert reads.asked == []
-    assert sleeps.waits == []
+    assert rig.installs.calls == []
+    assert rig.reads.asked == []
+    assert rig.sleeps.waits == []
 
 
 def test_the_script_run_by_path_refuses_before_it_calls_uv(tmp_path: pathlib.Path) -> None:
@@ -277,12 +356,12 @@ def test_an_installed_version_that_is_not_plausible_is_never_printed_and_ends_th
     script: InstallScript, capsys: pytest.CaptureFixture[str], read: str | None
 ) -> None:
     """The metadata is the package's own text. The guard refuses it with its own error."""
-    installs, reads, sleeps = Installs(), Reads(read), Sleeps()
+    rig = Rig(read)
 
-    assert run(script, NEW, installs, reads, sleeps) == 0
+    assert rig.run(script, NEW) == 0
 
-    assert len(installs.calls) == 1
-    assert sleeps.waits == []
+    assert len(rig.installs.calls) == 1
+    assert rig.sleeps.waits == []
     out = capsys.readouterr()
     assert "forged" not in out.out + out.err
     assert [line for line in out.out.splitlines() if line.startswith("::warning::")] != []
@@ -291,17 +370,58 @@ def test_an_installed_version_that_is_not_plausible_is_never_printed_and_ends_th
 # --- a failed install --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("codes", [(2,), (0, 3)], ids=["first", "later"])
-def test_a_failed_install_is_the_steps_failure_with_its_own_exit_code(
-    script: InstallScript, codes: tuple[int, ...]
+@pytest.mark.parametrize("code", [2, TIMEOUT_CODE], ids=["failed", "timed-out"])
+def test_a_first_install_that_fails_is_the_steps_failure_with_its_own_exit_code(
+    script: InstallScript, capsys: pytest.CaptureFixture[str], code: int
 ) -> None:
-    installs, reads, sleeps = Installs(*codes), Reads(OLD), Sleeps()
+    """Nothing is installed yet, so there is no wheel for the guard to judge."""
+    rig = Rig(OLD, codes=(code,))
 
-    code = run(script, NEW, installs, reads, sleeps)
+    assert rig.run(script, NEW) == code
 
-    assert code == codes[-1]
-    assert len(installs.calls) == len(codes)
-    assert len(sleeps.waits) == len(codes) - 1
+    assert len(rig.installs.calls) == 1
+    assert rig.sleeps.waits == []
+    assert rig.reads.asked == []
+    err = capsys.readouterr().err
+    assert err.count("::error::") == 1
+    assert str(code) in err
+
+
+def test_a_later_install_that_fails_is_reported_and_the_wait_goes_on(
+    script: InstallScript, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The older wheel is still installed, so the guard must give the verdict, not this step."""
+    rig = Rig(OLD, OLD, NEW, codes=(0, 3, 0))
+
+    assert rig.run(script, NEW) == 0
+
+    assert len(rig.installs.calls) == 3
+    assert len(rig.sleeps.waits) == 2
+    out = capsys.readouterr()
+    assert "exit code 3" in out.out + out.err
+    assert "::error::" not in out.out + out.err
+
+
+def test_later_installs_that_keep_failing_end_at_the_deadline_with_exit_zero(
+    script: InstallScript, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rig = Rig(OLD, codes=(0,), after=TIMEOUT_CODE)
+
+    assert rig.run(script, NEW) == 0
+
+    waits = full_waits(script)
+    assert len(rig.installs.calls) == waits + 1
+    for command in rig.installs.calls:
+        assert command[:3] == ["uv", "pip", "install"]
+    out = capsys.readouterr()
+    assert out.out.count(f"exit code {TIMEOUT_CODE}") == waits, "every failed attempt prints its code"
+    assert "::error::" not in out.out + out.err
+    warnings = [line for line in out.out.splitlines() if line.startswith("::warning::")]
+    assert [line for line in warnings if "still installed after waiting" in line] != []
+    assert all(OLD in line or "exit code" in line for line in warnings)
+
+
+# --- the default installer and reader ----------------------------------------------------------
 
 
 def test_the_default_installer_returns_the_commands_exit_code(script: InstallScript) -> None:
@@ -309,7 +429,13 @@ def test_the_default_installer_returns_the_commands_exit_code(script: InstallScr
     assert script.run_install([sys.executable, "-c", "pass"]) == 0
 
 
-# --- the default version reader ----------------------------------------------------------------
+def test_the_default_installer_hands_back_the_timeout_code_for_a_command_that_outlives_it(
+    script: InstallScript, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = script.run_install([sys.executable, "-c", "import time; time.sleep(60)"], timeout=0.5)
+
+    assert code == TIMEOUT_CODE
+    assert "timed out" in capsys.readouterr().out
 
 
 def test_the_default_reader_reads_an_installed_version_through_that_interpreter(
@@ -324,6 +450,20 @@ def test_the_default_reader_answers_none_for_a_distribution_that_is_not_installe
     script: InstallScript,
 ) -> None:
     assert script.installed_version(sys.executable, "no-such-distribution-wp92") is None
+
+
+def test_the_default_reader_answers_none_when_its_command_outlives_the_timeout(
+    script: InstallScript, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(script, "READ_VERSION", "import time; time.sleep(60)")
+
+    assert script.installed_version(sys.executable, "pytest", timeout=0.5) is None
+
+
+def test_the_timeouts_are_set_in_seconds_and_the_install_has_the_longer(
+    script: InstallScript,
+) -> None:
+    assert 0 < script.READ_TIMEOUT_SECONDS < script.INSTALL_TIMEOUT_SECONDS
 
 
 # --- the guard's own pattern -------------------------------------------------------------------
