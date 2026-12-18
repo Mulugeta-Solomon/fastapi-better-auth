@@ -3,7 +3,9 @@
 Every function of this library scrubs its credential locals in a `finally`; a constructor's own
 frames cannot. So each of the ten places that builds an object from a credential, the stored
 row or the user (`tests/constructor_sites.py`) catches whatever the construction raised, clears
-its traceback outside the handler and raises the same object from its own frame.
+its traceback outside the handler through `BaseException` itself, and raises the same object from
+its own frame. An error whose own class takes over the writing of `__traceback__`, dropping the
+write or refusing it, leaves the same way (`TAKING_OVER_THE_TRACEBACK`).
 
 Each row here puts a stand-in in place of the real class in the building module. The stand-in
 takes the same arguments, keeps them and `HELD` in a frame local, and raises a `MemoryError`, a
@@ -54,6 +56,7 @@ from tests.constructor_sites import (
     HELD,
     SITE_CALLS,
     SITES,
+    TAKING_OVER_THE_TRACEBACK,
     Interrupted,
     PlantedMemoryError,
     PlantedValueError,
@@ -61,6 +64,7 @@ from tests.constructor_sites import (
 )
 from tests.emit_frames import Looking, traceback_frames, walked, watching
 from tests.fakes import resolver_of
+from tests.memory_sites import real_frames_of
 from tests.recursion_limit import collector_paused
 from tests.refusal_frames import (
     COOKIE_NAME,
@@ -469,6 +473,50 @@ def test_the_error_that_leaves_a_site_keeps_the_chain_it_carried(
         assert left.__suppress_context__ is planted.suppressed
 
 
+# ---------------------------------------------------------------- a class that takes over the write
+
+STAND_IN_FRAME = "constructor_sites.py:__init__"
+"""The stand-in constructor's frame, as `real_frames_of` names it."""
+
+
+@pytest.mark.parametrize("error", list(TAKING_OVER_THE_TRACEBACK))
+@pytest.mark.parametrize("site", list(SITE_CALLS))
+def test_an_error_whose_class_takes_over_its_traceback_leaves_without_the_constructors_frame(
+    site: str, error: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The traceback is cleared through `BaseException` itself, so the class can neither keep
+    the constructor's frame on it by dropping the write nor replace the error by refusing it."""
+    planting = Planting(TAKING_OVER_THE_TRACEBACK[error])
+    plant(monkeypatch, site, planting)
+
+    left = left_by_call(SITE_CALLS[site])
+
+    assert left is planting.only, f"{type(left).__name__} left, not the constructor's error"
+    assert STAND_IN_FRAME not in real_frames_of(left)
+
+
+class RefusingMemoryError(MemoryError):
+    """A `MemoryError` whose `__setattr__` refuses every write with an `AttributeError`."""
+
+    def __setattr__(self, attribute: str, value: object) -> None:
+        raise AttributeError(attribute)
+
+
+@pytest.mark.parametrize(
+    ("site", "entry"), [("S2", "cookie_verifier.py:extract"), ("S3", "remote_verifier.py:extract")]
+)
+def test_extract_lets_a_memory_error_that_refuses_writes_leave_as_itself(
+    site: str, entry: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    planting = Planting(RefusingMemoryError)
+    plant(monkeypatch, site, planting)
+
+    left = left_by_call(SITE_CALLS[site])
+
+    assert left is planting.only, f"{type(left).__name__} left, not the constructor's error"
+    assert real_frames_of(left)[-1] == entry
+
+
 # ---------------------------------------------------------------- the tripwire
 
 
@@ -539,7 +587,9 @@ def _problem(call: ast.Call, parents: Parents) -> str | None:
     if name is None:
         return "no handler of its try is `except BaseException as exc` that keeps `exc` in a name"
     if not _cleared_then_raised(guard, name, parents):
-        return f"`{name}.__traceback__ = None` and `raise {name}` do not follow its try"
+        return (
+            f"`BaseException.with_traceback({name}, None)` and `raise {name}` do not follow its try"
+        )
     if not _reset_in_finally(guard, name, parents):
         return f"no finally around it sets `{name} = None`"
     return None
@@ -578,19 +628,32 @@ def _is_none(node: ast.expr | None) -> bool:
     return isinstance(node, ast.Constant) and node.value is None
 
 
+def _clears_through_base_exception(statement: ast.stmt, name: str) -> bool:
+    """`BaseException.with_traceback(name, None)`: the slot is written whatever `name`'s class
+    defines, where an assignment, or the error's own `with_traceback`, goes through its class."""
+    if not (isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call)):
+        return False
+    call = statement.value
+    return (
+        isinstance(call.func, ast.Attribute)
+        and call.func.attr == "with_traceback"
+        and isinstance(call.func.value, ast.Name)
+        and call.func.value.id == "BaseException"
+        and not call.keywords
+        and len(call.args) == 2
+        and isinstance(call.args[0], ast.Name)
+        and call.args[0].id == name
+        and _is_none(call.args[1])
+    )
+
+
 def _cleared_then_raised(guard: ast.Try, name: str, parents: Parents) -> bool:
     following = _following(guard, parents)[:2]
     if len(following) < 2:
         return False
     clear, reraise = following
     return (
-        isinstance(clear, ast.Assign)
-        and len(clear.targets) == 1
-        and isinstance(clear.targets[0], ast.Attribute)
-        and clear.targets[0].attr == "__traceback__"
-        and isinstance(clear.targets[0].value, ast.Name)
-        and clear.targets[0].value.id == name
-        and _is_none(clear.value)
+        _clears_through_base_exception(clear, name)
         and isinstance(reraise, ast.Raise)
         and isinstance(reraise.exc, ast.Name)
         and reraise.exc.id == name
@@ -644,8 +707,8 @@ def src_constructions() -> list[Construction]:
 
 GUIDE = (
     "guard it as `parse_signed_value` does: a try whose handler is `except BaseException as exc:"
-    " failure = exc`, then `failure.__traceback__ = None` and `raise failure` straight after that"
-    " try, inside a finally that sets `failure = None`; then add it to `GUARDED` in"
+    " failure = exc`, then `BaseException.with_traceback(failure, None)` and `raise failure`"
+    " straight after that try, inside a finally that sets `failure = None`; then add it to `GUARDED` in"
     " tests/constructor_sites.py"
 )
 ALIAS_GUIDE = "import it under its own name so the tripwire can see where it is built"
@@ -684,7 +747,7 @@ GUARDED_SOURCE = (
     "        except BaseException as exc:\n"
     "            failure = exc\n"
     "        # a comment between the statements changes nothing\n"
-    "        failure.__traceback__ = None\n"
+    "        BaseException.with_traceback(failure, None)\n"
     "        raise failure\n"
     "    finally:\n"
     "        token = ''\n"
@@ -718,7 +781,29 @@ def test_the_tripwire_sees_a_new_site_and_an_unguarded_one() -> None:
     [
         (
             "no clear",
-            GUARDED_SOURCE.replace("        failure.__traceback__ = None\n", ""),
+            GUARDED_SOURCE.replace("        BaseException.with_traceback(failure, None)\n", ""),
+            "do not follow its try",
+        ),
+        (
+            "cleared by assignment",
+            GUARDED_SOURCE.replace(
+                "BaseException.with_traceback(failure, None)", "failure.__traceback__ = None"
+            ),
+            "do not follow its try",
+        ),
+        (
+            "cleared through the error's own with_traceback",
+            GUARDED_SOURCE.replace(
+                "BaseException.with_traceback(failure, None)", "failure.with_traceback(None)"
+            ),
+            "do not follow its try",
+        ),
+        (
+            "the traceback of another name cleared",
+            GUARDED_SOURCE.replace(
+                "BaseException.with_traceback(failure, None)",
+                "BaseException.with_traceback(exc, None)",
+            ),
             "do not follow its try",
         ),
         (

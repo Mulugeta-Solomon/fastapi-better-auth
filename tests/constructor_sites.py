@@ -71,6 +71,44 @@ class Interrupted(BaseException):
     the event loop nor pytest treats it as a signal (`KeyboardInterrupt`, `SystemExit` are)."""
 
 
+class DroppingTracebackBySetattr(Exception):
+    """An error whose `__setattr__` returns without writing anything."""
+
+    def __setattr__(self, attribute: str, value: object) -> None:
+        del attribute, value
+
+
+class DroppingTracebackByProperty(Exception):
+    """An error that carries `__traceback__` as a property whose getter answers `None` and whose
+    setter does nothing."""
+
+    __traceback__ = property(lambda self: None, lambda self, value: None)  # pyright: ignore[reportAssignmentType]
+
+
+class RefusingTracebackBySetattr(Exception):
+    """An error whose `__setattr__` refuses every write with an `AttributeError`."""
+
+    def __setattr__(self, attribute: str, value: object) -> None:
+        raise AttributeError(attribute)
+
+
+class InterruptedDroppingBySetattr(BaseException):
+    """An error that is no `Exception`, whose `__setattr__` returns without writing anything."""
+
+    def __setattr__(self, attribute: str, value: object) -> None:
+        del attribute, value
+
+
+TAKING_OVER_THE_TRACEBACK: dict[str, Callable[[], BaseException]] = {
+    "dropped by __setattr__": DroppingTracebackBySetattr,
+    "dropped by a property": DroppingTracebackByProperty,
+    "refused by __setattr__": RefusingTracebackBySetattr,
+    "no Exception, dropped by __setattr__": InterruptedDroppingBySetattr,
+}
+"""Four classes of error that take over the writing of `__traceback__`: three take a write
+without making it, one refuses it. Apart from `ERRORS`, so the rows that use it are their own."""
+
+
 class PlantedMemoryError(MemoryError):
     """A `MemoryError` a weak reference can be taken to: the built-in one cannot."""
 
