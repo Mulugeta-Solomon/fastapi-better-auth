@@ -340,6 +340,25 @@ def test_frameless_does_not_run_the_class_s_own_setter() -> None:
     assert slots_of(failure) == (None, None, None, False)
 
 
+def test_frameless_tests_the_type_and_not_what_the_instance_says_its_class_is() -> None:
+    written: list[str] = []
+
+    class ClaimingToBeMemoryError(MemoryError):
+        __class__ = property(lambda self: MemoryError)  # pyright: ignore[reportIncompatibleMethodOverride]
+
+        def __setattr__(self, attribute: str, value: object) -> None:
+            written.append(attribute)
+
+    failure = linked(ClaimingToBeMemoryError)
+    assert all(slot is not None for slot in slots_of(failure)[:3])
+    assert slots_of(failure)[3] is True
+
+    frameless(failure)
+
+    assert written == []
+    assert slots_of(failure) == (None, None, None, False)
+
+
 def test_frameless_returns_when_the_class_s_setter_would_raise_no_exception() -> None:
     class Interrupting(MemoryError):
         def __setattr__(self, attribute: str, value: object) -> None:
