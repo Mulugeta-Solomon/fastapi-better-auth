@@ -151,13 +151,67 @@ REFUSING_KINDS: dict[str, type[BaseException]] = _refusing_kinds()
 """Eighteen failure classes: each slot refused by `__setattr__` with three errors, each slot
 refused by a property, a class that refuses every write, and a frozen dataclass."""
 
+
+class DroppingBySetattr(MemoryError):
+    """A `MemoryError` whose `__setattr__` returns without writing anything."""
+
+    def __setattr__(self, attribute: str, value: object) -> None:
+        del attribute, value
+
+
+class DroppingByProperties(MemoryError):
+    """A `MemoryError` that carries the three link names as properties whose setters do nothing
+    and whose getters answer as if the links were cut."""
+
+    __cause__ = property(lambda self: None, lambda self, value: None)  # pyright: ignore[reportAssignmentType]
+    __context__ = property(lambda self: None, lambda self, value: None)  # pyright: ignore[reportAssignmentType]
+    __suppress_context__ = property(lambda self: False, lambda self, value: None)  # pyright: ignore[reportAssignmentType]
+
+
+class ShadowingByClassAttributes(MemoryError):
+    """A `MemoryError` that carries the three link names as plain class attributes: a write of
+    one lands in the instance `__dict__`, not in the slot."""
+
+    __cause__ = None
+    __context__ = None
+    __suppress_context__ = False
+
+
+class _DroppingMixin:
+    def __setattr__(self, attribute: str, value: object) -> None:
+        del attribute, value
+
+
+class DroppingByAMixin(_DroppingMixin, MemoryError):
+    """A `MemoryError` that gets a `__setattr__` that writes nothing from a mixin listed first."""
+
+
+DROPPING_KINDS: dict[str, type[BaseException]] = {
+    "links dropped by __setattr__": DroppingBySetattr,
+    "links dropped by properties": DroppingByProperties,
+    "links shadowed by class attributes": ShadowingByClassAttributes,
+    "links dropped by a mixin's __setattr__": DroppingByAMixin,
+}
+"""Four failure classes that take a write of a link without making it, and raise nothing: by
+`__setattr__`, by properties, by plain class attributes, and by a mixin's `__setattr__`."""
+
+
+class DeletingByItsOwnDelattr(MemoryError):
+    """A `MemoryError` that defines only `__delattr__`, and deletes as `BaseException` does. Its
+    link writes land, through the path CPython takes for a class with an attribute hook."""
+
+    def __delattr__(self, attribute: str) -> None:
+        super().__delattr__(attribute)
+
+
 SITE_KINDS: dict[str, type[BaseException]] = {
     "traceback by __setattr__": refusing_the_write_of("__traceback__", AttributeError),
     "traceback by a property": refusing_by_property("__traceback__"),
     "every write": RefusingEveryWrite,
     "a frozen dataclass": FrozenMemoryError,
+    "links dropped by __setattr__": DroppingBySetattr,
 }
-"""The four classes the site rows use."""
+"""The five classes the site rows use."""
 
 
 LINKED_GROUPS = ("group at context", "group at cause")
