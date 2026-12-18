@@ -257,10 +257,11 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   traceback and cuts both links before the error leaves; where you build one, do the same before
   the error leaves your code or reaches a reporter that captures frame locals: catch it and,
   outside the `except`, call `BaseException.with_traceback(error, None)`,
-  `BaseException.__dict__["__cause__"].__set__(error, None)` and
-  `BaseException.__dict__["__context__"].__set__(error, None)` (an assignment to any of the three
-  goes through the error's own class, which can refuse or ignore it), and raise the same object
-  again.
+  `BaseException.__dict__["__cause__"].__set__(error, None)`,
+  `BaseException.__dict__["__context__"].__set__(error, None)` and
+  `BaseException.__dict__["__suppress_context__"].__set__(error, False)` (an assignment to any of
+  these goes through the error's own class, which can refuse or ignore it; the last call sets back
+  a flag that cutting the cause sets), and raise the same object again.
 
 ## Deployment hazards this library cannot fix
 

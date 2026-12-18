@@ -27,16 +27,19 @@ when memory runs out. That error's traceback holds the constructor's frames, whi
 value you passed it, the token included; an error linked to it as its `__cause__` or
 `__context__` has a traceback of its own that can lead to the same frames. The shipped stores
 clear the traceback and cut both links before the error leaves. In a store of your own, catch the
-error and, outside the `except`, make these three calls, then raise it again:
+error and, outside the `except`, make these four calls, then raise it again:
 
 ```text
 BaseException.with_traceback(error, None)
 BaseException.__dict__["__cause__"].__set__(error, None)
 BaseException.__dict__["__context__"].__set__(error, None)
+BaseException.__dict__["__suppress_context__"].__set__(error, False)
 ```
 
-An assignment to any of the three goes through the error's own class, which can refuse or ignore
-it; these calls do not. `SECURITY.md` lists this beside the other frames that are yours to scrub.
+An assignment to any of these goes through the error's own class, which can refuse or ignore it;
+these calls do not. The fourth sets back a flag that cutting the cause sets, so that an error your
+caller was handling still shows as the context. `SECURITY.md` lists this beside the other frames
+that are yours to scrub.
 
 ## The shipped stores
 
