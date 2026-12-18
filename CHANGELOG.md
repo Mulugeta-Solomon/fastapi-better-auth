@@ -16,10 +16,11 @@ notes". The full release notes for each version are on the
   `__suppress_context__` could leave an entry point still linked to an error from beneath it.**
   0.9.1 clears those three by assigning them, and an assignment goes through the error's class.
   A subclass of `MemoryError` that takes the assignment without making it kept its links, and
-  with them the linked error, its text and its frames. The library now assigns them only to an
-  instance of `MemoryError` itself. For an instance of any subclass the three are written through
-  `BaseException` itself, and no code of the subclass is run. No class that does this is known.
-  A `MemoryError` itself is handled exactly as in 0.9.1.
+  with them the linked error, its text and its frames. The library now assigns them directly only
+  to an instance of `MemoryError` itself. For an instance of any subclass the three are written
+  through `BaseException` itself, which runs no code of the subclass; a link is assigned, as 0.9.1
+  assigned it, only if the call that writes it through `BaseException` cannot be made. No class
+  that does this is known. A `MemoryError` itself is handled exactly as in 0.9.1.
 - **An error raised inside the constructor of an object built from a credential could keep the
   constructor's frames, if its own class took over the writing of `__traceback__`.** 0.9.1 drops
   those frames by assigning `__traceback__`, and an assignment goes through the error's class. A
@@ -28,6 +29,7 @@ notes". The full release notes for each version are on the
   error and those frames held by the refusal's own frame. Each of these places now clears the
   traceback through `BaseException` itself, which a class can neither refuse nor ignore: the
   constructor's own error leaves, and its own traceback no longer holds the constructor's frames.
+  `docs/stores.md` and `SECURITY.md` now give the same call to the author of a store or transport.
   No class that does this is known.
 
 ### Project

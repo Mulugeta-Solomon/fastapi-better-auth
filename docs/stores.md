@@ -25,8 +25,10 @@ called. [Mode A](mode-a-cookie.md#quickstart) has a complete in-memory store.
 Either record raises `ValueError` for a moment that is not aware, and any constructor can fail
 when memory runs out. That error carries the constructor's frames, which hold every value you
 passed it, the token included. The shipped stores take them off before the error leaves; in a
-store of your own, catch the error, set its `__traceback__` to `None` outside the `except`, and
-raise it again. `SECURITY.md` lists this beside the other frames that are yours to scrub.
+store of your own, catch the error, clear its traceback with
+`BaseException.with_traceback(error, None)` outside the `except` (an assignment to `__traceback__`
+goes through the error's own class, which can refuse or ignore it), and raise it again.
+`SECURITY.md` lists this beside the other frames that are yours to scrub.
 
 ## The shipped stores
 

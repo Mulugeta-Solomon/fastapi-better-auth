@@ -254,8 +254,10 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   the constructor's frames, which hold every value you passed: the token, the row, the user, the
   upstream answer. Where the library builds a record itself, it takes those frames off the error;
   where you build one, do the same before the error leaves your code or reaches a reporter that
-  captures frame locals: catch it, set its `__traceback__` to `None` outside the `except`, and
-  raise the same object again.
+  captures frame locals: catch it, clear its traceback with
+  `BaseException.with_traceback(error, None)` outside the `except` (an assignment to
+  `__traceback__` goes through the error's own class, which can refuse or ignore it), and raise
+  the same object again.
 
 ## Deployment hazards this library cannot fix
 
