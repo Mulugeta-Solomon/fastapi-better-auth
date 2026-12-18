@@ -2,12 +2,14 @@
 
 A constructor's own frames cannot scrub themselves: a dataclass's generated `__init__`, a
 `__post_init__`, pydantic's `BaseModel.__init__`. Each building site therefore catches whatever
-the construction raised, clears that error's traceback and cuts its cause and context
-(`frameless`), and raises the same object from its own frame, whose locals its `finally` already
-drops. The suites that prove it share this module:
+the construction raised and, outside the handler and from its own frame, makes four calls into
+`BaseException`: they clear that error's traceback, cut its cause and context, and set its
+`__suppress_context__` false. Then it raises the same object, and its `finally` drops it. The
+suites that prove it share this module:
 
-* `GUARDED` names every site, by file, function and the class it builds; the tripwire in
-  `test_constructor_frames.py` compares it with what `src/` actually builds.
+* `PLACES` names every site, by file, function and the class it builds, under the row's name;
+  `GUARDED` is the set of them, which the tripwire in `test_constructor_frames.py` compares with
+  what `src/` actually builds.
 * `Planting` is the stand-in: a class put in place of the real one in the building module, which
   takes the same arguments, keeps them (and `HELD`) in a frame local, and raises an error a row
   chose, from its own frame or from one beneath it linked to an earlier error
@@ -50,22 +52,24 @@ HELD = "stand-in-held-credential-0f3c9a7e5b"
 """What every stand-in keeps in its own frame, beside the arguments it was handed: found anywhere
 on an error, it means the constructor's frame is still there."""
 
-GUARDED: frozenset[tuple[str, str, str]] = frozenset(
-    {
-        ("cookie_parsing.py", "parse_signed_value", "ParsedCookie"),
-        ("cookie_verifier.py", "extract", "CookieCredential"),
-        ("remote_verifier.py", "extract", "RemoteCredential"),
-        ("sqlalchemy_core.py", "session_from", "StoredSession"),
-        ("sqlalchemy_core.py", "user_from", "StoredUser"),
-        ("session_document.py", "parse_session_document", "StoredSession"),
-        ("session_document.py", "parse_stored_user", "StoredUser"),
-        ("cookie_verifier.py", "_session", "Session"),
-        ("remote_verifier.py", "_build_session", "Session"),
-        ("jwt_verifier.py", "_session", "Session"),
-    }
-)
+PLACES: dict[str, tuple[str, str, str]] = {
+    "S1": ("cookie_parsing.py", "parse_signed_value", "ParsedCookie"),
+    "S2": ("cookie_verifier.py", "extract", "CookieCredential"),
+    "S3": ("remote_verifier.py", "extract", "RemoteCredential"),
+    "S4": ("sqlalchemy_core.py", "session_from", "StoredSession"),
+    "S5": ("sqlalchemy_core.py", "user_from", "StoredUser"),
+    "S6": ("session_document.py", "parse_session_document", "StoredSession"),
+    "S7": ("session_document.py", "parse_stored_user", "StoredUser"),
+    "S8": ("cookie_verifier.py", "_session", "Session"),
+    "S9": ("remote_verifier.py", "_build_session", "Session"),
+    "S10": ("jwt_verifier.py", "_session", "Session"),
+}
+"""Each site by file, function and the class it builds, under the name its rows use."""
+
+GUARDED: frozenset[tuple[str, str, str]] = frozenset(PLACES.values())
 """Every place `src/` builds one of `BUILT`, guarded as `parse_signed_value` is: the traceback
-cleared and the links cut with `frameless` before the same object is raised again."""
+cleared and the links cut by four calls into `BaseException` from the site's own frame, before
+the same object is raised again."""
 
 BUILT = frozenset(name for _, _, name in GUARDED)
 

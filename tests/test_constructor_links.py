@@ -1,29 +1,31 @@
 """An error linked beneath a constructor leaves each building site with its links cut.
 
 Each of the ten building sites (`tests/constructor_sites.py`) catches whatever the construction
-raised and, outside the handler, calls `frameless` on it before it raises the same object again.
-That clears the error's traceback and cuts its cause and context. An error raised beneath the
-constructor and linked to the one that leaves has a traceback of its own, and the frames on it
-lead back through `f_back` to the constructor's frame and what it was handed. These rows raise
-the row's error from a function beneath the stand-in (`raised_beneath`), while an earlier error
-raised there is handled or `from` it, and read every slot through `BaseException`
-(`slots_of`, `real_frames_of`):
+raised and, outside the handler, makes four calls into `BaseException` from its own frame before
+it raises the same object again. They clear the error's traceback, cut its cause and context,
+and set its `__suppress_context__` false. An error raised beneath the constructor and linked to
+the one that leaves has a traceback of its own, and the frames on it lead back through `f_back`
+to the constructor's frame and what it was handed. These rows raise the row's error from a
+function beneath the stand-in (`raised_beneath`), while an earlier error raised there is handled
+or `from` it, and read every slot through `BaseException` (`slots_of`, `real_frames_of`):
 
 * the stand-in's frame is freed while the error that left is still held, with the collector
   paused so only reference counts free anything; the same holds for the real `StoredSession`
   built by the real `session_from`, under a time zone whose `utcoffset` raises beneath it;
-* an error whose class hides its links, or a setter call of the helper that cannot be made,
-  still leaves with its links cut;
+* an error whose class hides its links still leaves with its links cut;
 * when the caller is itself handling an error, Python links that error as the context at the
   site's `raise`, and its own traceback is left as it was;
-* the three calls `docs/stores.md` and `SECURITY.md` give a store's author, run as printed, cut
-  an error of a hiding class loose from a real `StoredSession`'s frames.
+* the four calls `docs/stores.md` and `SECURITY.md` give a store's author are the four a site
+  makes, and, run as printed, cut an error of a hiding class loose from a real `StoredSession`'s
+  frames.
 """
 
 from __future__ import annotations
 
+import ast
 import inspect
 import pathlib
+import re
 import weakref
 from collections.abc import Callable
 from datetime import datetime, timedelta, tzinfo
@@ -31,13 +33,14 @@ from typing import Any, NoReturn
 
 import pytest
 
-import fastapi_better_auth._internal.frameless as helper_module
 from fastapi_better_auth import StoredSession
 from fastapi_better_auth._internal.stores import sqlalchemy_core
 from tests.constructor_sites import (
     HIDING_LINKS,
     LINKED_BENEATH,
+    PLACES,
     SITE_CALLS,
+    SITES,
     Interrupted,
     PlantedValueError,
     Planting,
@@ -46,8 +49,7 @@ from tests.constructor_sites import (
 from tests.memory_sites import real_frames_of, slots_of
 from tests.recursion_limit import collector_paused
 from tests.refusal_frames import TOKEN
-from tests.test_constructor_frames import ERRORS, left_by_call, plant
-from tests.test_frameless import SETTERS, a_call_that_cannot_be_made
+from tests.test_constructor_frames import ERRORS, guard_in, left_by_call, plant
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -226,43 +228,57 @@ def test_an_error_whose_class_hides_its_links_leaves_with_them_cut(
         assert planting.kept[0]() is None, "a link of the error keeps the constructor's frame"
 
 
-# ---------------------------------------------------------------- the helper's own work fails
-
-
-@pytest.mark.parametrize("setter", SETTERS)
-@pytest.mark.parametrize("link", LINKED_BENEATH)
-@pytest.mark.parametrize("site", list(SITE_CALLS))
-def test_a_setter_call_that_cannot_be_made_still_leaves_the_links_cut(
-    site: str, link: str, setter: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The helper assigns the links of a plain class when a setter's call cannot be built: the
-    same object leaves, cut loose, and nothing leaves in its place."""
-    monkeypatch.setattr(helper_module, setter, a_call_that_cannot_be_made)
-    planting = Planting(plain_error, beneath=link)
-    plant(monkeypatch, site, planting)
-
-    with collector_paused():
-        left = left_by_call(SITE_CALLS[site])
-
-        assert left is planting.only, f"{type(left).__name__} left, not the constructor's error"
-        assert slots_of(left)[1:] == CUT
-        assert planting.kept[0]() is None, "a link of the error keeps the constructor's frame"
-
-
 # ---------------------------------------------------------------- the documents' recipe
 
 RECIPE = (
     "BaseException.with_traceback(error, None)",
     'BaseException.__dict__["__cause__"].__set__(error, None)',
     'BaseException.__dict__["__context__"].__set__(error, None)',
+    'BaseException.__dict__["__suppress_context__"].__set__(error, False)',
 )
-"""The three calls `docs/stores.md` and `SECURITY.md` give the author of a store or transport."""
+"""The four calls `docs/stores.md` and `SECURITY.md` give the author of a store or transport."""
 
-DOCUMENTS = ("docs/stores.md", "SECURITY.md")
+READ_FROM = "S1"
+"""The site whose four statements the recipe is compared with."""
+
+STORES_PAGE = "docs/stores.md"
+LEAD_IN = "make these four calls"
+"""The words on `STORES_PAGE` that the fenced block of the four calls follows."""
+SECURITY_PAGE = "SECURITY.md"
+
+
+def the_four_a_site_makes(site: str) -> list[str]:
+    """The four statements after the site's try, as written in its file, with `error` for the
+    name the site keeps the error in. Found as the tripwire finds the guard."""
+    _, function, built = PLACES[site]
+    source = inspect.getsource(SITES[site].module)
+    guard = guard_in(source, function, built)
+    written = [ast.get_source_segment(source, statement) or "" for statement in guard.following]
+    return [re.sub(rf"\b{guard.name}\b", "error", each) for each in written[: len(RECIPE)]]
+
+
+def fenced_after(text: str, lead_in: str) -> list[str]:
+    """The lines inside the first fenced block that follows `lead_in` in `text`."""
+    at = text.find(lead_in)
+    assert at >= 0, f"the page lacks {lead_in!r}"
+    lines = text[at:].splitlines()
+    fences = [index for index, line in enumerate(lines) if line.startswith("```")]
+    assert len(fences) >= 2, f"no fenced block follows {lead_in!r}"
+    return lines[fences[0] + 1 : fences[1]]
+
+
+def test_the_four_calls_the_documents_give_are_the_four_a_site_makes() -> None:
+    assert the_four_a_site_makes(READ_FROM) == list(RECIPE)
+
+    stores = (ROOT / STORES_PAGE).read_text(encoding="utf-8")
+    assert fenced_after(stores, LEAD_IN) == list(RECIPE)
+
+    security = " ".join((ROOT / SECURITY_PAGE).read_text(encoding="utf-8").split())
+    assert [call for call in RECIPE if call not in security] == [], f"{SECURITY_PAGE} lacks a call"
 
 
 def a_store_of_your_own(**fields: Any) -> StoredSession:
-    """A store's own construction, guarded with the three calls as the documents print them."""
+    """A store's own construction, guarded with the four calls as the documents print them."""
     error: BaseException | None = None
     try:
         try:
@@ -272,6 +288,7 @@ def a_store_of_your_own(**fields: Any) -> StoredSession:
         BaseException.with_traceback(error, None)
         BaseException.__dict__["__cause__"].__set__(error, None)
         BaseException.__dict__["__context__"].__set__(error, None)
+        BaseException.__dict__["__suppress_context__"].__set__(error, False)
         raise error
     finally:
         fields = {}
@@ -306,17 +323,14 @@ def left_by_a_store_of_your_own(
 
 @pytest.mark.parametrize("link", LINKED_BENEATH)
 @pytest.mark.parametrize("kind", list(HIDING_LINKS))
-def test_the_three_calls_the_documents_give_cut_an_error_of_a_hiding_class_loose(
+def test_the_four_calls_the_documents_give_cut_an_error_of_a_hiding_class_loose(
     kind: str, link: str
 ) -> None:
     source = inspect.getsource(a_store_of_your_own)
     assert [call for call in RECIPE if call not in source] == [], "the store is not the recipe"
-    for document in DOCUMENTS:
-        text = (ROOT / document).read_text(encoding="utf-8")
-        assert [call for call in RECIPE if call not in text] == [], f"{document} lacks a call"
 
     with collector_paused():
         left, canary = left_by_a_store_of_your_own(HIDING_LINKS[kind], link)
 
-        assert slots_of(left)[1:3] == (None, None)
+        assert slots_of(left)[1:] == CUT
         assert canary() is None, "a link of the error keeps the fields the constructor was handed"

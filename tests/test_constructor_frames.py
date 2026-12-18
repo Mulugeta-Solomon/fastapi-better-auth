@@ -2,12 +2,13 @@
 
 Every function of this library scrubs its credential locals in a `finally`; a constructor's own
 frames cannot. So each of the ten places that builds an object from a credential, the stored
-row or the user (`tests/constructor_sites.py`) catches whatever the construction raised, outside
-the handler clears its traceback and cuts its cause and context with `frameless`, and raises the
-same object from its own frame. An error whose own class takes over the writing of
-`__traceback__`, dropping the write or refusing it, leaves the same way
-(`TAKING_OVER_THE_TRACEBACK`). An error linked beneath the constructor is
-`test_constructor_links.py`'s.
+row or the user (`tests/constructor_sites.py`) catches whatever the construction raised and,
+outside the handler, clears its traceback and cuts its cause and context with four calls into
+`BaseException` made from its own frame, then raises the same object. An error whose own class
+takes over the writing of `__traceback__`, dropping the write or refusing it, leaves the same
+way (`TAKING_OVER_THE_TRACEBACK`). An error linked beneath the constructor is
+`test_constructor_links.py`'s; what happens between a site's handler and its `raise` is
+`test_constructor_cut.py`'s.
 
 Each row here puts a stand-in in place of the real class in the building module. The stand-in
 takes the same arguments, keeps them and `HELD` in a frame local, and raises a `MemoryError`, a
@@ -23,7 +24,8 @@ takes the same arguments, keeps them and `HELD` in a frame local, and raises a `
 * called directly, the stand-in's frame is gone while the error is still held, and once the
   error is dropped nothing keeps it alive: no frame of the site holds it in a cycle.
 
-The tripwire at the end walks `src/` for every construction of these classes.
+The tripwire at the end walks `src/` for every construction of these classes and judges the
+shape of the guard around each.
 """
 
 from __future__ import annotations
@@ -518,7 +520,7 @@ FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 def constructions(tree: ast.Module, file: str) -> Iterator[Construction]:
     """Every call that builds one of `BUILT`, with the function it is in and what its guard lacks,
-    or, when the guard is whole, what is wrong with how the file binds `frameless`."""
+    or, when the guard is whole, what is wrong with how the file binds `BaseException`."""
     parents: Parents = {
         child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
     }
@@ -570,14 +572,14 @@ def _problem(call: ast.Call, parents: Parents) -> str | None:
     if name is None:
         return "no handler of its try is `except BaseException as exc` that keeps `exc` in a name"
     if not _cut_then_raised(guard, name, parents):
-        return f"`{CUT}({name})` and `raise {name}` do not follow its try"
+        return f"the four `{BUILTIN}` calls on `{name}` and `raise {name}` do not follow its try"
     if not _reset_in_finally(guard, name, parents):
         return f"no finally around it sets `{name} = None`"
     return None
 
 
-def _kept_name(guard: ast.Try) -> str | None:
-    """`failure`, for `except BaseException as exc:` whose body is `failure = exc`."""
+def _kept(guard: ast.Try) -> ast.Assign | None:
+    """`failure = exc`, in a handler of the guard that is `except BaseException as exc:`."""
     for handler in guard.handlers:
         if not (isinstance(handler.type, ast.Name) and handler.type.id == "BaseException"):
             continue
@@ -590,8 +592,14 @@ def _kept_name(guard: ast.Try) -> str | None:
                 and isinstance(statement.value, ast.Name)
                 and statement.value.id == handler.name
             ):
-                return statement.targets[0].id
+                return statement
     return None
+
+
+def _kept_name(guard: ast.Try) -> str | None:
+    """`failure`, for `except BaseException as exc:` whose body is `failure = exc`."""
+    kept = _kept(guard)
+    return None if kept is None else cast("ast.Name", kept.targets[0]).id
 
 
 def _following(node: ast.AST, parents: Parents) -> list[ast.stmt]:
@@ -609,34 +617,33 @@ def _is_none(node: ast.expr | None) -> bool:
     return isinstance(node, ast.Constant) and node.value is None
 
 
-CUT = "frameless"
-"""The helper every guarded site calls, and the one name the tripwire reads it by."""
+CUT_CALLS = (
+    "BaseException.with_traceback({name}, None)",
+    'BaseException.__dict__["__cause__"].__set__({name}, None)',
+    'BaseException.__dict__["__context__"].__set__({name}, None)',
+    'BaseException.__dict__["__suppress_context__"].__set__({name}, False)',
+)
+"""The four statements a guarded site makes on the name it kept the error in, in this order: the
+traceback cleared, the cause and the context cut, and the flag the cause's setter sets made false
+again."""
+
+BUILTIN = "BaseException"
 
 
-def _cuts_loose(statement: ast.stmt, name: str) -> bool:
-    """`frameless(name)`: a bare name, one positional argument, no keyword. The helper clears the
-    traceback and writes the three links through `BaseException`, which an assignment, or the
-    error's own `with_traceback`, would leave to the error's class."""
-    if not (isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call)):
-        return False
-    call = statement.value
-    return (
-        isinstance(call.func, ast.Name)
-        and call.func.id == CUT
-        and not call.keywords
-        and len(call.args) == 1
-        and isinstance(call.args[0], ast.Name)
-        and call.args[0].id == name
-    )
+def is_cut_call(statement: ast.stmt, index: int, name: str) -> bool:
+    """Whether `statement` is the `index`th of `CUT_CALLS` on `name`, as a tree: quoting, spacing
+    and comments aside, nothing differs."""
+    expected = ast.parse(CUT_CALLS[index].format(name=name)).body[0]
+    return ast.dump(statement) == ast.dump(expected)
 
 
 def _cut_then_raised(guard: ast.Try, name: str, parents: Parents) -> bool:
-    following = _following(guard, parents)[:2]
-    if len(following) < 2:
+    following = _following(guard, parents)[: len(CUT_CALLS) + 1]
+    if len(following) <= len(CUT_CALLS):
         return False
-    cut, reraise = following
+    *cuts, reraise = following
     return (
-        _cuts_loose(cut, name)
+        all(is_cut_call(cut, index, name) for index, cut in enumerate(cuts))
         and isinstance(reraise, ast.Raise)
         and isinstance(reraise.exc, ast.Name)
         and reraise.exc.id == name
@@ -668,30 +675,33 @@ def _binds(node: ast.AST, name: str) -> list[ast.AST]:
         return [node] if node.rest == name else []
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         return [alias for alias in node.names if _bound_name(alias, node) == name]
+    if type(node).__name__ in TYPE_PARAMETERS:
+        return [node] if getattr(node, "name", None) == name else []
     return []
 
 
-def _imports_the_helper(node: ast.AST) -> bool:
-    """`from <...>frameless import frameless`, under its own name."""
-    return (
-        isinstance(node, ast.ImportFrom)
-        and node.module is not None
-        and node.module.rsplit(".", 1)[-1] == CUT
-        and any(alias.name == CUT and alias.asname in (None, CUT) for alias in node.names)
-    )
+TYPE_PARAMETERS = frozenset({"TypeVar", "ParamSpec", "TypeVarTuple"})
+"""The nodes of a type parameter list (Python 3.12 on), each of which binds its `name`."""
+
+BINDING = f"the file must bind `{BUILTIN}` nowhere and have no star import"
+
+
+def _star_imports(tree: ast.Module) -> list[ast.ImportFrom]:
+    return [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and any(alias.name == "*" for alias in node.names)
+    ]
 
 
 def _binding_problem(tree: ast.Module) -> str | None:
-    """`None` when one import of the `frameless` module binds `frameless` under its own name and
-    nothing else in the file binds that name; otherwise what is wrong."""
-    bindings = [found for node in ast.walk(tree) for found in _binds(node, CUT)]
-    imports = [node for node in ast.walk(tree) if _imports_the_helper(node)]
-    if len(bindings) == 1 and len(imports) == 1:
+    """`None` when nothing in the file binds `BaseException`, at module level or in any function,
+    and it has no star import; otherwise what is wrong."""
+    bindings = [found for node in ast.walk(tree) for found in _binds(node, BUILTIN)]
+    stars = _star_imports(tree)
+    if not bindings and not stars:
         return None
-    return (
-        f"`{CUT}` is bound {len(bindings)} times, by {len(imports)} import of it from the"
-        f" `{CUT}` module under its own name: it must be bound by that one import and nothing else"
-    )
+    return f"{BINDING}: it binds it {len(bindings)} times and has {len(stars)} star imports"
 
 
 def _sets_none(statement: ast.stmt, name: str) -> bool:
@@ -717,6 +727,49 @@ def _reset_in_finally(guard: ast.Try, name: str, parents: Parents) -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class Guard:
+    """One site's guard, as the tripwire finds it in the source of the site's file."""
+
+    first_line: int
+    """The line the function's code object starts on: its first decorator, or its `def`."""
+    kept: ast.Assign
+    """The handler's `failure = exc`."""
+    name: str
+    """The name the handler keeps the error in."""
+    following: tuple[ast.stmt, ...]
+    """The statements after the try, in the list that holds it."""
+    statements: tuple[ast.stmt, ...]
+    """Every statement in the function, wherever it is."""
+
+
+def guard_in(source: str, function: str, built: str) -> Guard:
+    """The guard around the one call in `function` that builds `built`."""
+    tree = ast.parse(source)
+    parents: Parents = {
+        child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+    }
+    for call in (node for node in ast.walk(tree) if isinstance(node, ast.Call)):
+        if _called(call) != built or _function_of(call, parents) != function:
+            continue
+        guard = _guard_of(call, parents)
+        assert guard is not None, f"{function} builds {built} outside a try"
+        kept = _kept(guard)
+        assert kept is not None, f"no handler around {built} in {function} keeps the error"
+        owner: ast.AST | None = parents.get(guard)
+        while owner is not None and not isinstance(owner, FUNCTIONS):
+            owner = parents.get(owner)
+        assert isinstance(owner, FUNCTIONS)
+        return Guard(
+            first_line=min([owner.lineno, *(each.lineno for each in owner.decorator_list)]),
+            kept=kept,
+            name=cast("ast.Name", kept.targets[0]).id,
+            following=tuple(_following(guard, parents)),
+            statements=tuple(node for node in ast.walk(owner) if isinstance(node, ast.stmt)),
+        )
+    raise AssertionError(f"{function} builds no {built}")
+
+
 def aliased_imports(tree: ast.Module, file: str) -> Iterator[str]:
     """Each import that binds a name in `BUILT` under another name: the tripwire reads the name a
     call is made by, so an alias would hide the place that builds it."""
@@ -740,9 +793,10 @@ def src_constructions() -> list[Construction]:
 
 GUIDE = (
     "guard it as `parse_signed_value` does: a try whose handler is `except BaseException as exc:"
-    " failure = exc`, then `frameless(failure)` and `raise failure` straight after that try,"
-    " inside a finally that sets `failure = None`, with `frameless` imported from the `frameless`"
-    " module under its own name and bound by nothing else in the file; then add it to `GUARDED`"
+    " failure = exc`, then straight after that try the four calls "
+    + ", ".join(f"`{call.format(name='failure')}`" for call in CUT_CALLS)
+    + ", in that order, and `raise failure`, inside a finally that sets `failure = None`, in a"
+    " file that binds `BaseException` nowhere and has no star import; then add it to `PLACES`"
     " in tests/constructor_sites.py"
 )
 ALIAS_GUIDE = "import it under its own name so the tripwire can see where it is built"
@@ -772,11 +826,11 @@ def test_no_module_imports_a_built_class_under_another_name() -> None:
     assert not aliased, "\n".join([*aliased, ALIAS_GUIDE])
 
 
-IMPORT = "from .frameless import frameless\n"
-CALL = "        frameless(failure)\n"
+CALLS = [f"        {call.format(name='failure')}\n" for call in CUT_CALLS]
+CUT_BLOCK = "".join(CALLS)
 
 GUARDED_SOURCE = (
-    IMPORT + "def guarded(token):\n"
+    "def guarded(token):\n"
     "    failure = None\n"
     "    try:\n"
     "        try:\n"
@@ -784,7 +838,7 @@ GUARDED_SOURCE = (
     "        except BaseException as exc:\n"
     "            failure = exc\n"
     "        # a comment between the statements changes nothing\n"
-    f"{CALL}"
+    f"{CUT_BLOCK}"
     "        raise failure\n"
     "    finally:\n"
     "        token = ''\n"
@@ -813,84 +867,104 @@ def test_the_tripwire_sees_a_new_site_and_an_unguarded_one() -> None:
     ]
 
 
-def in_place_of_the_call(statement: str) -> str:
-    return GUARDED_SOURCE.replace(CALL, f"        {statement}\n")
+def in_place_of_the_cut(*statements: str) -> str:
+    return GUARDED_SOURCE.replace(CUT_BLOCK, "".join(f"        {each}\n" for each in statements))
+
+
+def calls(*indices: int, name: str = "failure") -> list[str]:
+    return [CUT_CALLS[index].format(name=name) for index in indices]
 
 
 NOT_FOLLOWED = "do not follow its try"
-BOUND = "`frameless` is bound"
+IN_THE_HANDLER = "".join(f"    {line}" for line in CALLS)
 
 
 @pytest.mark.parametrize(
     ("what", "broken", "expected"),
     [
-        ("no call", GUARDED_SOURCE.replace(CALL, ""), NOT_FOLLOWED),
+        *(
+            (
+                f"the call {CUT_CALLS[index]} missing",
+                GUARDED_SOURCE.replace(CALLS[index], ""),
+                NOT_FOLLOWED,
+            )
+            for index in range(len(CUT_CALLS))
+        ),
+        ("none of the four", GUARDED_SOURCE.replace(CUT_BLOCK, ""), NOT_FOLLOWED),
         (
-            "the traceback cleared alone, in place of the call",
-            in_place_of_the_call("BaseException.with_traceback(failure, None)"),
+            "the flag written before the cause",
+            in_place_of_the_cut(*calls(0, 3, 1, 2)),
             NOT_FOLLOWED,
         ),
         (
-            "cleared by assignment",
-            in_place_of_the_call("failure.__traceback__ = None"),
+            "frameless in place of the four",
+            in_place_of_the_cut("frameless(failure)"),
             NOT_FOLLOWED,
         ),
         (
-            "cleared through the error's own with_traceback",
-            in_place_of_the_call("failure.with_traceback(None)"),
-            NOT_FOLLOWED,
-        ),
-        ("frameless called on another name", in_place_of_the_call("frameless(exc)"), NOT_FOLLOWED),
-        (
-            "frameless called through its module",
-            in_place_of_the_call("helpers.frameless(failure)"),
+            "a statement between two of the four",
+            in_place_of_the_cut(*calls(0, 1), "pass", *calls(2, 3)),
             NOT_FOLLOWED,
         ),
         (
-            "frameless given a keyword",
-            in_place_of_the_call("frameless(failure=failure)"),
-            NOT_FOLLOWED,
-        ),
-        (
-            "frameless given a second argument",
-            in_place_of_the_call("frameless(failure, None)"),
-            NOT_FOLLOWED,
-        ),
-        (
-            "frameless after the raise",
-            GUARDED_SOURCE.replace(CALL, "").replace(
-                "        raise failure\n", f"        raise failure\n{CALL}"
+            "the four inside the handler",
+            GUARDED_SOURCE.replace(CUT_BLOCK, "").replace(
+                "            failure = exc\n", f"            failure = exc\n{IN_THE_HANDLER}"
             ),
             NOT_FOLLOWED,
         ),
         (
-            "frameless imported under another name",
-            GUARDED_SOURCE.replace(IMPORT, "from .frameless import frameless as cut\n"),
-            BOUND,
+            "one of the four on another name",
+            in_place_of_the_cut(*calls(0, 1), *calls(2, name="exc"), *calls(3)),
+            NOT_FOLLOWED,
         ),
         (
-            "another name imported as frameless",
-            GUARDED_SOURCE.replace(IMPORT, "from .frameless import scrub as frameless\n"),
-            BOUND,
+            "the links assigned in place of the calls",
+            in_place_of_the_cut(
+                "failure.__traceback__ = None",
+                "failure.__cause__ = None",
+                "failure.__context__ = None",
+                "failure.__suppress_context__ = False",
+            ),
+            NOT_FOLLOWED,
         ),
         (
-            "frameless imported from another module",
-            GUARDED_SOURCE.replace(IMPORT, "from .helpers import frameless\n"),
-            BOUND,
-        ),
-        ("no import of frameless", GUARDED_SOURCE.replace(IMPORT, ""), BOUND),
-        ("frameless imported twice", IMPORT + GUARDED_SOURCE, BOUND),
-        (
-            "frameless defined in the file",
-            GUARDED_SOURCE + "def frameless(failure):\n    del failure\n",
-            BOUND,
+            "the four after the raise",
+            GUARDED_SOURCE.replace(CUT_BLOCK, "").replace(
+                "        raise failure\n", f"        raise failure\n{CUT_BLOCK}"
+            ),
+            NOT_FOLLOWED,
         ),
         (
-            "frameless defined in place of the import",
-            GUARDED_SOURCE.replace(IMPORT, "def frameless(failure):\n    del failure\n"),
-            BOUND,
+            "BaseException rebound at module level",
+            GUARDED_SOURCE + "BaseException = Exception\n",
+            BINDING,
         ),
-        ("frameless rebound in the file", GUARDED_SOURCE + "frameless = print\n", BOUND),
+        (
+            "BaseException rebound inside the function",
+            GUARDED_SOURCE.replace(
+                "def guarded(token):\n", "def guarded(token):\n    BaseException = Exception\n"
+            ),
+            BINDING,
+        ),
+        (
+            "BaseException a parameter of the function",
+            GUARDED_SOURCE.replace(
+                "def guarded(token):\n", "def guarded(token, BaseException=Exception):\n"
+            ),
+            BINDING,
+        ),
+        (
+            "another name imported as BaseException",
+            "from .errors import Refused as BaseException\n" + GUARDED_SOURCE,
+            BINDING,
+        ),
+        (
+            "a class named BaseException",
+            GUARDED_SOURCE + "class BaseException(Exception):\n    pass\n",
+            BINDING,
+        ),
+        ("a star import", "from .errors import *\n" + GUARDED_SOURCE, BINDING),
         (
             "no reset",
             GUARDED_SOURCE.replace("        failure = None\n", "        pass\n"),
