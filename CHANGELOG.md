@@ -39,13 +39,14 @@ notes". The full release notes for each version are on the
   code the library does not own beneath the constructor, a time zone object for one, raising an
   error that is no `Exception` `from` another or while handling another. No such object is
   known. Each of these places now cuts the error loose with the helper the entry points use for a
-  `MemoryError`: the same object leaves, its class and message unchanged, with no traceback, no
-  `__cause__` and no `__context__`, and with `__suppress_context__` false. If the caller of the
-  library is itself handling an error, Python links that error as the `__context__` when the
-  error is raised, as it did before, and the library does not touch it. **What changes for
-  you:** an error from these places no longer carries an earlier error raised beneath the
-  constructor, so a log or a reporter no longer shows that earlier error. `docs/stores.md` and
-  `SECURITY.md` give the matching calls to the author of a store or transport.
+  `MemoryError`: the same object leaves, its class and message unchanged, with its `__cause__` and
+  `__context__` cut and `__suppress_context__` false, and with a traceback that starts again at
+  the place that raises it. If the caller of the library is itself handling an error, Python links
+  that error as the `__context__` when the error is raised, as it did before, and the library does
+  not touch it. **What changes for you:** an error from these places no longer carries an earlier
+  error raised beneath the constructor, so a log or a reporter no longer shows that earlier error.
+  `docs/stores.md` and `SECURITY.md` give the matching calls to the author of a store or
+  transport.
 
 ### Project
 

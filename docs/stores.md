@@ -29,7 +29,7 @@ value you passed it, the token included; an error linked to it as its `__cause__
 clear the traceback and cut both links before the error leaves. In a store of your own, catch the
 error and, outside the `except`, make these three calls, then raise it again:
 
-```python
+```text
 BaseException.with_traceback(error, None)
 BaseException.__dict__["__cause__"].__set__(error, None)
 BaseException.__dict__["__context__"].__set__(error, None)
