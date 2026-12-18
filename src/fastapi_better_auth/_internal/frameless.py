@@ -10,7 +10,7 @@ What happens at the `raise` afterwards is Python's: the traceback starts again a
 or the building site, and if the caller of either is itself handling an error, that error becomes
 the `__context__`, untouched.
 
-It runs where an allocation has just failed, so for a `MemoryError` itself it builds nothing: one
+It can run where an allocation has just failed, so for a `MemoryError` itself it builds nothing: one
 call that needs no argument tuple, a test of the class by identity, and three assignments, which
 the built-in class makes as `BaseException` does. An instance of any other class is not assigned
 to first: an assignment goes through whatever its class defines, and asking the class how it
