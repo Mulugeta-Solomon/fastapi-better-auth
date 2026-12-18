@@ -12,9 +12,11 @@ and if the caller of the entry point is itself handling an error, that error bec
 It runs where an allocation has just failed, so for a `MemoryError` itself it builds nothing: one
 call that needs no argument tuple, a test of the class by identity, and three assignments, which
 the built-in class makes as `BaseException` does. An instance of any other class is not assigned
-to: an assignment would go through whatever its class defines, and asking the class how it writes
-would run the class too. Its links are written through `BaseException`'s own setters instead;
-each of those calls builds one small tuple.
+to first: an assignment goes through whatever its class defines, and asking the class how it
+writes would run the class too. Its links are written through `BaseException`'s own setters, and
+each of those calls builds one small tuple. Only when such a call cannot be built is that link
+assigned instead: for a class that leaves the writing to `BaseException` the assignment builds
+nothing, and it is the one place where the error's own class can run.
 """
 
 from __future__ import annotations
@@ -33,8 +35,9 @@ def frameless(failure: BaseException) -> None:
     The traceback is cleared through `BaseException` itself, which no class can refuse. The links
     of a `MemoryError` itself are assigned: the built-in class writes them as `BaseException`
     does, and nothing can redefine it. The links of an instance of any other class are written
-    through `BaseException`'s setters, so the class is never asked and none of its code runs: the
-    cause on its own, and `__suppress_context__` after the context.
+    through `BaseException`'s setters, which run none of its code: the cause on its own, and
+    `__suppress_context__` after the context. If a setter's call cannot be built, and only then,
+    that link is assigned through the error's class; what the class refuses or ignores there stays.
     """
     BaseException.with_traceback(failure, None)
     if type(failure) is _MEMORY_ERROR:
@@ -44,13 +47,20 @@ def frameless(failure: BaseException) -> None:
         return
     try:
         _SET_CAUSE(failure, None)
-    except Exception:  # noqa: BLE001, S110 - the call could not be built: that link stays
-        pass
+    except Exception:  # noqa: BLE001 - the call could not be built: assign, which builds nothing
+        try:
+            failure.__cause__ = None
+        except Exception:  # noqa: BLE001, S110 - the error's own class refused: that link stays
+            pass
     try:
         _SET_CONTEXT(failure, None)
         _SET_SUPPRESS_CONTEXT(failure, False)
-    except Exception:  # noqa: BLE001, S110 - as above
-        pass
+    except Exception:  # noqa: BLE001 - as above
+        try:
+            failure.__context__ = None
+            failure.__suppress_context__ = False
+        except Exception:  # noqa: BLE001, S110 - as above
+            pass
 
 
 # On 3.10 a function's first call allocates its frame, and later calls reuse it: made here, not

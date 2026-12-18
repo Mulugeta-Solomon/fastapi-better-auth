@@ -1,4 +1,4 @@
-"""No code under `src/` writes an error's traceback or links, except `frameless`'s own fast path.
+"""No code under `src/` writes an error's traceback or links, except `frameless`'s own assignments.
 
 An assignment to `__traceback__`, `__cause__`, `__context__` or `__suppress_context__`, a
 `setattr` or a `__setattr__` call with one of those names, a `del` of one, and a `delattr` or
@@ -6,9 +6,9 @@ An assignment to `__traceback__`, `__cause__`, `__context__` or `__suppress_cont
 write or take it without making it. So does any call of `<receiver>.with_traceback(...)` whose
 receiver is not exactly the name `BaseException`: the method is looked up through the error's class,
 which can override it. A traceback is cleared with `BaseException.with_traceback(error, None)`, and
-the links are cut with `frameless` (`_internal/frameless.py`), which assigns them only to an
-instance of `MemoryError` itself. The check reads every module by syntax tree; it is proved first on
-a planted source.
+the links are cut with `frameless` (`_internal/frameless.py`), which assigns them to an instance of
+`MemoryError` itself and, for any other class, only where a `BaseException` setter's call could not
+be built. The check reads every module by syntax tree; it is proved first on a planted source.
 """
 
 from __future__ import annotations
@@ -25,7 +25,8 @@ ALLOWED: frozenset[tuple[str, str, str]] = frozenset(
     ("_internal/frameless.py", "frameless", name)
     for name in ("__cause__", "__context__", "__suppress_context__")
 )
-"""`(file, function, name)` of the three assignments `frameless` makes on its fast path."""
+"""`(file, function, name)` of the three assignments `frameless` makes: on its fast path, and for a
+link whose `BaseException` setter call could not be built."""
 
 GUIDE = (
     "a write, a delete or a `with_traceback` call goes through the error's own class, which can"
@@ -181,7 +182,7 @@ THROUGH_THE_CLASS = (
 )
 
 
-def test_the_check_names_each_write_and_spares_only_frameless_s_fast_path() -> None:
+def test_the_check_names_each_write_and_spares_only_frameless_s_assignments() -> None:
     assert sorted(link_writes(ast.parse(PLANTED), "_internal/frameless.py")) == sorted(
         [
             "_internal/frameless.py:5 assigns __traceback__ in frameless",
