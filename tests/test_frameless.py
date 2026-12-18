@@ -6,6 +6,8 @@ differ, an error raised `from None` beneath, a linked group, a linked error whos
 writes. The traceback is cleared through `BaseException` itself. The links are assigned only for
 an instance of `MemoryError` itself; an instance of any other class has them written through
 `BaseException`'s own setters, and nothing is read through its class, so none of its code runs.
+Only when a setter's call cannot be built is that link assigned instead, and what the class refuses
+or ignores there stays.
 The same outcome holds for a class that refuses a write, in the eighteen ways of
 `REFUSING_KINDS`, for one that takes a write without making it, in the seven ways of
 `DROPPING_KINDS`, and for one whose reads through the class raise. The slots of such a failure
@@ -285,6 +287,22 @@ def test_frameless_clears_every_slot_whatever_the_class_refuses(kind: str) -> No
     assert slots_of(failure) == (None, None, None, False)
 
 
+def a_call_that_cannot_be_made(error: BaseException, value: object) -> None:
+    """A stand-in for one of the helper's setters whose call could not be built."""
+    raise MemoryError("the call could not be made")
+
+
+SETTERS = ("_SET_CAUSE", "_SET_CONTEXT", "_SET_SUPPRESS_CONTEXT")
+
+WRITES_THAT_FAIL: dict[str, Callable[[str], type[BaseException]]] = {
+    "refused": lambda refused: refusing_the_write_of(refused, AttributeError),
+    "taken without being made": lambda refused: DROPPING_KINDS["links dropped by __setattr__"],
+}
+"""A class for the link a setter is replaced for: one that refuses its write, and one that takes
+every write without making it."""
+
+
+@pytest.mark.parametrize("kind", list(WRITES_THAT_FAIL))
 @pytest.mark.parametrize(
     ("setter", "refused", "kept"),
     [
@@ -293,17 +311,15 @@ def test_frameless_clears_every_slot_whatever_the_class_refuses(kind: str) -> No
         ("_SET_SUPPRESS_CONTEXT", "__suppress_context__", (None, None, None, True)),
     ],
 )
-def test_frameless_returns_when_a_fallback_write_fails(
+def test_frameless_returns_with_what_a_class_will_not_write_when_a_setter_call_fails(
+    kind: str,
     setter: str,
     refused: str,
     kept: tuple[object, ...],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def failing(error: BaseException, value: object) -> None:
-        raise MemoryError("the call could not be made")
-
-    monkeypatch.setattr(helper_module, setter, failing)
-    failure = linked(refusing_the_write_of(refused, AttributeError))
+    monkeypatch.setattr(helper_module, setter, a_call_that_cannot_be_made)
+    failure = linked(WRITES_THAT_FAIL[kind](refused))
     before = slots_of(failure)
 
     frameless(failure)
@@ -359,6 +375,33 @@ def test_frameless_tests_the_type_and_not_what_the_instance_says_its_class_is() 
     assert slots_of(failure) == (None, None, None, False)
 
 
+@pytest.mark.parametrize(
+    ("setter", "assigned"),
+    [
+        ("_SET_CAUSE", ["__cause__"]),
+        ("_SET_CONTEXT", ["__context__", "__suppress_context__"]),
+        ("_SET_SUPPRESS_CONTEXT", ["__context__", "__suppress_context__"]),
+    ],
+)
+def test_frameless_runs_the_class_s_setter_only_for_the_links_whose_setter_call_failed(
+    setter: str, assigned: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    written: list[str] = []
+
+    class Recording(MemoryError):
+        def __setattr__(self, attribute: str, value: object) -> None:
+            written.append(attribute)
+            super().__setattr__(attribute, value)
+
+    monkeypatch.setattr(helper_module, setter, a_call_that_cannot_be_made)
+    failure = linked(Recording)
+
+    frameless(failure)
+
+    assert written == assigned
+    assert slots_of(failure) == (None, None, None, False)
+
+
 def test_frameless_returns_when_the_class_s_setter_would_raise_no_exception() -> None:
     class Interrupting(MemoryError):
         def __setattr__(self, attribute: str, value: object) -> None:
@@ -369,6 +412,21 @@ def test_frameless_returns_when_the_class_s_setter_would_raise_no_exception() ->
     frameless(failure)
 
     assert slots_of(failure) == (None, None, None, False)
+
+
+@pytest.mark.parametrize("setter", SETTERS)
+def test_an_error_that_is_no_exception_leaves_when_a_setter_call_fails_and_the_class_raises_it(
+    setter: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Interrupting(MemoryError):
+        def __setattr__(self, attribute: str, value: object) -> None:
+            raise Interrupted(attribute)
+
+    monkeypatch.setattr(helper_module, setter, a_call_that_cannot_be_made)
+    failure = linked(Interrupting)
+
+    with pytest.raises(Interrupted):
+        frameless(failure)
 
 
 class _InterruptedThroughTheClass:
@@ -552,14 +610,31 @@ def _setter_calls(statements: list[ast.stmt]) -> list[tuple[str, object]]:
     return found
 
 
-def _passing_on_exception(guard: ast.stmt) -> ast.Try:
-    """`guard` as a `try` with one handler, `except Exception: pass`, and no `else` or `finally`."""
+def _guarded_by_exception(guard: ast.stmt) -> tuple[ast.Try, ast.ExceptHandler]:
+    """`guard` as a `try` with one handler, `except Exception`, and no `else` or `finally`."""
     assert isinstance(guard, ast.Try)
     assert not guard.orelse and not guard.finalbody and len(guard.handlers) == 1
     (handler,) = guard.handlers
     assert _is_name(handler.type, "Exception") and handler.name is None
+    return guard, handler
+
+
+def _passing_on_exception(guard: ast.stmt) -> ast.Try:
+    """`guard` as a `try` with one handler, `except Exception: pass`, and no `else` or `finally`."""
+    checked, handler = _guarded_by_exception(guard)
     assert [type(each) for each in handler.body] == [ast.Pass]
-    return guard
+    return checked
+
+
+def _assigning_when_the_call_fails(
+    guard: ast.stmt,
+) -> tuple[list[tuple[str, object]], list[tuple[str, object]]]:
+    """The setter calls in the body of `guard`, and the assignments in the one `try` that is its
+    handler's whole body (which itself passes on an exception)."""
+    checked, handler = _guarded_by_exception(guard)
+    assert len(handler.body) == 1
+    assigning = _passing_on_exception(handler.body[0])
+    return _setter_calls(checked.body), _attribute_writes(assigning.body)
 
 
 def _exactly_a_memory_error(test: ast.expr) -> ast.Call:
@@ -583,7 +658,7 @@ def test_the_helper_s_constants_are_memory_error_and_base_exception_s_own_setter
         assert bound.__name__ == "__set__" and bound.__self__ is BaseException.__dict__[name]
 
 
-def test_the_helper_s_body_tests_the_exact_class_and_falls_back_to_base_setters() -> None:
+def test_the_helper_s_body_tests_the_exact_class_and_tries_base_setters_before_assigning() -> None:
     (function,) = ast.parse(textwrap.dedent(inspect.getsource(frameless))).body
     assert isinstance(function, ast.FunctionDef)
     statements = [
@@ -610,9 +685,12 @@ def test_the_helper_s_body_tests_the_exact_class_and_falls_back_to_base_setters(
     ]
     assert isinstance(leaving, ast.Return) and leaving.value is None
 
-    assert [_setter_calls(_passing_on_exception(guard).body) for guard in fallbacks] == [
-        [("_SET_CAUSE", None)],
-        [("_SET_CONTEXT", None), ("_SET_SUPPRESS_CONTEXT", False)],
+    assert [_assigning_when_the_call_fails(guard) for guard in fallbacks] == [
+        ([("_SET_CAUSE", None)], [("__cause__", None)]),
+        (
+            [("_SET_CONTEXT", None), ("_SET_SUPPRESS_CONTEXT", False)],
+            [("__context__", None), ("__suppress_context__", False)],
+        ),
     ]
     outside = [
         node
@@ -696,6 +774,46 @@ SUBCLASSES: dict[str, tuple[type[BaseException], tuple[object, ...]]] = {
     "every write": (REFUSING_KINDS["every write"], ()),
 }
 """Classes that are not `MemoryError` itself, and the arguments each constructor takes."""
+
+LEAVING_THE_WRITE_TO_BASE = {
+    "a bare subclass": SUBCLASSES["a bare subclass"],
+    "an array-shaped subclass": SUBCLASSES["an array-shaped subclass"],
+}
+"""Subclasses that define nothing about writing a link: `BaseException` does it."""
+
+
+@pytest.mark.parametrize("setter", SETTERS)
+@pytest.mark.parametrize("kind", list(LEAVING_THE_WRITE_TO_BASE))
+def test_a_subclass_that_leaves_the_write_to_the_base_class_is_cut_when_a_setter_call_fails(
+    kind: str, setter: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    subclass, arguments = LEAVING_THE_WRITE_TO_BASE[kind]
+    monkeypatch.setattr(helper_module, setter, a_call_that_cannot_be_made)
+    failure = linked(subclass, *arguments)
+
+    frameless(failure)
+
+    assert slots_of(failure) == (None, None, None, False)
+
+
+def assigns_the_three_links(error: BaseException) -> None:
+    error.__cause__ = None
+    error.__context__ = None
+    error.__suppress_context__ = False
+
+
+@pytest.mark.parametrize("kind", list(LEAVING_THE_WRITE_TO_BASE))
+def test_assigning_the_links_of_a_subclass_that_leaves_the_write_to_the_base_class_builds_nothing(
+    kind: str,
+) -> None:
+    subclass, arguments = LEAVING_THE_WRITE_TO_BASE[kind]
+    failure = linked(subclass, *arguments)
+    assert all(slot is not None for slot in slots_of(failure)[:3])
+
+    reading = peak_while(assigns_the_three_links, failure, drained=True)
+
+    assert slots_of(failure)[1:] == (None, None, False)
+    assert reading == 0
 
 
 @pytest.mark.parametrize("kind", list(SUBCLASSES))
