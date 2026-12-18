@@ -37,7 +37,9 @@ def frameless(failure: BaseException) -> None:
     does, and nothing can redefine it. The links of an instance of any other class are written
     through `BaseException`'s setters, which run none of its code: the cause on its own, and
     `__suppress_context__` after the context. If a setter's call cannot be built, and only then,
-    that link is assigned through the error's class; what the class refuses or ignores there stays.
+    the writes of its group are made by assignment instead, through the error's class; what the
+    class refuses or ignores there stays. An error swallowed on the way is left without its
+    traceback.
     """
     BaseException.with_traceback(failure, None)
     if type(failure) is _MEMORY_ERROR:
@@ -45,22 +47,26 @@ def frameless(failure: BaseException) -> None:
         failure.__context__ = None
         failure.__suppress_context__ = False
         return
+    # An error swallowed here must not keep this frame: the interpreter's last-resort
+    # `MemoryError` is never freed, and its traceback would hold this frame and every caller's.
     try:
         _SET_CAUSE(failure, None)
-    except Exception:  # noqa: BLE001 - the call could not be built: assign, which builds nothing
+    except Exception as unmade:  # noqa: BLE001 - the call could not be built: assign instead
+        BaseException.with_traceback(unmade, None)
         try:
             failure.__cause__ = None
-        except Exception:  # noqa: BLE001, S110 - the error's own class refused: that link stays
-            pass
+        except Exception as refusal:  # noqa: BLE001 - the error's own class refused: it stays
+            BaseException.with_traceback(refusal, None)
     try:
         _SET_CONTEXT(failure, None)
         _SET_SUPPRESS_CONTEXT(failure, False)
-    except Exception:  # noqa: BLE001 - as above
+    except Exception as unmade:  # noqa: BLE001 - as above
+        BaseException.with_traceback(unmade, None)
         try:
             failure.__context__ = None
             failure.__suppress_context__ = False
-        except Exception:  # noqa: BLE001, S110 - as above
-            pass
+        except Exception as refusal:  # noqa: BLE001 - as above
+            BaseException.with_traceback(refusal, None)
 
 
 # On 3.10 a function's first call allocates its frame, and later calls reuse it: made here, not
