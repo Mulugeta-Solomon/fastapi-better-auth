@@ -253,10 +253,11 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   raises from its constructor when a value is wrong or memory runs out. That error's traceback
   holds the constructor's frames, which hold every value you passed: the token, the row, the user,
   the upstream answer. An error linked to it as its `__cause__` or `__context__` has a traceback of
-  its own that can lead to the same frames. Where the library builds a record itself, it clears the
-  traceback and cuts both links before the error leaves; where you build one, do the same before
-  the error leaves your code or reaches a reporter that captures frame locals: catch it and,
-  outside the `except`, call `BaseException.with_traceback(error, None)`,
+  its own that can lead to the same frames. Where the library builds a `StoredSession` or a
+  `StoredUser` itself, it clears the traceback and cuts both links before the error leaves; where
+  you build any of the three, do the same before the error leaves your code or reaches a reporter
+  that captures frame locals: catch it and, outside the `except`, call
+  `BaseException.with_traceback(error, None)`,
   `BaseException.__dict__["__cause__"].__set__(error, None)`,
   `BaseException.__dict__["__context__"].__set__(error, None)` and
   `BaseException.__dict__["__suppress_context__"].__set__(error, False)` (an assignment to any of
