@@ -1,11 +1,14 @@
 """No code under `src/` writes an error's traceback or links, except `frameless`'s own fast path.
 
 An assignment to `__traceback__`, `__cause__`, `__context__` or `__suppress_context__`, a
-`setattr` or a `__setattr__` call with one of those names, and a `del` of one, go through the
-error's own class, which can refuse the write or take it without making it. A traceback is cleared
-with `BaseException.with_traceback(error, None)`, and the links are cut with `frameless`
-(`_internal/frameless.py`), which assigns them only to an instance of `MemoryError` itself. The
-check reads every module by syntax tree; it is proved first on a planted source.
+`setattr` or a `__setattr__` call with one of those names, a `del` of one, and a `delattr` or
+`__delattr__` call with one of those names, go through the error's own class, which can refuse the
+write or take it without making it. So does any call of `<receiver>.with_traceback(...)` whose
+receiver is not exactly the name `BaseException`: the method is looked up through the error's class,
+which can override it. A traceback is cleared with `BaseException.with_traceback(error, None)`, and
+the links are cut with `frameless` (`_internal/frameless.py`), which assigns them only to an
+instance of `MemoryError` itself. The check reads every module by syntax tree; it is proved first on
+a planted source.
 """
 
 from __future__ import annotations
@@ -25,10 +28,21 @@ ALLOWED: frozenset[tuple[str, str, str]] = frozenset(
 """`(file, function, name)` of the three assignments `frameless` makes on its fast path."""
 
 GUIDE = (
-    "a write goes through the error's own class, which can refuse it or take it without"
-    " making it: clear a traceback with `BaseException.with_traceback(error, None)`, and cut the"
-    " links with `frameless` (`_internal/frameless.py`)"
+    "a write, a delete or a `with_traceback` call goes through the error's own class, which can"
+    " refuse it, take it without making it, or override it: clear a traceback with"
+    " `BaseException.with_traceback(error, None)`, and cut the links with `frameless`"
+    " (`_internal/frameless.py`)"
 )
+
+NAMED_CALLS = {
+    "setattr": "sets by setattr",
+    "__setattr__": "sets by __setattr__",
+    "delattr": "deletes by delattr",
+    "__delattr__": "deletes by __delattr__",
+}
+"""The calls that write or delete an attribute by name, and how a failure line says each."""
+
+WITH_TRACEBACK_ADVICE = "write BaseException.with_traceback(error, None)"
 
 
 def _targets(node: ast.AST) -> list[ast.expr]:
@@ -61,19 +75,27 @@ def _link_name(node: ast.expr) -> str | None:
 
 
 def _named_writes(node: ast.AST) -> Iterator[tuple[str, str]]:
-    """`(how, name)` for a `setattr(x, "<name>", ...)`, a `....__setattr__(...)` with a link name
-    among its first two arguments, or a `del x.<name>`."""
+    """`(how, name)` for a `setattr(x, "<name>", ...)` or a `delattr(x, "<name>")`, a
+    `....__setattr__(...)` or `....__delattr__(...)` with a link name among its first two
+    arguments, a `del x.<name>`, or a `<receiver>.with_traceback(...)` whose receiver is not
+    exactly the name `BaseException`."""
     if isinstance(node, ast.Call):
         func = node.func
-        if isinstance(func, ast.Name) and func.id == "setattr" and len(node.args) >= 2:
+        if isinstance(func, ast.Name) and func.id in ("setattr", "delattr") and len(node.args) >= 2:
             name = _link_name(node.args[1])
             if name is not None:
-                yield "sets by setattr", name
-        if isinstance(func, ast.Attribute) and func.attr == "__setattr__":
+                yield NAMED_CALLS[func.id], name
+        if isinstance(func, ast.Attribute) and func.attr in ("__setattr__", "__delattr__"):
             for argument in node.args[:2]:
                 name = _link_name(argument)
                 if name is not None:
-                    yield "sets by __setattr__", name
+                    yield NAMED_CALLS[func.attr], name
+        if (
+            isinstance(func, ast.Attribute)
+            and func.attr == "with_traceback"
+            and not (isinstance(func.value, ast.Name) and func.value.id == "BaseException")
+        ):
+            yield "calls with_traceback through the error's class:", WITH_TRACEBACK_ADVICE
     if isinstance(node, ast.Delete):
         for target in node.targets:
             for attribute in _attributes(target):
@@ -94,7 +116,9 @@ def _writes_in(node: ast.AST, file: str, function: str) -> Iterator[str]:
 
 def link_writes(tree: ast.Module, file: str) -> Iterator[str]:
     """`file:line <how> <name> in <function>` for each write of a link name outside `ALLOWED`:
-    an assignment, a `setattr` or `__setattr__` call, or a `del`."""
+    an assignment, a `setattr`, `__setattr__`, `delattr` or `__delattr__` call, or a `del`; and
+    `file:line calls with_traceback ...` for each call of it on a receiver other than
+    `BaseException`, in any file."""
     functions = (ast.FunctionDef, ast.AsyncFunctionDef)
     pending: list[tuple[ast.AST, str]] = [(tree, "<module>")]
     while pending:
@@ -141,6 +165,19 @@ PLANTED = (
     "    del failure.__cause__\n"
     "    del failure.args\n"
     "    getattr(failure, '__cause__')\n"
+    "    failure.with_traceback(None)\n"
+    "    exc.with_traceback(tb)\n"
+    "    delattr(failure, '__cause__')\n"
+    "    object.__delattr__(failure, '__context__')\n"
+    "    delattr(failure, 'args')\n"
+    "    failure.__delattr__('args')\n"
+    "    BaseException.with_traceback(failure, None)\n"
+)
+
+
+THROUGH_THE_CLASS = (
+    "calls with_traceback through the error's class: "
+    "write BaseException.with_traceback(error, None)"
 )
 
 
@@ -160,6 +197,10 @@ def test_the_check_names_each_write_and_spares_only_frameless_s_fast_path() -> N
             "_internal/frameless.py:18 sets by __setattr__ __traceback__ in build",
             "_internal/frameless.py:19 sets by __setattr__ __suppress_context__ in build",
             "_internal/frameless.py:20 deletes __cause__ in build",
+            f"_internal/frameless.py:23 {THROUGH_THE_CLASS} in build",
+            f"_internal/frameless.py:24 {THROUGH_THE_CLASS} in build",
+            "_internal/frameless.py:25 deletes by delattr __cause__ in build",
+            "_internal/frameless.py:26 deletes by __delattr__ __context__ in build",
         ]
     )
 
@@ -170,12 +211,39 @@ def test_the_check_spares_no_named_write_or_delete_in_frameless() -> None:
         "    setattr(failure, '__cause__', None)\n"
         "    BaseException.__setattr__(failure, '__context__', None)\n"
         "    del failure.__suppress_context__\n"
+        "    delattr(failure, '__traceback__')\n"
+        "    failure.with_traceback(None)\n"
     )
 
     assert sorted(link_writes(ast.parse(source), "_internal/frameless.py")) == [
         "_internal/frameless.py:2 sets by setattr __cause__ in frameless",
         "_internal/frameless.py:3 sets by __setattr__ __context__ in frameless",
         "_internal/frameless.py:4 deletes __suppress_context__ in frameless",
+        "_internal/frameless.py:5 deletes by delattr __traceback__ in frameless",
+        f"_internal/frameless.py:6 {THROUGH_THE_CLASS} in frameless",
+    ]
+
+
+def test_the_check_names_a_with_traceback_call_on_any_receiver_but_the_bare_base_class() -> None:
+    source = (
+        "TB = None\n"
+        "raise_it = lambda failure: failure.with_traceback(TB)\n"
+        "class Wrapper(ValueError):\n"
+        "    def clear(self):\n"
+        "        return super().with_traceback(None)\n"
+        "    def again(self, other):\n"
+        "        raise other.args[0].with_traceback(None)\n"
+        "    def qualified(self):\n"
+        "        return builtins.BaseException.with_traceback(self, None)\n"
+        "    def spared(self):\n"
+        "        return BaseException.with_traceback(self, None)\n"
+    )
+
+    assert sorted(link_writes(ast.parse(source), "_internal/elsewhere.py")) == [
+        f"_internal/elsewhere.py:2 {THROUGH_THE_CLASS} in <module>",
+        f"_internal/elsewhere.py:5 {THROUGH_THE_CLASS} in clear",
+        f"_internal/elsewhere.py:7 {THROUGH_THE_CLASS} in again",
+        f"_internal/elsewhere.py:9 {THROUGH_THE_CLASS} in qualified",
     ]
 
 
