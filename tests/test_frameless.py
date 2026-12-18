@@ -353,8 +353,8 @@ def test_frameless_returns_when_the_class_s_setter_would_raise_no_exception() ->
 
 
 class _InterruptedThroughTheClass:
-    """A data descriptor for `name` that raises `Interrupted` when read through the class, and
-    otherwise reads and writes as `BaseException`'s own descriptor."""
+    """A data descriptor for `name` that raises `Interrupted` when read through the class or
+    written, and reads through an instance as `BaseException`'s own descriptor."""
 
     def __init__(self, name: str) -> None:
         self._base = BaseException.__dict__[name]
@@ -365,11 +365,12 @@ class _InterruptedThroughTheClass:
         return self._base.__get__(instance, owner)
 
     def __set__(self, instance: object, value: object) -> None:
-        self._base.__set__(instance, value)
+        raise Interrupted("written")
 
 
 class InterruptedWhenItsLinksAreRead(MemoryError):
-    """A `MemoryError` whose three link names raise `Interrupted` when read through the class."""
+    """A `MemoryError` whose three link names raise `Interrupted` when read through the class or
+    written."""
 
     __cause__ = _InterruptedThroughTheClass("__cause__")  # pyright: ignore[reportAssignmentType]
     __context__ = _InterruptedThroughTheClass("__context__")  # pyright: ignore[reportAssignmentType]
@@ -393,7 +394,10 @@ class _InterruptingOnRead(type):
 
 class InterruptedByItsMetaclass(MemoryError, metaclass=_InterruptingOnRead):
     """A `MemoryError` whose metaclass raises `Interrupted` when an attribute hook or a link name
-    is read through it."""
+    is read through it, and whose `__setattr__` raises `Interrupted` too."""
+
+    def __setattr__(self, attribute: str, value: object) -> None:
+        raise Interrupted(attribute)
 
 
 @pytest.mark.parametrize(
