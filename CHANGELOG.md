@@ -22,6 +22,15 @@ notes". The full release notes for each version are on the
   `BaseException` itself and the class's own setter is not run. No class that does this is
   known. An ordinary `MemoryError`, and a subclass that leaves these names alone, is handled
   exactly as in 0.9.1.
+- **An error raised inside the constructor of an object built from a credential could keep the
+  constructor's frames, if its own class took over the writing of `__traceback__`.** 0.9.1 drops
+  those frames by assigning `__traceback__`, and an assignment goes through the error's class. A
+  class that takes the assignment without making it left with the constructor's frames and what
+  they had been handed; a class that refuses it left as its refusal instead, with the original
+  error and those frames held by the refusal's own frame. Each of these places now clears the
+  traceback through `BaseException` itself, which a class can neither refuse nor ignore: the
+  constructor's own error leaves, without the constructor's frames. No class that does this is
+  known.
 
 ### Project
 
