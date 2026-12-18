@@ -1,16 +1,15 @@
-"""Cut an error loose from what is beneath it before it leaves: its traceback and its links.
+"""Make a `MemoryError` leave an entry point as if the entry point itself had raised it.
 
 The public entry points call `frameless` on a `MemoryError` after leaving the handler that caught
-it, then raise or log that same object. The places that build an object from a credential call it
-on whatever error left the constructor, then raise that same object. The helper sets the error's
-`__traceback__`, `__cause__` and `__context__` to `None` and its `__suppress_context__` to
-`False`: by those three, no frame and no error from beneath the caller stays linked to it.
+it, then raise or log that same object. The helper sets its `__traceback__`, `__cause__` and
+`__context__` to `None` and its `__suppress_context__` to `False`: no frame and no error from
+beneath the entry point stays linked to it.
 
-What happens at the `raise` afterwards is Python's: the traceback starts again at the entry point
-or the building site, and if the caller of either is itself handling an error, that error becomes
-the `__context__`, untouched.
+What happens at the `raise` afterwards is Python's: the traceback starts again at the entry point,
+and if the caller of the entry point is itself handling an error, that error becomes the
+`__context__`, untouched.
 
-It can run where an allocation has just failed, so for a `MemoryError` itself it builds nothing: one
+It runs where an allocation has just failed, so for a `MemoryError` itself it builds nothing: one
 call that needs no argument tuple, a test of the class by identity, and three assignments, which
 the built-in class makes as `BaseException` does. An instance of any other class is not assigned
 to first: an assignment goes through whatever its class defines, and asking the class how it

@@ -23,7 +23,6 @@ from dataclasses import dataclass
 from pydantic import SecretStr
 
 from .errors import InvalidCredential
-from .frameless import frameless
 from .reasons import fingerprint
 
 SIGNATURE_LENGTH = 44
@@ -199,14 +198,19 @@ def parse_signed_value(material: str) -> ParsedCookie:
         except BaseException as exc:  # noqa: BLE001 - the same object is raised below
             failure = exc
         # The constructor's frames hold what it was handed and cannot scrub themselves. Outside the
-        # handler, `frameless` clears the error's traceback, which holds those frames, and cuts its
-        # cause and context: an error linked beneath the constructor has a traceback of its own
-        # that leads back to them. It writes through `BaseException`, so the error's own class can
-        # neither refuse nor ignore it, and for a `MemoryError` itself it builds nothing. What the
-        # caller is handling is linked again by Python at the `raise`. `failure = None` in
-        # `finally` breaks the cycle the raise makes between this frame and the error. Every
-        # building site does this.
-        frameless(failure)
+        # handler, four calls into `BaseException` itself clear the error's traceback, which holds
+        # those frames, cut its cause and context (an error linked beneath the constructor has a
+        # traceback of its own that leads back to them), and set `__suppress_context__` back to
+        # false, which cutting the cause sets. The error's own class is not asked, so it can neither
+        # refuse nor ignore them. The four are C-level calls made from this frame, so an error
+        # raised among them is raised here, where the `finally` drops `failure`. What the caller is
+        # handling is linked again by Python at the `raise`. `failure = None` in `finally` also
+        # breaks the cycle the raise makes between this frame and the error. Every building site
+        # does this.
+        BaseException.with_traceback(failure, None)
+        BaseException.__dict__["__cause__"].__set__(failure, None)
+        BaseException.__dict__["__context__"].__set__(failure, None)
+        BaseException.__dict__["__suppress_context__"].__set__(failure, False)
         raise failure
     finally:
         material = decoded = token = signature = ""

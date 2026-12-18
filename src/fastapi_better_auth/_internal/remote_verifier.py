@@ -466,8 +466,11 @@ class RemoteVerifier:
                     return RemoteCredential(pairs=matched, facts=facts)
                 except BaseException as exc:  # noqa: BLE001 - the same object is raised below
                     failure = exc
-                # as `parse_signed_value`: the traceback is cleared and the links are cut
-                frameless(failure)
+                # as `parse_signed_value`: the traceback cleared and the links cut, from this frame
+                BaseException.with_traceback(failure, None)
+                BaseException.__dict__["__cause__"].__set__(failure, None)
+                BaseException.__dict__["__context__"].__set__(failure, None)
+                BaseException.__dict__["__suppress_context__"].__set__(failure, False)
                 raise failure
             except MemoryError as exc:
                 starved = exc
@@ -816,8 +819,11 @@ def _build_session(
             )
         except BaseException as exc:  # noqa: BLE001 - the same object is raised below
             failure = exc
-        # as `parse_signed_value`: the traceback is cleared and the links are cut
-        frameless(failure)
+        # as `parse_signed_value`: the traceback cleared and the links cut, from this frame
+        BaseException.with_traceback(failure, None)
+        BaseException.__dict__["__cause__"].__set__(failure, None)
+        BaseException.__dict__["__context__"].__set__(failure, None)
+        BaseException.__dict__["__suppress_context__"].__set__(failure, False)
         raise failure
     finally:
         token = ""
