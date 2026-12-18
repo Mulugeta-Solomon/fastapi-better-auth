@@ -11,10 +11,11 @@ and if the caller of the entry point is itself handling an error, that error bec
 
 It runs where an allocation has just failed, so for an error whose class writes the three link
 names as `BaseException` does it builds nothing: one call that needs no argument tuple, a test of
-the class by identity, and three assignments. A class that defines `__setattr__`, `__delattr__` or
-one of the three names is not asked: an assignment would run its code, which can refuse the write
-or take it without making it. Its links are written through `BaseException`'s own setters instead;
-each of those calls builds one small tuple.
+the class by identity, and three assignments. No other class is assigned to. One that defines
+`__setattr__` or one of the three names would run its own code, which can refuse the write or
+take it without making it; one that defines only `__delattr__` makes Python build more for the
+assignment than a setter call costs. Their links are written through `BaseException`'s own
+setters instead; each of those calls builds one small tuple.
 """
 
 from __future__ import annotations

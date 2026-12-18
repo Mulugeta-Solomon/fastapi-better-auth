@@ -15,12 +15,12 @@ notes". The full release notes for each version are on the
 - **A `MemoryError` whose own class took over the writing of `__cause__`, `__context__` or
   `__suppress_context__` could leave an entry point still linked to an error from beneath it.**
   0.9.1 clears those three by assigning them, and an assignment goes through the error's class.
-  A subclass of `MemoryError` that defines `__setattr__`, `__delattr__` or one of those names, and
-  takes the assignment without making it, kept its links, and with them the linked error, its text
-  and its frames. The library now asks first whether the class writes these names as
-  `BaseException` does. Where it does, nothing changes. Where it does not, the three are written
-  through `BaseException` itself and the class's own setter is not run. No class that does this
-  is known. An ordinary `MemoryError`, and a subclass that leaves these names alone, is handled
+  A subclass of `MemoryError` that defines `__setattr__` or one of those names, and takes the
+  assignment without making it, kept its links, and with them the linked error, its text and its
+  frames. The library now asks first whether the class writes these names as `BaseException`
+  does. Where it does, nothing changes. Where it does not, the three are written through
+  `BaseException` itself and the class's own setter is not run. No class that does this is
+  known. An ordinary `MemoryError`, and a subclass that leaves these names alone, is handled
   exactly as in 0.9.1.
 
 ### Project

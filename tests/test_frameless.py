@@ -389,8 +389,15 @@ def peak_while(
     off (it holds the tuple the instrument itself needs).
 
     With `warm`, the first call is `call(warm)`, so the measured call is the first that sees
-    `argument` and its class.
+    `argument` and its class, and it frees what it cuts: the traceback of `argument`, and its
+    cause and context with everything only they hold. Those were all allocated before tracing
+    started, so freeing them leaves the traced level where it was, and anything the call builds
+    after them still raises the peak. Were they traced, their freeing could make room under the
+    peak for an allocation that then went unseen, so `warm` is refused while tracing is already
+    on.
     """
+    if warm is not None and tracemalloc.is_tracing():
+        raise RuntimeError("with `warm`, start no tracing before the call: the argument is traced")
     if drained:
         return _drained_peak(call, argument, warm) - _drained_peak(_does_nothing, argument, warm)
     tracing = tracemalloc.is_tracing()
@@ -456,6 +463,18 @@ def builds_a_list(error: BaseException) -> object:
 
 def test_the_instrument_sees_an_allocation() -> None:
     assert peak_while(builds_a_list, tree(2)) > 0
+
+
+def test_the_instrument_refuses_warm_while_tracing() -> None:
+    tracing = tracemalloc.is_tracing()
+    if not tracing:
+        tracemalloc.start()
+    try:
+        with pytest.raises(RuntimeError, match="start no tracing"):
+            peak_while(frameless, raised(MemoryError()), drained=True, warm=raised(MemoryError()))
+    finally:
+        if not tracing:
+            tracemalloc.stop()
 
 
 def _is_name(node: ast.AST | None, name: str) -> bool:
@@ -758,6 +777,7 @@ def test_frameless_keeps_nothing(shape: str) -> None:
 # ---------------------------------------------------------------- the first call
 
 FRESH = """
+import gc
 import sys
 import tracemalloc
 
@@ -776,13 +796,26 @@ def probe(error, call):
     return peak - before
 
 
+def drained_probe(error, call):
+    # The small-tuple free lists are emptied first, so a call that needs a tuple builds one; the
+    # tuple `before` is kept, or it would go back to a free list and feed the call.
+    kept = [[tuple([i] * size) for i in range(6000)] for size in (1, 2, 3, 4)]
+    tracemalloc.reset_peak()
+    before = tracemalloc.get_traced_memory()
+    call(error)
+    current, peak = tracemalloc.get_traced_memory()
+    del kept
+    return peak - before[0]
+
+
 def deep(depth, error, unseen):
     if depth:
         return deep(depth - 1, error, unseen)
     control = probe(error, noop)
     measured = probe(error, frameless)
-    unseen_control = probe(unseen, noop)
-    return control, measured, unseen_control, probe(unseen, frameless)
+    gc.disable()
+    unseen_control = drained_probe(unseen, noop)
+    return control, measured, unseen_control, drained_probe(unseen, frameless)
 
 
 class Unseen(MemoryError):
@@ -808,7 +841,9 @@ def test_the_first_call_the_module_makes_itself_allocates_nothing() -> None:
     that has already run once. Without the module's own first call, that call has to allocate its
     frame on 3.10; on 3.13 frames are not allocated one by one, so it reads the same either way.
     The next call, on an instance of a plain subclass the child defines and the helper has not
-    seen, allocates no more than the same control.
+    seen, is measured with the small-tuple free lists emptied, so a setter call would have to
+    build its tuple: it allocates no more than a call to the same do-nothing function measured
+    the same way.
 
     A child process, because the point is what the first call in a process costs.
     """
