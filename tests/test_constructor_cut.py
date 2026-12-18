@@ -14,7 +14,8 @@ in `test_constructor_frames.py` finds the guard:
   or of the `raise`, that error is what leaves, and while it is still held, with the collector
   paused, the stand-in's frame and the constructor's error are both freed: the site's `finally`
   has dropped `failure`. So for an error the constructor raised plainly, and for one it raised
-  linked beneath an earlier error.
+  linked beneath an earlier error. A function shaped like a site whose `finally` leaves `failure`
+  set shows that the check sees the error it keeps.
 
 The trace functions read what they need off the frame they are handed, keep nothing of a frame
 or an error, and the previous trace function is put back after each call.
@@ -226,21 +227,78 @@ def raising_on(traced: Traced, line: int) -> TraceFunction:
     return tracer
 
 
+KEEPS_THE_FRAME = "something keeps the constructor's frame"
+KEEPS_THE_ERROR = "something keeps the constructor's error"
+
+
+def read_the_locals(error: BaseException) -> None:
+    """Read `f_locals` of each frame on the traceback of `error`."""
+    entry = error.__traceback__
+    while entry is not None:
+        # A traced frame keeps its locals as they were at its last traced line, and once the trace
+        # function has raised nothing refreshes them: this read brings them up to date.
+        _ = entry.tb_frame.f_locals
+        entry = entry.tb_next
+
+
+def kept_after_a_planted_error(
+    traced: Traced, call: Callable[[], object], line: str, planting: Planting
+) -> list[str]:
+    """What is still alive of the constructor's work while the planted error that left is held,
+    with the collector paused."""
+    target = line_of(traced.guard, line)
+    with collector_paused():
+        left = left_while_tracing(call, raising_on(traced, target))
+
+        assert type(left) is Planted, f"{type(left).__name__} left, not the planted error"
+        assert len(planting.raised_weakly) == 1, "the site was not reached"
+        read_the_locals(left)
+        kept = [KEEPS_THE_FRAME] if planting.kept[0]() is not None else []
+        if planting.raised_weakly[0]() is not None:
+            kept.append(KEEPS_THE_ERROR)
+        return kept
+
+
 @pytest.mark.parametrize("kind", [PLAINLY, *LINKED_BENEATH])
 @pytest.mark.parametrize("line", LINES)
 @pytest.mark.parametrize("site", list(SITE_CALLS))
 def test_an_error_raised_among_the_four_leaves_from_the_sites_own_frame(
     site: str, line: str, kind: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    traced = traced_site(site)
-    target = line_of(traced.guard, line)
     planting = Planting(constructor_error, weak=True, beneath=None if kind == PLAINLY else kind)
     plant(monkeypatch, site, planting)
 
-    with collector_paused():
-        left = left_while_tracing(SITE_CALLS[site], raising_on(traced, target))
+    kept = kept_after_a_planted_error(traced_site(site), SITE_CALLS[site], line, planting)
 
-        assert type(left) is Planted, f"{type(left).__name__} left, not the planted error"
-        assert len(planting.raised_weakly) == 1, "the site was not reached"
-        assert planting.kept[0]() is None, "something keeps the constructor's frame"
-        assert planting.raised_weakly[0]() is None, "something keeps the constructor's error"
+    assert kept == []
+
+
+def a_site_that_keeps_the_error() -> StoredSession:
+    """A site's guard around `StoredSession` whose `finally` leaves `failure` set."""
+    fields = NOTHING
+    failure: BaseException | None = None
+    try:
+        try:
+            return StoredSession(**fields)
+        except BaseException as exc:  # noqa: BLE001 - the same object is raised below
+            failure = exc
+        BaseException.with_traceback(failure, None)
+        BaseException.__dict__["__cause__"].__set__(failure, None)
+        BaseException.__dict__["__context__"].__set__(failure, None)
+        BaseException.__dict__["__suppress_context__"].__set__(failure, False)
+        raise failure
+    finally:
+        fields = {}
+
+
+@pytest.mark.parametrize("line", LINES)
+def test_the_check_sees_an_error_a_sites_frame_still_keeps(
+    line: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    planting = Planting(constructor_error, weak=True)
+    monkeypatch.setattr(sys.modules[__name__], "StoredSession", planting.stand_in())
+    traced = Traced.of(sys.modules[__name__], "a_site_that_keeps_the_error", "StoredSession")
+
+    kept = kept_after_a_planted_error(traced, a_site_that_keeps_the_error, line, planting)
+
+    assert KEEPS_THE_ERROR in kept
