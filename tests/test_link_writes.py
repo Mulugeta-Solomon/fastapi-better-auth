@@ -1,11 +1,11 @@
-"""No code under `src/` assigns an error's traceback or links, except `frameless`'s own fast path.
+"""No code under `src/` writes an error's traceback or links, except `frameless`'s own fast path.
 
-An assignment to `__traceback__`, `__cause__`, `__context__` or `__suppress_context__` goes
-through the error's own class, which can refuse the write or take it without making it. A
-traceback is cleared with `BaseException.with_traceback(error, None)`, and the links are cut with
-`frameless` (`_internal/frameless.py`), which assigns them only where the class writes them as
-`BaseException` does. The check reads every module by syntax tree; it is proved first on a planted
-source.
+An assignment to `__traceback__`, `__cause__`, `__context__` or `__suppress_context__`, a
+`setattr` or a `__setattr__` call with one of those names, and a `del` of one, go through the
+error's own class, which can refuse the write or take it without making it. A traceback is cleared
+with `BaseException.with_traceback(error, None)`, and the links are cut with `frameless`
+(`_internal/frameless.py`), which assigns them only to an instance of `MemoryError` itself. The
+check reads every module by syntax tree; it is proved first on a planted source.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ ALLOWED: frozenset[tuple[str, str, str]] = frozenset(
 """`(file, function, name)` of the three assignments `frameless` makes on its fast path."""
 
 GUIDE = (
-    "an assignment goes through the error's own class, which can refuse it or take it without"
+    "a write goes through the error's own class, which can refuse it or take it without"
     " making it: clear a traceback with `BaseException.with_traceback(error, None)`, and cut the"
     " links with `frameless` (`_internal/frameless.py`)"
 )
@@ -53,17 +53,53 @@ def _attributes(target: ast.expr) -> Iterator[ast.Attribute]:
         yield from _attributes(target.value)
 
 
+def _link_name(node: ast.expr) -> str | None:
+    """The link name `node` spells as a string constant, if it does."""
+    if isinstance(node, ast.Constant) and node.value in LINK_NAMES:
+        return str(node.value)
+    return None
+
+
+def _named_writes(node: ast.AST) -> Iterator[tuple[str, str]]:
+    """`(how, name)` for a `setattr(x, "<name>", ...)`, a `....__setattr__(...)` with a link name
+    among its first two arguments, or a `del x.<name>`."""
+    if isinstance(node, ast.Call):
+        func = node.func
+        if isinstance(func, ast.Name) and func.id == "setattr" and len(node.args) >= 2:
+            name = _link_name(node.args[1])
+            if name is not None:
+                yield "sets by setattr", name
+        if isinstance(func, ast.Attribute) and func.attr == "__setattr__":
+            for argument in node.args[:2]:
+                name = _link_name(argument)
+                if name is not None:
+                    yield "sets by __setattr__", name
+    if isinstance(node, ast.Delete):
+        for target in node.targets:
+            for attribute in _attributes(target):
+                if attribute.attr in LINK_NAMES:
+                    yield "deletes", attribute.attr
+
+
+def _writes_in(node: ast.AST, file: str, function: str) -> Iterator[str]:
+    """Each write of a link name `node` makes itself, outside `ALLOWED`."""
+    line = getattr(node, "lineno", 0)
+    for target in _targets(node):
+        for attribute in _attributes(target):
+            if attribute.attr in LINK_NAMES and (file, function, attribute.attr) not in ALLOWED:
+                yield f"{file}:{attribute.lineno} assigns {attribute.attr} in {function}"
+    for how, name in _named_writes(node):
+        yield f"{file}:{line} {how} {name} in {function}"
+
+
 def link_writes(tree: ast.Module, file: str) -> Iterator[str]:
-    """`file:line assigns <name> in <function>` for each assignment to a link name outside
-    `ALLOWED`."""
+    """`file:line <how> <name> in <function>` for each write of a link name outside `ALLOWED`:
+    an assignment, a `setattr` or `__setattr__` call, or a `del`."""
     functions = (ast.FunctionDef, ast.AsyncFunctionDef)
     pending: list[tuple[ast.AST, str]] = [(tree, "<module>")]
     while pending:
         node, function = pending.pop()
-        for target in _targets(node):
-            for attribute in _attributes(target):
-                if attribute.attr in LINK_NAMES and (file, function, attribute.attr) not in ALLOWED:
-                    yield f"{file}:{attribute.lineno} assigns {attribute.attr} in {function}"
+        yield from _writes_in(node, file, function)
         inner = node.name if isinstance(node, functions) else function
         pending.extend((child, inner) for child in ast.iter_child_nodes(node))
 
@@ -97,10 +133,18 @@ PLANTED = (
     "    (failure.__cause__, *failure.__context__) = (None, None)\n"
     "    failure.args = ()\n"
     "    traceback = failure.__traceback__\n"
+    "    setattr(failure, '__cause__', None)\n"
+    "    setattr(failure, 'args', ())\n"
+    "    BaseException.__setattr__(failure, '__context__', None)\n"
+    "    failure.__setattr__('__traceback__', None)\n"
+    "    object.__setattr__(failure, '__suppress_context__', False)\n"
+    "    del failure.__cause__\n"
+    "    del failure.args\n"
+    "    getattr(failure, '__cause__')\n"
 )
 
 
-def test_the_check_names_each_assignment_and_spares_only_frameless_s_fast_path() -> None:
+def test_the_check_names_each_write_and_spares_only_frameless_s_fast_path() -> None:
     assert sorted(link_writes(ast.parse(PLANTED), "_internal/frameless.py")) == sorted(
         [
             "_internal/frameless.py:5 assigns __traceback__ in frameless",
@@ -111,8 +155,28 @@ def test_the_check_names_each_assignment_and_spares_only_frameless_s_fast_path()
             "_internal/frameless.py:11 assigns __context__ in build",
             "_internal/frameless.py:12 assigns __cause__ in build",
             "_internal/frameless.py:12 assigns __context__ in build",
+            "_internal/frameless.py:15 sets by setattr __cause__ in build",
+            "_internal/frameless.py:17 sets by __setattr__ __context__ in build",
+            "_internal/frameless.py:18 sets by __setattr__ __traceback__ in build",
+            "_internal/frameless.py:19 sets by __setattr__ __suppress_context__ in build",
+            "_internal/frameless.py:20 deletes __cause__ in build",
         ]
     )
+
+
+def test_the_check_spares_no_named_write_or_delete_in_frameless() -> None:
+    source = (
+        "def frameless(failure):\n"
+        "    setattr(failure, '__cause__', None)\n"
+        "    BaseException.__setattr__(failure, '__context__', None)\n"
+        "    del failure.__suppress_context__\n"
+    )
+
+    assert sorted(link_writes(ast.parse(source), "_internal/frameless.py")) == [
+        "_internal/frameless.py:2 sets by setattr __cause__ in frameless",
+        "_internal/frameless.py:3 sets by __setattr__ __context__ in frameless",
+        "_internal/frameless.py:4 deletes __suppress_context__ in frameless",
+    ]
 
 
 def test_the_check_spares_frameless_s_assignments_in_no_other_file() -> None:
