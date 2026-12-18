@@ -402,6 +402,42 @@ def test_frameless_runs_the_class_s_setter_only_for_the_links_whose_setter_call_
     assert slots_of(failure) == (None, None, None, False)
 
 
+@pytest.mark.parametrize("setter", SETTERS)
+def test_an_error_a_failed_setter_call_raised_is_left_without_its_traceback(
+    setter: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = MemoryError("the call could not be made")
+
+    def raises_the_kept_error(error: BaseException, value: object) -> None:
+        raise kept
+
+    monkeypatch.setattr(helper_module, setter, raises_the_kept_error)
+    failure = linked(BareMemoryError)
+
+    frameless(failure)
+
+    assert slots_of(kept)[0] is None
+    assert slots_of(failure) == (None, None, None, False)
+
+
+@pytest.mark.parametrize("setter", ["_SET_CAUSE", "_SET_CONTEXT"])
+def test_a_refusal_the_fallback_assignment_met_is_left_without_its_traceback(
+    setter: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refusal = AttributeError("refused")
+
+    class Refusing(MemoryError):
+        def __setattr__(self, attribute: str, value: object) -> None:
+            raise refusal
+
+    monkeypatch.setattr(helper_module, setter, a_call_that_cannot_be_made)
+    failure = linked(Refusing)
+
+    frameless(failure)
+
+    assert slots_of(refusal)[0] is None
+
+
 def test_frameless_returns_when_the_class_s_setter_would_raise_no_exception() -> None:
     class Interrupting(MemoryError):
         def __setattr__(self, attribute: str, value: object) -> None:
@@ -615,25 +651,33 @@ def _guarded_by_exception(guard: ast.stmt) -> tuple[ast.Try, ast.ExceptHandler]:
     assert isinstance(guard, ast.Try)
     assert not guard.orelse and not guard.finalbody and len(guard.handlers) == 1
     (handler,) = guard.handlers
-    assert _is_name(handler.type, "Exception") and handler.name is None
+    assert _is_name(handler.type, "Exception") and handler.name is not None
     return guard, handler
 
 
-def _passing_on_exception(guard: ast.stmt) -> ast.Try:
-    """`guard` as a `try` with one handler, `except Exception: pass`, and no `else` or `finally`."""
-    checked, handler = _guarded_by_exception(guard)
-    assert [type(each) for each in handler.body] == [ast.Pass]
-    return checked
+def _clears_the_traceback_of(statement: ast.stmt, name: str | None) -> None:
+    """`statement` is `BaseException.with_traceback(<name>, None)`."""
+    assert name is not None
+    assert isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call)
+    call = statement.value
+    assert isinstance(call.func, ast.Attribute) and call.func.attr == "with_traceback"
+    assert _is_name(call.func.value, "BaseException") and not call.keywords
+    assert len(call.args) == 2 and _is_name(call.args[0], name)
+    assert isinstance(call.args[1], ast.Constant) and call.args[1].value is None
 
 
 def _assigning_when_the_call_fails(
     guard: ast.stmt,
 ) -> tuple[list[tuple[str, object]], list[tuple[str, object]]]:
-    """The setter calls in the body of `guard`, and the assignments in the one `try` that is its
-    handler's whole body (which itself passes on an exception)."""
+    """The setter calls in the body of `guard`, and the assignments in the `try` that follows the
+    handler's clearing of the error it caught; the handler of that `try` clears its error too."""
     checked, handler = _guarded_by_exception(guard)
-    assert len(handler.body) == 1
-    assigning = _passing_on_exception(handler.body[0])
+    assert len(handler.body) == 2
+    clearing, inner = handler.body
+    _clears_the_traceback_of(clearing, handler.name)
+    assigning, refusal = _guarded_by_exception(inner)
+    assert len(refusal.body) == 1
+    _clears_the_traceback_of(refusal.body[0], refusal.name)
     return _setter_calls(checked.body), _attribute_writes(assigning.body)
 
 
