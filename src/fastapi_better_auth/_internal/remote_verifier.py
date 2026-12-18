@@ -466,8 +466,8 @@ class RemoteVerifier:
                     return RemoteCredential(pairs=matched, facts=facts)
                 except BaseException as exc:  # noqa: BLE001 - the same object is raised below
                     failure = exc
-                # as `parse_signed_value`: the constructor's frames go
-                BaseException.with_traceback(failure, None)
+                # as `parse_signed_value`: the traceback is cleared and the links are cut
+                frameless(failure)
                 raise failure
             except MemoryError as exc:
                 starved = exc
@@ -814,10 +814,10 @@ def _build_session(
                 origin=origin,
                 raw=raw,
             )
-        except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
+        except BaseException as exc:  # noqa: BLE001 - the same object is raised below
             failure = exc
-        # as `parse_signed_value`: the constructor's frames go
-        BaseException.with_traceback(failure, None)
+        # as `parse_signed_value`: the traceback is cleared and the links are cut
+        frameless(failure)
         raise failure
     finally:
         token = ""

@@ -56,6 +56,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.types import TypeEngine
 
 from ..errors import AuthServiceUnavailable, ConfigurationError
+from ..frameless import frameless
 from ..reasons import fingerprint
 from .diagnostics import drifted, unusable
 from .records import StoredSession, StoredUser
@@ -532,10 +533,10 @@ def session_from(rows: Sequence[Mapping[str, Any]], plan: Plan, token: str) -> S
                 impersonated_by=as_text(payload.get("impersonatedBy")),
                 id=session_id,
             )
-        except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
+        except BaseException as exc:  # noqa: BLE001 - the same object is raised below
             failure = exc
-        # as `parse_signed_value`: the constructor's frames go
-        BaseException.with_traceback(failure, None)
+        # as `parse_signed_value`: the traceback is cleared and the links are cut
+        frameless(failure)
         raise failure
     finally:
         # A warning a broken log filter raised propagates through here (`diagnostics.unusable`):
@@ -602,10 +603,10 @@ def user_from(
                 banned=banned,
                 ban_expires=as_moment(payload.get("banExpires")),
             )
-        except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
+        except BaseException as exc:  # noqa: BLE001 - the same object is raised below
             failure = exc
-        # as `parse_signed_value`: the constructor's frames go
-        BaseException.with_traceback(failure, None)
+        # as `parse_signed_value`: the traceback is cleared and the links are cut
+        frameless(failure)
         raise failure
     finally:
         # As `session_from`: on the session path `subject` is the token, and the joined row

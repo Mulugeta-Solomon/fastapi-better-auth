@@ -23,6 +23,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, cast
 
+from ..frameless import frameless
 from .diagnostics import unusable
 from .records import StoredSession, StoredUser
 from .upstream import as_flag, as_moment, as_text
@@ -78,10 +79,10 @@ def parse_session_document(document: Mapping[str, Any], subject: str) -> StoredS
                 impersonated_by=as_text(payload.get("impersonatedBy")),
                 id=as_text(payload.get("id")),
             )
-        except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
+        except BaseException as exc:  # noqa: BLE001 - the same object is raised below
             failure = exc
-        # as `parse_signed_value`: the constructor's frames go
-        BaseException.with_traceback(failure, None)
+        # as `parse_signed_value`: the traceback is cleared and the links are cut
+        frameless(failure)
         raise failure
     finally:
         # A warning a broken log filter raised propagates through here (`unusable`): the
@@ -128,10 +129,10 @@ def parse_stored_user(payload: Mapping[str, Any], subject: str) -> StoredUser | 
             return StoredUser(
                 id=identifier, payload=payload, banned=as_flag(banned), ban_expires=ban_expires
             )
-        except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
+        except BaseException as exc:  # noqa: BLE001 - the same object is raised below
             failure = exc
-        # as `parse_signed_value`: the constructor's frames go
-        BaseException.with_traceback(failure, None)
+        # as `parse_signed_value`: the traceback is cleared and the links are cut
+        frameless(failure)
         raise failure
     finally:
         # As `parse_session_document`; `payload` is the user's own data. Rebound, never cleared:

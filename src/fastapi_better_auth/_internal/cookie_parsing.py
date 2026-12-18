@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pydantic import SecretStr
 
 from .errors import InvalidCredential
+from .frameless import frameless
 from .reasons import fingerprint
 
 SIGNATURE_LENGTH = 44
@@ -195,15 +196,17 @@ def parse_signed_value(material: str) -> ParsedCookie:
             )
         try:
             return ParsedCookie(token=token, signature=signature)
-        except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
+        except BaseException as exc:  # noqa: BLE001 - the same object is raised below
             failure = exc
-        # The constructor's frames hold what it was handed and cannot scrub themselves, so they
-        # leave with the traceback, cleared outside the handler through `BaseException` itself:
-        # the error's own class is not asked, so it can neither refuse nor ignore it, and the call
-        # allocates nothing, at a fault where an allocation is what fails. `failure = None` in
+        # The constructor's frames hold what it was handed and cannot scrub themselves. Outside the
+        # handler, `frameless` clears the error's traceback, which holds those frames, and cuts its
+        # cause and context: an error linked beneath the constructor has a traceback of its own
+        # that leads back to them. It writes through `BaseException`, so the error's own class can
+        # neither refuse nor ignore it, and for a `MemoryError` itself it builds nothing. What the
+        # caller is handling is linked again by Python at the `raise`. `failure = None` in
         # `finally` breaks the cycle the raise makes between this frame and the error. Every
         # building site does this.
-        BaseException.with_traceback(failure, None)
+        frameless(failure)
         raise failure
     finally:
         material = decoded = token = signature = ""
