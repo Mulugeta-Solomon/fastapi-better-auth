@@ -151,13 +151,123 @@ REFUSING_KINDS: dict[str, type[BaseException]] = _refusing_kinds()
 """Eighteen failure classes: each slot refused by `__setattr__` with three errors, each slot
 refused by a property, a class that refuses every write, and a frozen dataclass."""
 
+
+class DroppingBySetattr(MemoryError):
+    """A `MemoryError` whose `__setattr__` returns without writing anything."""
+
+    def __setattr__(self, attribute: str, value: object) -> None:
+        del attribute, value
+
+
+class DroppingByProperties(MemoryError):
+    """A `MemoryError` that carries the three link names as properties whose setters do nothing
+    and whose getters answer as if the links were cut."""
+
+    __cause__ = property(lambda self: None, lambda self, value: None)  # pyright: ignore[reportAssignmentType]
+    __context__ = property(lambda self: None, lambda self, value: None)  # pyright: ignore[reportAssignmentType]
+    __suppress_context__ = property(lambda self: False, lambda self, value: None)  # pyright: ignore[reportAssignmentType]
+
+
+class ShadowingByClassAttributes(MemoryError):
+    """A `MemoryError` that carries the three link names as plain class attributes: a write of
+    one lands in the instance `__dict__`, not in the slot."""
+
+    __cause__ = None
+    __context__ = None
+    __suppress_context__ = False
+
+
+class _DroppingMixin:
+    def __setattr__(self, attribute: str, value: object) -> None:
+        del attribute, value
+
+
+class DroppingByAMixin(_DroppingMixin, MemoryError):
+    """A `MemoryError` that gets a `__setattr__` that writes nothing from a mixin listed first."""
+
+
+class _PassingThrough:
+    """A data descriptor that reads through `BaseException`'s own descriptor for `name`, so read
+    through the class it answers with that descriptor, and takes a write without making it."""
+
+    def __init__(self, name: str) -> None:
+        self._base = BaseException.__dict__[name]
+
+    def __get__(self, instance: object, owner: type | None = None) -> object:
+        return self._base.__get__(instance, owner)
+
+    def __set__(self, instance: object, value: object) -> None:
+        del instance, value
+
+
+class _ReadingThrough:
+    """As `_PassingThrough`, with no `__set__`: a write lands in the instance `__dict__`."""
+
+    def __init__(self, name: str) -> None:
+        self._base = BaseException.__dict__[name]
+
+    def __get__(self, instance: object, owner: type | None = None) -> object:
+        return self._base.__get__(instance, owner)
+
+
+class PassingThroughDescriptors(MemoryError):
+    """A `MemoryError` whose three link names are `_PassingThrough` descriptors."""
+
+    __cause__ = _PassingThrough("__cause__")  # pyright: ignore[reportAssignmentType]
+    __context__ = _PassingThrough("__context__")  # pyright: ignore[reportAssignmentType]
+    __suppress_context__ = _PassingThrough("__suppress_context__")  # pyright: ignore[reportAssignmentType]
+
+
+class ReadingThroughDescriptors(MemoryError):
+    """A `MemoryError` whose three link names are `_ReadingThrough` descriptors."""
+
+    __cause__ = _ReadingThrough("__cause__")  # pyright: ignore[reportAssignmentType]
+    __context__ = _ReadingThrough("__context__")  # pyright: ignore[reportAssignmentType]
+    __suppress_context__ = _ReadingThrough("__suppress_context__")  # pyright: ignore[reportAssignmentType]
+
+
+class _AnsweringForSetattr(type):
+    """A metaclass that answers `BaseException.__setattr__` when `__setattr__` is read through
+    the class, whatever the class defines."""
+
+    def __getattribute__(cls, name: str) -> Any:
+        if name == "__setattr__":
+            return BaseException.__setattr__
+        return type.__getattribute__(cls, name)
+
+
+class HidingItsSetattr(MemoryError, metaclass=_AnsweringForSetattr):
+    """A `MemoryError` whose `__setattr__` returns without writing anything, and whose metaclass
+    answers for it with `BaseException`'s."""
+
+    def __setattr__(self, attribute: str, value: object) -> None:
+        del attribute, value
+
+
+DROPPING_KINDS: dict[str, type[BaseException]] = {
+    "links dropped by __setattr__": DroppingBySetattr,
+    "links dropped by properties": DroppingByProperties,
+    "links shadowed by class attributes": ShadowingByClassAttributes,
+    "links dropped by a mixin's __setattr__": DroppingByAMixin,
+    "links dropped by descriptors that read through": PassingThroughDescriptors,
+    "links shadowed by non-data descriptors that read through": ReadingThroughDescriptors,
+    "links dropped by a __setattr__ its metaclass hides": HidingItsSetattr,
+}
+"""Seven failure classes that take a write of a link without making it, and raise nothing: by
+`__setattr__`, by properties, by plain class attributes, by a mixin's `__setattr__`, by data
+descriptors and by non-data descriptors that each answer with `BaseException`'s own descriptor
+when read through the class, and by a `__setattr__` a metaclass answers for with
+`BaseException`'s."""
+
+
 SITE_KINDS: dict[str, type[BaseException]] = {
     "traceback by __setattr__": refusing_the_write_of("__traceback__", AttributeError),
     "traceback by a property": refusing_by_property("__traceback__"),
     "every write": RefusingEveryWrite,
     "a frozen dataclass": FrozenMemoryError,
+    "links dropped by __setattr__": DroppingBySetattr,
 }
-"""The four classes the site rows use."""
+"""The five classes the site rows use."""
 
 
 LINKED_GROUPS = ("group at context", "group at cause")

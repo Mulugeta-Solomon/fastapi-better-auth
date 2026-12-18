@@ -198,10 +198,12 @@ def parse_signed_value(material: str) -> ParsedCookie:
         except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
             failure = exc
         # The constructor's frames hold what it was handed and cannot scrub themselves, so they
-        # leave with the traceback, cleared outside the handler by a store that allocates nothing:
-        # at this fault an allocation is what fails. `failure = None` in `finally` breaks the
-        # cycle the raise makes between this frame and the error. Every building site does this.
-        failure.__traceback__ = None
+        # leave with the traceback, cleared outside the handler through `BaseException` itself:
+        # the error's own class is not asked, so it can neither refuse nor ignore it, and the call
+        # allocates nothing, at a fault where an allocation is what fails. `failure = None` in
+        # `finally` breaks the cycle the raise makes between this frame and the error. Every
+        # building site does this.
+        BaseException.with_traceback(failure, None)
         raise failure
     finally:
         material = decoded = token = signature = ""

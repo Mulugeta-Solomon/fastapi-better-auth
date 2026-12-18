@@ -458,7 +458,8 @@ def _session(claims: Mapping[str, Any], user_model: type[UserModelT]) -> Session
             return Session(user=parsed, expires_at=expires_at, token=None, raw=raw)
         except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
             failure = exc
-        failure.__traceback__ = None  # as `parse_signed_value`: the constructor's frames go
+        # as `parse_signed_value`: the constructor's frames go
+        BaseException.with_traceback(failure, None)
         raise failure
     finally:
         identified = raw = {}

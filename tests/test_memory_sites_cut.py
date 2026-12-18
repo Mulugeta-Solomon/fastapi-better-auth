@@ -283,7 +283,7 @@ async def test_a_rule_that_meets_a_memory_failure_while_handling(
     one_record(seen, plant, f"the {what} raised")
 
 
-# ---------------------------------------------------------------- a class that refuses a write
+# ---------------------------------------------------------------- a class that refuses or drops a write
 
 
 def refused_while_handling(kind: type[BaseException]) -> NoReturn:
@@ -327,7 +327,7 @@ def one_record_without_links(seen: list[Any], message: str, kind: type[BaseExcep
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(SITE_KINDS.values()), ids=list(SITE_KINDS))
 @pytest.mark.parametrize("method", ["extract", "verify"])
-async def test_a_verifier_whose_failure_refuses_writes_while_handling(
+async def test_a_verifier_whose_failure_refuses_or_drops_writes_while_handling(
     method: str, kind: type[BaseException]
 ) -> None:
     with at_emit() as seen:
@@ -348,7 +348,7 @@ async def test_a_verifier_whose_failure_refuses_writes_while_handling(
     ("dependency", "what"),
     [("require", "authorization predicate"), ("membership", "membership lookup")],
 )
-async def test_a_rule_whose_failure_refuses_writes_while_handling(
+async def test_a_rule_whose_failure_refuses_or_drops_writes_while_handling(
     dependency: str, what: str, kind: type[BaseException]
 ) -> None:
     def rule(session: Session[Any]) -> bool:
@@ -373,7 +373,7 @@ async def test_a_rule_whose_failure_refuses_writes_while_handling(
 @covers(("parsing.py", "parse_user"))
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(SITE_KINDS.values()), ids=list(SITE_KINDS))
-async def test_parse_user_whose_failure_refuses_writes_while_handling(
+async def test_parse_user_whose_failure_refuses_or_drops_writes_while_handling(
     kind: type[BaseException], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     raised: list[BaseException] = []

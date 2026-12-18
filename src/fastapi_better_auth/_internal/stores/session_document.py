@@ -80,7 +80,8 @@ def parse_session_document(document: Mapping[str, Any], subject: str) -> StoredS
             )
         except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
             failure = exc
-        failure.__traceback__ = None  # as `parse_signed_value`: the constructor's frames go
+        # as `parse_signed_value`: the constructor's frames go
+        BaseException.with_traceback(failure, None)
         raise failure
     finally:
         # A warning a broken log filter raised propagates through here (`unusable`): the
@@ -129,7 +130,8 @@ def parse_stored_user(payload: Mapping[str, Any], subject: str) -> StoredUser | 
             )
         except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
             failure = exc
-        failure.__traceback__ = None  # as `parse_signed_value`: the constructor's frames go
+        # as `parse_signed_value`: the constructor's frames go
+        BaseException.with_traceback(failure, None)
         raise failure
     finally:
         # As `parse_session_document`; `payload` is the user's own data. Rebound, never cleared:
