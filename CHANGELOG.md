@@ -10,6 +10,10 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.9.2] - 2026-12-21
+
 ### Security
 
 - **A `MemoryError` whose own class took over the writing of `__cause__`, `__context__` or
@@ -634,7 +638,8 @@ it.
 
 Name reservation on PyPI. Not usable.
 
-[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.9.1...main
+[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.9.2...main
+[0.9.2]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.2
 [0.9.1]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.1
 [0.9.0]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.0
 [0.8.1]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.8.1
