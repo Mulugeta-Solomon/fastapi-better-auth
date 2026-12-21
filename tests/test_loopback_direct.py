@@ -40,6 +40,7 @@ import anyio
 import httpx
 import httpx2
 import pytest
+from anyio.abc import SocketAttribute, SocketStream
 
 from fastapi_better_auth import ConfigurationError, Httpx2Transport, HttpxTransport
 from fastapi_better_auth._internal.transport import (
@@ -74,6 +75,8 @@ MAPPED = "[::ffff:127.0.0.1]"
 UNSENT = (TimeoutError, TransportFailure)
 """How a fetch to a loopback port nothing listens on ends: refused, or out of time first."""
 REFUSED_LOOKUP = socket.EAI_NONAME
+TLS_HANDSHAKE = b"\x16"
+"""The first byte of a TLS record that carries a handshake message: a ClientHello, here."""
 
 Loaded = tuple[str | None, str | None]
 
@@ -267,22 +270,54 @@ async def test_a_loopback_request_goes_to_its_address_and_never_to_the_proxy(
     assert request.body == (POSTED if method == "POST" else b"")
 
 
+@dataclass(frozen=True)
+class HungUp:
+    """A listener that hangs up on every connection, and the first bytes each one sent."""
+
+    port: int
+    first_bytes: list[bytes]
+
+
+@contextlib.asynccontextmanager
+async def hanging_up_on_the_first_bytes() -> AsyncGenerator[HungUp, None]:
+    """A handshake sent here fails at once, in the client's own error path, which closes its
+    socket. One left to wait out a timeout could be cancelled mid-handshake by the adapter's
+    deadline instead, when a busy machine stalls the loop past both; httpcore then drops the
+    half-open socket unclosed, and the collector reports it in whichever test runs next."""
+    listener = await anyio.create_tcp_listener(local_host="127.0.0.1")
+    hung_up = HungUp(port=listener.extra(SocketAttribute.local_port), first_bytes=[])
+
+    async def hang_up(stream: SocketStream) -> None:
+        async with stream:
+            with contextlib.suppress(anyio.EndOfStream, anyio.BrokenResourceError):
+                hung_up.first_bytes.append(await stream.receive())
+
+    async with listener, anyio.create_task_group() as group:
+        group.start_soon(listener.serve, hang_up)
+        try:
+            yield hung_up
+        finally:
+            group.cancel_scope.cancel()
+
+
 @pytest.mark.anyio
 async def test_a_loopback_https_request_is_not_tunnelled_through_the_proxy(
     library: Library, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every scheme: an `https` loopback origin would otherwise be a `CONNECT` to the proxy. The
-    address answers in plain text, so the handshake waits out the timeout; where it went is what
-    the row needs, and a server that listens saves the two seconds Windows takes to refuse."""
+    handshake is seen arriving at the address, which hangs up on it, so the fetch fails at once
+    instead of waiting out a deadline; a server that listens also saves the two seconds Windows
+    takes to refuse."""
     async with (
         planted(monkeypatch) as proxy,
-        scripted_server(replying(200)) as served,
-        library.build(timeout=SHORT) as transport,
+        hanging_up_on_the_first_bytes() as address,
+        library.build() as transport,
     ):
         with pytest.raises(TransportFailure):
-            await transport.get(url_on("127.0.0.1", served.port, scheme="https"), max_bytes=CAP)
+            await transport.get(url_on("127.0.0.1", address.port, scheme="https"), max_bytes=CAP)
 
     assert proxy.requests == []
+    assert [each[:1] for each in address.first_bytes] == [TLS_HANDSHAKE]
 
 
 @pytest.mark.anyio
