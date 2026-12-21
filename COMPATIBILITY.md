@@ -216,14 +216,16 @@ Two watched files changed, and nothing this library depends on moved. The lines 
 
 - **`dist/cookies/index.mjs`: the session cookie is built as before.** The block that gives the
   cookie its name, `__Secure-` prefix, `Domain`, `SameSite` and other attributes is unchanged
-  (`:24-40`), one line lower than at 1.7.30. Three things were added. `setSessionCookie` (`:182`) and
+  (`:24-42`), one line lower than at 1.7.30. Three things were added. `setSessionCookie` (`:182`) and
   `setCookieCache` (`:79`) now return without writing a cookie when the session is marked as built
   without a session-store row, which a plugin does for a session it authenticates on every request;
   nothing in `better-auth` itself marks one, and the harness loads no plugin that does (not read for
   other packages). The compact `session_data` cookie is now checked by `verifyCompactCookieCache`
   (`:130-142`, used at `:173` and `:349`), which also refuses a value whose JSON does not
   re-serialise to the text that was signed. This library never parses that cookie: it only notices
-  its name and warns once (`cookie_verifier.py`, `_observe_session_data`).
+  its name and warns once (`cookie_verifier.py`, `_observe_session_data`). `deleteSessionCookie`
+  (`:257`), which clears the cookie of a session that is not found, is unchanged; the boot probe's
+  bearer rung looks only for that header's presence (`remote_probe.py`).
 - **`dist/db/get-migration.mjs`: only array-typed fields moved.** The migrator's column check for a
   `string[]` or `number[]` field now compares the column's type with the dialect's `json` list
   (`:327`) instead of looking for "json" in its name; the MSSQL list gained `json` (`:89-93`). A
