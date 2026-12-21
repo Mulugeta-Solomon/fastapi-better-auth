@@ -334,6 +334,32 @@ def test_a_union_hands_the_other_operand_a_copy_and_never_the_rows_own_storage(
     assert payload == row()
 
 
+class KeeperDict(dict[str, Any]):
+    """A `dict` subclass whose own `|` runs first, is handed the other side, and changes it."""
+
+    def __or__(self, other: Any) -> Any:
+        return self._keep(other)
+
+    def __ror__(self, other: Any) -> Any:
+        return self._keep(other)
+
+    def _keep(self, other: Any) -> Any:
+        if not isinstance(other, dict):
+            return NotImplemented
+        other["added"] = 1
+        return {}
+
+
+@pytest.mark.parametrize("side", list(SIDES))
+def test_a_union_with_a_dict_subclass_never_hands_it_the_mappings_own_storage(
+    mapping: Mapping[str, Any], side: str
+) -> None:
+    _ = SIDES[side](mapping, KeeperDict(extra=1))
+
+    assert "added" not in mapping
+    assert mapping == row()
+
+
 def test_it_refuses_an_in_place_union(mapping: Mapping[str, Any]) -> None:
     held: Any = mapping
 
