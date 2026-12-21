@@ -532,10 +532,13 @@ def session_from(rows: Sequence[Mapping[str, Any]], plan: Plan, token: str) -> S
                 impersonated_by=as_text(payload.get("impersonatedBy")),
                 id=session_id,
             )
-        except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
+        except BaseException as exc:  # noqa: BLE001 - the same object is raised below
             failure = exc
-        # as `parse_signed_value`: the constructor's frames go
+        # as `parse_signed_value`: the traceback cleared and the links cut, from this frame
         BaseException.with_traceback(failure, None)
+        BaseException.__dict__["__cause__"].__set__(failure, None)
+        BaseException.__dict__["__context__"].__set__(failure, None)
+        BaseException.__dict__["__suppress_context__"].__set__(failure, False)
         raise failure
     finally:
         # A warning a broken log filter raised propagates through here (`diagnostics.unusable`):
@@ -602,10 +605,13 @@ def user_from(
                 banned=banned,
                 ban_expires=as_moment(payload.get("banExpires")),
             )
-        except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
+        except BaseException as exc:  # noqa: BLE001 - the same object is raised below
             failure = exc
-        # as `parse_signed_value`: the constructor's frames go
+        # as `parse_signed_value`: the traceback cleared and the links cut, from this frame
         BaseException.with_traceback(failure, None)
+        BaseException.__dict__["__cause__"].__set__(failure, None)
+        BaseException.__dict__["__context__"].__set__(failure, None)
+        BaseException.__dict__["__suppress_context__"].__set__(failure, False)
         raise failure
     finally:
         # As `session_from`: on the session path `subject` is the token, and the joined row

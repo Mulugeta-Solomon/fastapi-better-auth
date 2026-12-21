@@ -2,10 +2,13 @@
 
 Every function of this library scrubs its credential locals in a `finally`; a constructor's own
 frames cannot. So each of the ten places that builds an object from a credential, the stored
-row or the user (`tests/constructor_sites.py`) catches whatever the construction raised, clears
-its traceback outside the handler through `BaseException` itself, and raises the same object from
-its own frame. An error whose own class takes over the writing of `__traceback__`, dropping the
-write or refusing it, leaves the same way (`TAKING_OVER_THE_TRACEBACK`).
+row or the user (`tests/constructor_sites.py`) catches whatever the construction raised and,
+outside the handler, clears its traceback and cuts its cause and context with four calls into
+`BaseException` made from its own frame, then raises the same object. An error whose own class
+takes over the writing of `__traceback__`, dropping the write or refusing it, leaves the same
+way (`TAKING_OVER_THE_TRACEBACK`). An error linked beneath the constructor is
+`test_constructor_links.py`'s; what happens between a site's handler and its `raise` is
+`test_constructor_cut.py`'s.
 
 Each row here puts a stand-in in place of the real class in the building module. The stand-in
 takes the same arguments, keeps them and `HELD` in a frame local, and raises a `MemoryError`, a
@@ -21,7 +24,8 @@ takes the same arguments, keeps them and `HELD` in a frame local, and raises a `
 * called directly, the stand-in's frame is gone while the error is still held, and once the
   error is dropped nothing keeps it alive: no frame of the site holds it in a cycle.
 
-The tripwire at the end walks `src/` for every construction of these classes.
+The tripwire at the end walks `src/` for every construction of these classes and judges the
+shape of the guard around each.
 """
 
 from __future__ import annotations
@@ -64,7 +68,7 @@ from tests.constructor_sites import (
 )
 from tests.emit_frames import Looking, traceback_frames, walked, watching
 from tests.fakes import resolver_of
-from tests.memory_sites import real_frames_of
+from tests.memory_sites import real_frames_of, slots_of
 from tests.recursion_limit import collector_paused
 from tests.refusal_frames import (
     COOKIE_NAME,
@@ -407,32 +411,22 @@ def test_the_constructors_frame_dies_with_the_traceback_and_no_cycle_keeps_the_e
         assert planting.raised_weakly[0]() is None, "a cycle keeps the error alive"
 
 
-# ---------------------------------------------------------------- the chain rides through
+# ---------------------------------------------------------------- the chain is cut
 
 
 CHAINS = ("cause", "context", "context, suppressed")
 
 
-@dataclass(frozen=True)
-class Planted:
-    """An error that already carries a chain, and the chain it was given."""
-
-    error: BaseException
-    cause: BaseException | None
-    context: BaseException | None
-    suppressed: bool
-
-
-def carrying(error: BaseException, chain: str) -> Planted:
+def carrying(error: BaseException, chain: str) -> BaseException:
     """`error` with a cause, or a context shown, or a context hidden. Made and linked here, never
     raised, so no traceback of the earlier failure holds the stand-in's frame."""
     earlier = PlantedValueError("an earlier failure")
     if chain == "cause":
         error.__cause__ = earlier  # also hides the context, as `raise ... from` does
-        return Planted(error, earlier, None, True)
+        return error
     error.__context__ = earlier
     error.__suppress_context__ = chain == "context, suppressed"
-    return Planted(error, None, earlier, chain == "context, suppressed")
+    return error
 
 
 def left_by_call(call: Callable[[], object]) -> BaseException:
@@ -444,33 +438,23 @@ def left_by_call(call: Callable[[], object]) -> BaseException:
     raise AssertionError("the call returned")
 
 
-ENTRY_POINT_SITES = frozenset({"S2", "S3"})
-"""The sites that are `extract`, a public entry point: a `MemoryError` leaves one with its
-`__cause__` and `__context__` cut and `__suppress_context__` false."""
-
-
 @pytest.mark.parametrize("chain", CHAINS)
 @pytest.mark.parametrize("error", list(ERRORS))
 @pytest.mark.parametrize("site", list(SITE_CALLS))
-def test_the_error_that_leaves_a_site_keeps_the_chain_it_carried(
+def test_the_error_that_leaves_a_site_has_its_cause_and_context_cut(
     site: str, error: str, chain: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The same object, so the cause and the context it was raised with are the ones it leaves
-    with: a site that raised it `from None` would hide the context and drop the cause."""
+    """The same object leaves, with no cause, no context and its suppress flag false, whatever
+    chain it was raised with: a site that raised it `from None` would leave a context in place."""
     planted = carrying(ERRORS[error](), chain)
-    planting = Planting(lambda: planted.error)
+    planting = Planting(lambda: planted)
     plant(monkeypatch, site, planting)
 
     left = left_by_call(SITE_CALLS[site])
 
-    assert planting.only is planted.error
-    assert left is planted.error
-    if error == "MemoryError" and site in ENTRY_POINT_SITES:
-        assert (left.__cause__, left.__context__, left.__suppress_context__) == (None, None, False)
-    else:
-        assert left.__cause__ is planted.cause
-        assert left.__context__ is planted.context
-        assert left.__suppress_context__ is planted.suppressed
+    assert planting.only is planted
+    assert left is planted
+    assert slots_of(left)[1:] == (None, None, False)
 
 
 # ---------------------------------------------------------------- a class that takes over the write
@@ -535,7 +519,8 @@ FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
 def constructions(tree: ast.Module, file: str) -> Iterator[Construction]:
-    """Every call that builds one of `BUILT`, with the function it is in and what its guard lacks."""
+    """Every call that builds one of `BUILT`, with the function it is in and what its guard lacks,
+    or, when the guard is whole, what is wrong with how the file binds `BaseException`."""
     parents: Parents = {
         child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
     }
@@ -543,12 +528,12 @@ def constructions(tree: ast.Module, file: str) -> Iterator[Construction]:
         (node for node in ast.walk(tree) if isinstance(node, ast.Call)),
         key=lambda node: (node.lineno, node.col_offset),
     )
+    binding = _binding_problem(tree)
     for call in calls:
         name = _called(call)
         if name in BUILT:
-            yield Construction(
-                file, _function_of(call, parents), name, call.lineno, _problem(call, parents)
-            )
+            problem = _problem(call, parents) or binding
+            yield Construction(file, _function_of(call, parents), name, call.lineno, problem)
 
 
 def _called(call: ast.Call) -> str | None:
@@ -586,17 +571,15 @@ def _problem(call: ast.Call, parents: Parents) -> str | None:
     name = _kept_name(guard)
     if name is None:
         return "no handler of its try is `except BaseException as exc` that keeps `exc` in a name"
-    if not _cleared_then_raised(guard, name, parents):
-        return (
-            f"`BaseException.with_traceback({name}, None)` and `raise {name}` do not follow its try"
-        )
+    if not _cut_then_raised(guard, name, parents):
+        return f"the four `{BUILTIN}` calls on `{name}` and `raise {name}` do not follow its try"
     if not _reset_in_finally(guard, name, parents):
         return f"no finally around it sets `{name} = None`"
     return None
 
 
-def _kept_name(guard: ast.Try) -> str | None:
-    """`failure`, for `except BaseException as exc:` whose body is `failure = exc`."""
+def _kept(guard: ast.Try) -> ast.Assign | None:
+    """`failure = exc`, in a handler of the guard that is `except BaseException as exc:`."""
     for handler in guard.handlers:
         if not (isinstance(handler.type, ast.Name) and handler.type.id == "BaseException"):
             continue
@@ -609,8 +592,14 @@ def _kept_name(guard: ast.Try) -> str | None:
                 and isinstance(statement.value, ast.Name)
                 and statement.value.id == handler.name
             ):
-                return statement.targets[0].id
+                return statement
     return None
+
+
+def _kept_name(guard: ast.Try) -> str | None:
+    """`failure`, for `except BaseException as exc:` whose body is `failure = exc`."""
+    kept = _kept(guard)
+    return None if kept is None else cast("ast.Name", kept.targets[0]).id
 
 
 def _following(node: ast.AST, parents: Parents) -> list[ast.stmt]:
@@ -628,37 +617,91 @@ def _is_none(node: ast.expr | None) -> bool:
     return isinstance(node, ast.Constant) and node.value is None
 
 
-def _clears_through_base_exception(statement: ast.stmt, name: str) -> bool:
-    """`BaseException.with_traceback(name, None)`: the slot is written whatever `name`'s class
-    defines, where an assignment, or the error's own `with_traceback`, goes through its class."""
-    if not (isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call)):
-        return False
-    call = statement.value
-    return (
-        isinstance(call.func, ast.Attribute)
-        and call.func.attr == "with_traceback"
-        and isinstance(call.func.value, ast.Name)
-        and call.func.value.id == "BaseException"
-        and not call.keywords
-        and len(call.args) == 2
-        and isinstance(call.args[0], ast.Name)
-        and call.args[0].id == name
-        and _is_none(call.args[1])
-    )
+CUT_CALLS = (
+    "BaseException.with_traceback({name}, None)",
+    'BaseException.__dict__["__cause__"].__set__({name}, None)',
+    'BaseException.__dict__["__context__"].__set__({name}, None)',
+    'BaseException.__dict__["__suppress_context__"].__set__({name}, False)',
+)
+"""The four statements a guarded site makes on the name it kept the error in, in this order: the
+traceback cleared, the cause and the context cut, and the flag the cause's setter sets made false
+again."""
+
+BUILTIN = "BaseException"
 
 
-def _cleared_then_raised(guard: ast.Try, name: str, parents: Parents) -> bool:
-    following = _following(guard, parents)[:2]
-    if len(following) < 2:
+def is_cut_call(statement: ast.stmt, index: int, name: str) -> bool:
+    """Whether `statement` is the `index`th of `CUT_CALLS` on `name`, as a tree: quoting, spacing
+    and comments aside, nothing differs."""
+    expected = ast.parse(CUT_CALLS[index].format(name=name)).body[0]
+    return ast.dump(statement) == ast.dump(expected)
+
+
+def _cut_then_raised(guard: ast.Try, name: str, parents: Parents) -> bool:
+    following = _following(guard, parents)[: len(CUT_CALLS) + 1]
+    if len(following) <= len(CUT_CALLS):
         return False
-    clear, reraise = following
+    *cuts, reraise = following
     return (
-        _clears_through_base_exception(clear, name)
+        all(is_cut_call(cut, index, name) for index, cut in enumerate(cuts))
         and isinstance(reraise, ast.Raise)
         and isinstance(reraise.exc, ast.Name)
         and reraise.exc.id == name
         and reraise.cause is None
     )
+
+
+def _bound_name(alias: ast.alias, node: ast.Import | ast.ImportFrom) -> str:
+    """The name an import binds: its `as` name, or for `import a.b` the first part, `a`."""
+    if alias.asname is not None:
+        return alias.asname
+    return alias.name.split(".", 1)[0] if isinstance(node, ast.Import) else alias.name
+
+
+def _binds(node: ast.AST, name: str) -> list[ast.AST]:
+    """What in `node` itself binds `name`: a definition, a target, a parameter, a handler, an
+    import's alias, or a pattern's capture."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return [node] if node.name == name else []
+    if isinstance(node, ast.Name):
+        return [node] if node.id == name and not isinstance(node.ctx, ast.Load) else []
+    if isinstance(node, ast.arg):
+        return [node] if node.arg == name else []
+    if isinstance(node, ast.ExceptHandler):
+        return [node] if node.name == name else []
+    if isinstance(node, (ast.MatchAs, ast.MatchStar)):
+        return [node] if node.name == name else []
+    if isinstance(node, ast.MatchMapping):
+        return [node] if node.rest == name else []
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return [alias for alias in node.names if _bound_name(alias, node) == name]
+    if type(node).__name__ in TYPE_PARAMETERS:
+        return [node] if getattr(node, "name", None) == name else []
+    return []
+
+
+TYPE_PARAMETERS = frozenset({"TypeVar", "ParamSpec", "TypeVarTuple"})
+"""The nodes of a type parameter list (Python 3.12 on), each of which binds its `name`."""
+
+BINDING = f"the file must bind `{BUILTIN}` nowhere and have no star import"
+
+
+def _star_imports(tree: ast.Module) -> list[ast.ImportFrom]:
+    return [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and any(alias.name == "*" for alias in node.names)
+    ]
+
+
+def _binding_problem(tree: ast.Module) -> str | None:
+    """`None` when nothing in the file binds `BaseException`, at module level or in any function,
+    and it has no star import; otherwise what is wrong."""
+    bindings = [found for node in ast.walk(tree) for found in _binds(node, BUILTIN)]
+    stars = _star_imports(tree)
+    if not bindings and not stars:
+        return None
+    return f"{BINDING}: it binds it {len(bindings)} times and has {len(stars)} star imports"
 
 
 def _sets_none(statement: ast.stmt, name: str) -> bool:
@@ -684,6 +727,49 @@ def _reset_in_finally(guard: ast.Try, name: str, parents: Parents) -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class Guard:
+    """One site's guard, as the tripwire finds it in the source of the site's file."""
+
+    first_line: int
+    """The line the function's code object starts on: its first decorator, or its `def`."""
+    kept: ast.Assign
+    """The handler's `failure = exc`."""
+    name: str
+    """The name the handler keeps the error in."""
+    following: tuple[ast.stmt, ...]
+    """The statements after the try, in the list that holds it."""
+    statements: tuple[ast.stmt, ...]
+    """Every statement in the function, wherever it is."""
+
+
+def guard_in(source: str, function: str, built: str) -> Guard:
+    """The guard around the one call in `function` that builds `built`."""
+    tree = ast.parse(source)
+    parents: Parents = {
+        child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+    }
+    for call in (node for node in ast.walk(tree) if isinstance(node, ast.Call)):
+        if _called(call) != built or _function_of(call, parents) != function:
+            continue
+        guard = _guard_of(call, parents)
+        assert guard is not None, f"{function} builds {built} outside a try"
+        kept = _kept(guard)
+        assert kept is not None, f"no handler around {built} in {function} keeps the error"
+        owner: ast.AST | None = parents.get(guard)
+        while owner is not None and not isinstance(owner, FUNCTIONS):
+            owner = parents.get(owner)
+        assert isinstance(owner, FUNCTIONS)
+        return Guard(
+            first_line=min([owner.lineno, *(each.lineno for each in owner.decorator_list)]),
+            kept=kept,
+            name=cast("ast.Name", kept.targets[0]).id,
+            following=tuple(_following(guard, parents)),
+            statements=tuple(node for node in ast.walk(owner) if isinstance(node, ast.stmt)),
+        )
+    raise AssertionError(f"{function} builds no {built}")
+
+
 def aliased_imports(tree: ast.Module, file: str) -> Iterator[str]:
     """Each import that binds a name in `BUILT` under another name: the tripwire reads the name a
     call is made by, so an alias would hide the place that builds it."""
@@ -707,9 +793,11 @@ def src_constructions() -> list[Construction]:
 
 GUIDE = (
     "guard it as `parse_signed_value` does: a try whose handler is `except BaseException as exc:"
-    " failure = exc`, then `BaseException.with_traceback(failure, None)` and `raise failure`"
-    " straight after that try, inside a finally that sets `failure = None`; then add it to `GUARDED` in"
-    " tests/constructor_sites.py"
+    " failure = exc`, then straight after that try the four calls "
+    + ", ".join(f"`{call.format(name='failure')}`" for call in CUT_CALLS)
+    + ", in that order, and `raise failure`, inside a finally that sets `failure = None`, in a"
+    " file that binds `BaseException` nowhere and has no star import; then add it to `PLACES`"
+    " in tests/constructor_sites.py"
 )
 ALIAS_GUIDE = "import it under its own name so the tripwire can see where it is built"
 
@@ -738,6 +826,9 @@ def test_no_module_imports_a_built_class_under_another_name() -> None:
     assert not aliased, "\n".join([*aliased, ALIAS_GUIDE])
 
 
+CALLS = [f"        {call.format(name='failure')}\n" for call in CUT_CALLS]
+CUT_BLOCK = "".join(CALLS)
+
 GUARDED_SOURCE = (
     "def guarded(token):\n"
     "    failure = None\n"
@@ -747,7 +838,7 @@ GUARDED_SOURCE = (
     "        except BaseException as exc:\n"
     "            failure = exc\n"
     "        # a comment between the statements changes nothing\n"
-    "        BaseException.with_traceback(failure, None)\n"
+    f"{CUT_BLOCK}"
     "        raise failure\n"
     "    finally:\n"
     "        token = ''\n"
@@ -776,36 +867,104 @@ def test_the_tripwire_sees_a_new_site_and_an_unguarded_one() -> None:
     ]
 
 
+def in_place_of_the_cut(*statements: str) -> str:
+    return GUARDED_SOURCE.replace(CUT_BLOCK, "".join(f"        {each}\n" for each in statements))
+
+
+def calls(*indices: int, name: str = "failure") -> list[str]:
+    return [CUT_CALLS[index].format(name=name) for index in indices]
+
+
+NOT_FOLLOWED = "do not follow its try"
+IN_THE_HANDLER = "".join(f"    {line}" for line in CALLS)
+
+
 @pytest.mark.parametrize(
     ("what", "broken", "expected"),
     [
+        *(
+            (
+                f"the call {CUT_CALLS[index]} missing",
+                GUARDED_SOURCE.replace(CALLS[index], ""),
+                NOT_FOLLOWED,
+            )
+            for index in range(len(CUT_CALLS))
+        ),
+        ("none of the four", GUARDED_SOURCE.replace(CUT_BLOCK, ""), NOT_FOLLOWED),
         (
-            "no clear",
-            GUARDED_SOURCE.replace("        BaseException.with_traceback(failure, None)\n", ""),
-            "do not follow its try",
+            "the flag written before the cause",
+            in_place_of_the_cut(*calls(0, 3, 1, 2)),
+            NOT_FOLLOWED,
         ),
         (
-            "cleared by assignment",
-            GUARDED_SOURCE.replace(
-                "BaseException.with_traceback(failure, None)", "failure.__traceback__ = None"
+            "frameless in place of the four",
+            in_place_of_the_cut("frameless(failure)"),
+            NOT_FOLLOWED,
+        ),
+        (
+            "a statement between two of the four",
+            in_place_of_the_cut(*calls(0, 1), "pass", *calls(2, 3)),
+            NOT_FOLLOWED,
+        ),
+        (
+            "the four inside the handler",
+            GUARDED_SOURCE.replace(CUT_BLOCK, "").replace(
+                "            failure = exc\n", f"            failure = exc\n{IN_THE_HANDLER}"
             ),
-            "do not follow its try",
+            NOT_FOLLOWED,
         ),
         (
-            "cleared through the error's own with_traceback",
-            GUARDED_SOURCE.replace(
-                "BaseException.with_traceback(failure, None)", "failure.with_traceback(None)"
-            ),
-            "do not follow its try",
+            "one of the four on another name",
+            in_place_of_the_cut(*calls(0, 1), *calls(2, name="exc"), *calls(3)),
+            NOT_FOLLOWED,
         ),
         (
-            "the traceback of another name cleared",
-            GUARDED_SOURCE.replace(
-                "BaseException.with_traceback(failure, None)",
-                "BaseException.with_traceback(exc, None)",
+            "the links assigned in place of the calls",
+            in_place_of_the_cut(
+                "failure.__traceback__ = None",
+                "failure.__cause__ = None",
+                "failure.__context__ = None",
+                "failure.__suppress_context__ = False",
             ),
-            "do not follow its try",
+            NOT_FOLLOWED,
         ),
+        (
+            "the four after the raise",
+            GUARDED_SOURCE.replace(CUT_BLOCK, "").replace(
+                "        raise failure\n", f"        raise failure\n{CUT_BLOCK}"
+            ),
+            NOT_FOLLOWED,
+        ),
+        (
+            "BaseException rebound at module level",
+            GUARDED_SOURCE + "BaseException = Exception\n",
+            BINDING,
+        ),
+        (
+            "BaseException rebound inside the function",
+            GUARDED_SOURCE.replace(
+                "def guarded(token):\n", "def guarded(token):\n    BaseException = Exception\n"
+            ),
+            BINDING,
+        ),
+        (
+            "BaseException a parameter of the function",
+            GUARDED_SOURCE.replace(
+                "def guarded(token):\n", "def guarded(token, BaseException=Exception):\n"
+            ),
+            BINDING,
+        ),
+        (
+            "another name imported as BaseException",
+            "from .errors import Refused as BaseException\n" + GUARDED_SOURCE,
+            BINDING,
+        ),
+        (
+            "a class named BaseException",
+            GUARDED_SOURCE + "class BaseException(Exception):\n    pass\n",
+            BINDING,
+        ),
+        ("a star import", "from .errors import *\n" + GUARDED_SOURCE, BINDING),
         (
             "no reset",
             GUARDED_SOURCE.replace("        failure = None\n", "        pass\n"),
@@ -814,12 +973,12 @@ def test_the_tripwire_sees_a_new_site_and_an_unguarded_one() -> None:
         (
             "no raise",
             GUARDED_SOURCE.replace("        raise failure\n", "        pass\n"),
-            "do not follow its try",
+            NOT_FOLLOWED,
         ),
         (
             "raised from None",
             GUARDED_SOURCE.replace("raise failure", "raise failure from None"),
-            "do not follow its try",
+            NOT_FOLLOWED,
         ),
         (
             "a handler for Exception only",

@@ -250,14 +250,19 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   outside its declared types (a header value that is not a string, say) makes the library raise
   before it has dropped that answer, which the logged traceback then holds. Last, a
   `StoredSession`, `StoredUser` or `TransportResponse` that your own store or transport builds
-  raises from its constructor when a value is wrong or memory runs out, and that error carries
-  the constructor's frames, which hold every value you passed: the token, the row, the user, the
-  upstream answer. Where the library builds a record itself, it takes those frames off the error;
-  where you build one, do the same before the error leaves your code or reaches a reporter that
-  captures frame locals: catch it, clear its traceback with
-  `BaseException.with_traceback(error, None)` outside the `except` (an assignment to
-  `__traceback__` goes through the error's own class, which can refuse or ignore it), and raise
-  the same object again.
+  raises from its constructor when a value is wrong or memory runs out. That error's traceback
+  holds the constructor's frames, which hold every value you passed: the token, the row, the user,
+  the upstream answer. An error linked to it as its `__cause__` or `__context__` has a traceback of
+  its own that can lead to the same frames. Where the library builds a `StoredSession` or a
+  `StoredUser` itself, it clears the traceback and cuts both links before the error leaves; where
+  you build any of the three, do the same before the error leaves your code or reaches a reporter
+  that captures frame locals: catch it and, outside the `except`, call
+  `BaseException.with_traceback(error, None)`,
+  `BaseException.__dict__["__cause__"].__set__(error, None)`,
+  `BaseException.__dict__["__context__"].__set__(error, None)` and
+  `BaseException.__dict__["__suppress_context__"].__set__(error, False)` (an assignment to any of
+  these goes through the error's own class, which can refuse or ignore it; the last call sets back
+  a flag that cutting the cause sets), and raise the same object again.
 
 ## Deployment hazards this library cannot fix
 

@@ -23,12 +23,23 @@ answer a UTC offset) and `payload` (the session as Better Auth stores it), and o
 called. [Mode A](mode-a-cookie.md#quickstart) has a complete in-memory store.
 
 Either record raises `ValueError` for a moment that is not aware, and any constructor can fail
-when memory runs out. That error carries the constructor's frames, which hold every value you
-passed it, the token included. The shipped stores take them off before the error leaves; in a
-store of your own, catch the error, clear its traceback with
-`BaseException.with_traceback(error, None)` outside the `except` (an assignment to `__traceback__`
-goes through the error's own class, which can refuse or ignore it), and raise it again.
-`SECURITY.md` lists this beside the other frames that are yours to scrub.
+when memory runs out. That error's traceback holds the constructor's frames, which hold every
+value you passed it, the token included; an error linked to it as its `__cause__` or
+`__context__` has a traceback of its own that can lead to the same frames. The shipped stores
+clear the traceback and cut both links before the error leaves. In a store of your own, catch the
+error and, outside the `except`, make these four calls, then raise it again:
+
+```text
+BaseException.with_traceback(error, None)
+BaseException.__dict__["__cause__"].__set__(error, None)
+BaseException.__dict__["__context__"].__set__(error, None)
+BaseException.__dict__["__suppress_context__"].__set__(error, False)
+```
+
+An assignment to any of these goes through the error's own class, which can refuse or ignore it;
+these calls do not. The fourth sets back a flag that cutting the cause sets, so that an error your
+caller was handling still shows as the context. `SECURITY.md` lists this beside the other frames
+that are yours to scrub.
 
 ## The shipped stores
 

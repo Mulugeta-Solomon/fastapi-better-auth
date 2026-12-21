@@ -31,6 +31,22 @@ notes". The full release notes for each version are on the
   constructor's own error leaves, and its own traceback no longer holds the constructor's frames.
   `docs/stores.md` and `SECURITY.md` now give the same call to the author of a store or transport.
   No class that does this is known.
+- **An error that left the constructor of an object built from a credential could still lead to
+  the constructor's frames through an error linked to it.** Each of these places cleared the
+  traceback of the error that left and kept its `__cause__` and `__context__`. An error that was
+  raised beneath the constructor and linked to the one that left has a traceback of its own, and
+  the frames on it lead back to the constructor's frame and what it had been handed. It takes
+  code the library does not own beneath the constructor, a time zone object for one, raising an
+  error that the constructor lets through, `from` another or while handling another. No such
+  object is known. Each of these places now also sets the error's `__cause__` and `__context__` to
+  `None` and its `__suppress_context__` to false, through `BaseException` itself: the same object
+  leaves, its class and message unchanged, with a traceback that starts again at the place that
+  raises it. If the caller of the library is itself handling an error, Python links that error as
+  the `__context__` when the error is raised, as it did before, and the library does not touch it.
+  **What changes for you:** an error from these places no longer carries an earlier error raised
+  beneath the constructor, so a log or a reporter no longer shows that earlier error.
+  `docs/stores.md` and `SECURITY.md` give the matching calls to the author of a store or
+  transport.
 
 ### Project
 

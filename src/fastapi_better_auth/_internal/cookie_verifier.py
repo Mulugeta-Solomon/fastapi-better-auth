@@ -318,8 +318,11 @@ class CookieVerifier:
                     return CookieCredential(pairs=matched, facts=facts)
                 except BaseException as exc:  # noqa: BLE001 - the same object is raised below
                     failure = exc
-                # as `parse_signed_value`: the constructor's frames go
+                # as `parse_signed_value`: the traceback cleared and the links cut, from this frame
                 BaseException.with_traceback(failure, None)
+                BaseException.__dict__["__cause__"].__set__(failure, None)
+                BaseException.__dict__["__context__"].__set__(failure, None)
+                BaseException.__dict__["__suppress_context__"].__set__(failure, False)
                 raise failure
             except MemoryError as exc:
                 starved = exc
@@ -572,10 +575,13 @@ def _session(
                 origin=origin,
                 raw=raw,
             )
-        except BaseException as exc:  # noqa: BLE001 - the same object is raised below, unchanged
+        except BaseException as exc:  # noqa: BLE001 - the same object is raised below
             failure = exc
-        # as `parse_signed_value`: the constructor's frames go
+        # as `parse_signed_value`: the traceback cleared and the links cut, from this frame
         BaseException.with_traceback(failure, None)
+        BaseException.__dict__["__cause__"].__set__(failure, None)
+        BaseException.__dict__["__context__"].__set__(failure, None)
+        BaseException.__dict__["__suppress_context__"].__set__(failure, False)
         raise failure
     finally:
         token = ""
