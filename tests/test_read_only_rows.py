@@ -198,6 +198,29 @@ def test_reversed_answers_the_keys_last_first(mapping: Mapping[str, Any]) -> Non
     assert list(reversed(held)) == list(reversed(list(row())))
 
 
+def test_each_view_reverses_and_names_a_read_only_mapping_of_the_row(
+    mapping: Mapping[str, Any],
+) -> None:
+    """As a `dict` view does: `reversed()` works on it, and `.mapping` reads the same row."""
+    held: Any = mapping
+    views: dict[str, Any] = {"keys": held.keys(), "values": held.values(), "items": held.items()}
+
+    assert list(reversed(views["keys"])) == list(reversed(list(row().keys())))
+    assert list(reversed(views["values"])) == list(reversed(list(row().values())))
+    assert list(reversed(views["items"])) == list(reversed(list(row().items())))
+    for view in views.values():
+        assert view.mapping == row()
+        with pytest.raises(TypeError):
+            view.mapping["token"] = "another"
+
+
+def test_the_key_and_item_views_answer_set_operations(mapping: Mapping[str, Any]) -> None:
+    assert mapping.keys() == set(row())
+    assert mapping.keys() & {"token", "absent"} == {"token"}
+    assert ("token", TOKEN) in mapping.items()
+    assert mapping.keys().isdisjoint({"absent"})
+
+
 # ---------------------------------------------------------------- pickling and copying
 
 
