@@ -248,7 +248,9 @@ class Session(BaseModel, Generic[UserT]):
     pickling any `SecretStr` does, so never pickle a session into a cache, a queue or a log.
     """
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    # A refusal while building one is logged with its text: that text names the field and the
+    # error type, never the input (the user, the row, a cookie).
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
     user: UserT
     expires_at: AwareDatetime | None
