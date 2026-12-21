@@ -308,6 +308,32 @@ def test_a_payload_joins_with_a_foreign_operand_as_a_mappingproxy_does(
     assert got == expected
 
 
+class Keeper:
+    """An operand that keeps what it is handed, then adds a key to it."""
+
+    def __or__(self, other: Any) -> Any:
+        return self._keep(other)
+
+    def __ror__(self, other: Any) -> Any:
+        return self._keep(other)
+
+    def _keep(self, other: Any) -> Any:
+        if not isinstance(other, dict):
+            return NotImplemented
+        other["added"] = 1
+        return {}
+
+
+@pytest.mark.parametrize("side", list(SIDES))
+def test_a_union_hands_the_other_operand_a_copy_and_never_the_rows_own_storage(
+    payload: Mapping[str, Any], side: str
+) -> None:
+    _ = SIDES[side](payload, Keeper())
+
+    assert "added" not in payload
+    assert payload == row()
+
+
 def test_it_refuses_an_in_place_union(mapping: Mapping[str, Any]) -> None:
     held: Any = mapping
 

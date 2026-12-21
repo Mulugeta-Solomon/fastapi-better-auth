@@ -50,7 +50,8 @@ class ReadOnlyMapping(Mapping[str, Any]):
 
     Every value stays readable by key. `keys()`, `values()` and `items()` print through this
     `repr`, and reverse and name their mapping as a `dict`'s views do. `.copy()`, `|` and
-    `reversed()` answer as `mappingproxy`'s do: a plain `dict`, or the keys last first.
+    `reversed()` answer as `mappingproxy`'s do: a plain `dict` (`|` with a `dict`), or the keys
+    last first.
     """
 
     __slots__ = ("_data",)
@@ -106,16 +107,24 @@ class ReadOnlyMapping(Mapping[str, Any]):
 
 
 class FrozenRow(ReadOnlyMapping):
-    """`StoredSession.payload` and `StoredUser.payload`. Refuses pickling and copying, as the
-    `mappingproxy` it replaces does."""
+    """`StoredSession.payload` and `StoredUser.payload`. Joins with `|` and refuses pickling and
+    copying, as the `mappingproxy` it replaces does."""
 
     __slots__ = ()
 
-    def __or__(self, other: object) -> dict[str, Any]:
-        # As `mappingproxy` reads another `mappingproxy` as the `dict` it holds.
-        if type(other) is FrozenRow:
-            return self._data | other._data
-        return super().__or__(other)
+    def __or__(self, other: Any) -> Any:
+        # As `mappingproxy` does: each side is read as the `dict` it holds and the other operand's
+        # own `|` answers. A copy is handed over, never the row's own storage.
+        if ReadOnlyMapping in type(other).__mro__:
+            if type(other) is not FrozenRow:
+                return NotImplemented
+            other = other.copy()
+        return self.copy() | other
+
+    def __ror__(self, other: Any) -> Any:
+        if ReadOnlyMapping in type(other).__mro__:
+            return NotImplemented
+        return other | self.copy()
 
     def __reduce_ex__(self, protocol: SupportsIndex, /) -> NoReturn:
         raise TypeError(f"cannot pickle {type(self).__name__!r} object")
