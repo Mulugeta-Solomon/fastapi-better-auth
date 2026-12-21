@@ -1,8 +1,7 @@
 """A `ValidationError` raised while a `Session` is built shows no input in its message.
 
 `Session` sets `hide_input_in_errors`, so pydantic's message names the field and the error type
-and leaves out `input_value` and `input_type`. The message only: the error object still holds
-what it was given, as any exception holds its arguments.
+and leaves out `input_value` and `input_type`.
 
 Through a real authentication, a `Session` refused while it is built is logged by the library
 with the error's text. The rows plant an error inside the instance check pydantic asks of the

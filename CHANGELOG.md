@@ -58,20 +58,22 @@ notes". The full release notes for each version are on the
   when the token is the row's last key. The library's own calls now hand pydantic an exact `dict`
   of each row, since `parse_user` and `Session(raw=...)` turn this library's own read-only
   mappings into one before pydantic reads them, so pydantic makes that check on no row the
-  library hands it and that error is not raised for one. A `ValidationError` raised while a
-  `Session` is built no longer shows its input in its message, and a record's `payload` and
+  library hands it and that error is not raised for one. A `ValidationError` raised by building
+  a `Session` directly no longer shows its input in its message, and a record's `payload` and
   `Session.raw` now print their keys and no value. **What changes for you:** `repr()` and `str()`
   of `StoredSession.payload`, `StoredUser.payload` and `Session.raw`, and of their `keys()`,
   `values()` and `items()`, show each key with `<redacted>` in place of its value; they showed the
-  values (`Session.raw` masked `token` alone). A `ValidationError` raised while a `Session` is
-  built no longer shows `input_value` and `input_type` in its message. A user model's validators
+  values (`Session.raw` masked `token` alone). A `ValidationError` raised by building a `Session`
+  directly (`Session(...)`, `Session.model_validate(...)`) no longer shows `input_value` and
+  `input_type` in its message. A user model's validators
   receive an exact `dict` of the stored row where they received a read-only mapping, so a
   `strict=True` user model, which refused every stored row, now parses it. A record's `payload`
   is a private read-only mapping rather than a `types.MappingProxyType`, and its views are no
   longer `dict` views, so a check for either type no longer matches. It reads, compares, answers
   `.copy()`, `|` and `reversed()`, and refuses `pickle`, `copy.copy` and `copy.deepcopy`, as
   before. `Session.raw` pickles at protocols 2 and up and refuses 0 and 1, as before, gains
-  `.copy()`, `|` with a `dict` and `reversed()`, and a `Session` pickled by 0.9.1 still loads.
+  `.copy()`, `|` with a `dict` and `reversed()`, and its `keys()`, `values()` and `items()` gain
+  `reversed()` and `.mapping`; a `Session` pickled by 0.9.1 still loads.
 
 ### Project
 
