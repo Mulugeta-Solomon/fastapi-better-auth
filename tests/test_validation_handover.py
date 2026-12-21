@@ -27,7 +27,7 @@ from types import MappingProxyType
 from typing import Any, cast
 
 import pytest
-from pydantic import ConfigDict
+from pydantic import ConfigDict, model_validator
 from starlette.requests import HTTPConnection
 
 from fastapi_better_auth import (
@@ -269,3 +269,43 @@ def test_the_fault_fires_for_each_row_type_and_answers_for_anything_else() -> No
     assert (refused, fault.fired) == (3, 3)
     assert answers == (True, False)
     assert ("Mapping", "builtins.dict") in fault.pairs
+
+
+# ---------------------------------------------------------------- what the user model receives
+
+
+class StrictMember(User):
+    """A user model in strict mode, which takes a mapping only as an exact `dict`."""
+
+    model_config = ConfigDict(strict=True)
+
+
+SEEN_BEFORE: list[type] = []
+
+
+class Inspecting(User):
+    """A user model whose own before-validator records the type of what it was handed."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def record(cls, data: object) -> object:
+        SEEN_BEFORE.append(type(data))
+        return data
+
+
+@pytest.mark.anyio
+async def test_a_strict_user_model_parses_a_stored_row() -> None:
+    session = await outcome(_own_store(StrictMember))
+
+    assert isinstance(session, Session)
+    assert type(cast("Session[User]", session).user) is StrictMember
+
+
+@pytest.mark.anyio
+async def test_a_user_models_before_validator_is_handed_a_dict() -> None:
+    SEEN_BEFORE.clear()
+
+    session = await outcome(_own_store(Inspecting))
+
+    assert isinstance(session, Session)
+    assert SEEN_BEFORE == [dict]
