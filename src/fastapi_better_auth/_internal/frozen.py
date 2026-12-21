@@ -87,14 +87,15 @@ class ReadOnlyMapping(Mapping[str, Any]):
         return dict(self._data)
 
     def __or__(self, other: object) -> dict[str, Any]:
+        # A `dict` subclass's own `|` runs first and is handed the other side: a copy, never `_data`.
         if not isinstance(other, dict):
             return NotImplemented
-        return self._data | other
+        return self.copy() | other
 
     def __ror__(self, other: object) -> dict[str, Any]:
         if not isinstance(other, dict):
             return NotImplemented
-        return cast("dict[str, Any]", other) | self._data
+        return cast("dict[str, Any]", other) | self.copy()
 
     def __ior__(self, other: object) -> NoReturn:
         # Without it, `|=` would fall back to `|` and rebind the name to a `dict`.
