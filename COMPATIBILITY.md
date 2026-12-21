@@ -233,6 +233,14 @@ Two watched files changed, and nothing this library depends on moved. The lines 
   (`:551`). The harness and the documents define no such field. What the documents cite is
   unchanged: a required field's column is `NOT NULL` (`:618`, `:647`) and a migration that ran clears
   the kept schema mismatch (`:673`), each four lines lower than at 1.7.30.
+- **Outside the watched files the `jwt` plugin moved; what this library reads of it did not.** The
+  plugin now gives a stored RSA key that carries no algorithm `RS256`, or `PS256` when that is the
+  configured one; before, such a key got the configured algorithm whatever it was, `EdDSA` by
+  default. A new RSA key pair is now generated with a 3072-bit modulus unless the configuration
+  names another. This library takes each key's algorithm from the published key set, uses a key
+  only when the verifier's `algorithms` lists that algorithm, and accepts an RSA key of 2048 bits
+  or more (`jwks.py`), so a deployment that verified before verifies as before. The live JWT tests
+  run against the plugin's default, `EdDSA`.
 
 ## Backend lines
 
