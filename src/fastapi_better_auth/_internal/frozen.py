@@ -2,18 +2,55 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import ItemsView, Iterator, KeysView, Mapping, ValuesView
 from typing import Any, NoReturn, SupportsIndex, cast
 
 HIDDEN = "<redacted>"
 
 
+class _Keys(KeysView[str]):
+    """A `dict` view's `reversed()` and `.mapping`, printed through the mapping's own `repr`."""
+
+    __slots__ = ()
+
+    @property
+    def mapping(self) -> Mapping[str, Any]:
+        return self._mapping
+
+    def __reversed__(self) -> Iterator[str]:
+        return reversed(cast("ReadOnlyMapping", self._mapping))
+
+
+class _Values(ValuesView[Any]):
+    __slots__ = ()
+
+    @property
+    def mapping(self) -> Mapping[str, Any]:
+        return cast("Mapping[str, Any]", self._mapping)
+
+    def __reversed__(self) -> Iterator[Any]:
+        held = cast("ReadOnlyMapping", self._mapping)
+        return (held[key] for key in reversed(held))
+
+
+class _Items(ItemsView[str, Any]):
+    __slots__ = ()
+
+    @property
+    def mapping(self) -> Mapping[str, Any]:
+        return self._mapping
+
+    def __reversed__(self) -> Iterator[tuple[str, Any]]:
+        held = cast("ReadOnlyMapping", self._mapping)
+        return ((key, held[key]) for key in reversed(held))
+
+
 class ReadOnlyMapping(Mapping[str, Any]):
     """A read-only copy of a row, one level deep, whose `repr` and `str` show keys and no value.
 
-    Every value stays readable by key. `keys()`, `values()` and `items()` are the `Mapping`
-    views, which print through this `repr`. `.copy()`, `|` and `reversed()` answer as
-    `mappingproxy`'s do: a plain `dict`, or the keys last first.
+    Every value stays readable by key. `keys()`, `values()` and `items()` print through this
+    `repr`, and reverse and name their mapping as a `dict`'s views do. `.copy()`, `|` and
+    `reversed()` answer as `mappingproxy`'s do: a plain `dict`, or the keys last first.
     """
 
     __slots__ = ("_data",)
@@ -35,6 +72,15 @@ class ReadOnlyMapping(Mapping[str, Any]):
 
     def __reversed__(self) -> Iterator[str]:
         return reversed(self._data)
+
+    def keys(self) -> KeysView[str]:
+        return _Keys(self)
+
+    def values(self) -> ValuesView[Any]:
+        return _Values(self)
+
+    def items(self) -> ItemsView[str, Any]:
+        return _Items(self)
 
     def copy(self) -> dict[str, Any]:
         return dict(self._data)
