@@ -37,7 +37,7 @@ services:
       retries: 30
 
   redis:
-    image: redis:8.10-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+    image: redis:8.10-alpine@sha256:2a58d42216369bf49c5054fd0c6dd01586c1805f84af3ec93a3bcb88f8d119cd
     ports:
       - "127.0.0.1:${HARNESS_REDIS_PORT:-16379}:6379"
     healthcheck:
