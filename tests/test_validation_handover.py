@@ -2,7 +2,10 @@
 
 A stored row reaches pydantic twice on every authentication: the user row, which `parse_user`
 validates into the application's user model, and the session row, which becomes `Session.raw`.
-Each is handed on as an exact `dict`, so pydantic never asks an instance check of a stored row.
+The library's own calls hand each on as an exact `dict`, so pydantic asks no instance check of a
+row the library hands it. An application that validates `record.payload` or `session.raw` with
+a model of its own hands pydantic the read-only mapping itself; these rows are not about that.
+The user model therefore receives a `dict`, which the last two tests pin.
 
 Each row here runs one authentication through a shipped verifier (cookie over each store the unit
 suite can run, remote, bearer) with `abc.ABCMeta.__instancecheck__` replaced. The replacement
