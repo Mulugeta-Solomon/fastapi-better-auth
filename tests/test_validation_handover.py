@@ -42,6 +42,7 @@ from fastapi_better_auth import (
     StoredSession,
     StoredUser,
     User,
+    parse_user,
 )
 from tests import cookies, remote_fixtures
 from tests.fakes import resolver_of
@@ -272,6 +273,27 @@ def test_the_fault_fires_for_each_row_type_and_answers_for_anything_else() -> No
     assert (refused, fault.fired) == (3, 3)
     assert answers == (True, False)
     assert ("Mapping", "builtins.dict") in fault.pairs
+
+
+def _session_over_another_raw(raw: Mapping[str, Any]) -> object:
+    return Session(user=User(id="u1"), expires_at=None, raw=raw)
+
+
+HANDS_ON: dict[str, Callable[[Mapping[str, Any]], object]] = {
+    "Session(raw=...)": _session_over_another_raw,
+    "parse_user": lambda raw: parse_user(User, raw),
+}
+
+
+@pytest.mark.parametrize("call", list(HANDS_ON))
+def test_a_session_raw_handed_on_is_read_as_a_dict(call: str) -> None:
+    other = Session(user=User(id="u1"), expires_at=None, raw={"id": "s1", "userId": "u1"})
+
+    with planted() as fault:
+        HANDS_ON[call](other.raw)
+
+    assert fault.fired == 0, fault.seen()
+    assert fault.unraisable == [], fault.seen()
 
 
 # ---------------------------------------------------------------- what the user model receives

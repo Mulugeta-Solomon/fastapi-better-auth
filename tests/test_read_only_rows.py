@@ -19,12 +19,14 @@ import json
 import pickle
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
+from types import MappingProxyType
 from typing import Any
 
 import pytest
 from pydantic import SecretStr
 
 from fastapi_better_auth import Session, StoredSession, StoredUser, User
+from fastapi_better_auth._internal.frozen import plain
 
 TOKEN = "made-up-token-for-a-row-6f1d0c94b2"
 EMAIL = "row-owner@example.com"
@@ -104,6 +106,24 @@ def test_printing_a_record_shows_no_value_of_its_row() -> None:
     assert [value for value in (TOKEN, EMAIL) if value in shown] == []
 
 
+VIEWS: dict[str, Callable[[Mapping[str, Any]], object]] = {
+    "keys": lambda held: held.keys(),
+    "values": lambda held: held.values(),
+    "items": lambda held: held.items(),
+}
+
+
+@pytest.mark.parametrize("show", [repr, str], ids=["repr", "str"])
+@pytest.mark.parametrize("view", list(VIEWS))
+def test_a_view_shows_no_value_and_says_one_is_hidden(
+    mapping: Mapping[str, Any], view: str, show: Callable[[object], str]
+) -> None:
+    shown = show(VIEWS[view](mapping))
+
+    assert [value for value in (TOKEN, EMAIL) if value in shown] == []
+    assert "<redacted>" in shown
+
+
 # ---------------------------------------------------------------- read
 
 
@@ -121,6 +141,17 @@ def test_every_value_stays_readable(mapping: Mapping[str, Any]) -> None:
     assert list(mapping.items()) == list(row().items())
     with pytest.raises(KeyError):
         mapping["absent"]
+
+
+def test_membership_with_an_unhashable_key_raises_as_a_mappingproxy_does(
+    mapping: Mapping[str, Any],
+) -> None:
+    unhashable: object = []
+
+    with pytest.raises(TypeError):
+        _ = unhashable in MappingProxyType(row())
+    with pytest.raises(TypeError):
+        _ = unhashable in mapping
 
 
 def test_it_compares_by_value(mapping: Mapping[str, Any]) -> None:
@@ -244,6 +275,32 @@ def test_the_key_and_item_views_answer_set_operations(mapping: Mapping[str, Any]
     assert mapping.keys() & {"token", "absent"} == {"token"}
     assert ("token", TOKEN) in mapping.items()
     assert mapping.keys().isdisjoint({"absent"})
+
+
+# ---------------------------------------------------------------- what pydantic is handed
+
+
+def test_plain_answers_an_exact_dict_of_each_row(mapping: Mapping[str, Any]) -> None:
+    handed = plain(mapping)
+
+    assert type(handed) is dict
+    assert handed == row()
+
+
+PASSED_ON: dict[str, object] = {
+    "a dict": row(),
+    "a list": [row()],
+    "a str": TOKEN,
+    "None": None,
+    "a mappingproxy": MappingProxyType(row()),
+}
+
+
+@pytest.mark.parametrize("held", list(PASSED_ON))
+def test_plain_answers_anything_else_as_it_is(held: str) -> None:
+    value = PASSED_ON[held]
+
+    assert plain(value) is value
 
 
 # ---------------------------------------------------------------- pickling and copying
