@@ -95,6 +95,10 @@ class ReadOnlyMapping(Mapping[str, Any]):
             return NotImplemented
         return cast("dict[str, Any]", other) | self._data
 
+    def __ior__(self, other: object) -> NoReturn:
+        # Without it, `|=` would fall back to `|` and rebind the name to a `dict`.
+        raise TypeError(f"'|=' is not supported by {type(self).__name__}; use '|' instead")
+
     def __repr__(self) -> str:
         return "{" + ", ".join(f"{key!r}: {HIDDEN}" for key in self._data) + "}"
 
@@ -106,6 +110,12 @@ class FrozenRow(ReadOnlyMapping):
     `mappingproxy` it replaces does."""
 
     __slots__ = ()
+
+    def __or__(self, other: object) -> dict[str, Any]:
+        # As `mappingproxy` reads another `mappingproxy` as the `dict` it holds.
+        if type(other) is FrozenRow:
+            return self._data | other._data
+        return super().__or__(other)
 
     def __reduce_ex__(self, protocol: SupportsIndex, /) -> NoReturn:
         raise TypeError(f"cannot pickle {type(self).__name__!r} object")
