@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import operator
 from collections.abc import Mapping
 from datetime import datetime, timezone
-from typing import Annotated, Any, Generic, TypeVar
+from typing import Annotated, Any, Generic, SupportsIndex, TypeVar
 
 from pydantic import (
     AfterValidator,
@@ -27,6 +28,7 @@ NAME_MAX_LENGTH = 1000
 IMAGE_MAX_LENGTH = 4096
 ROLE_MAX_LENGTH = 255
 BAN_REASON_MAX_LENGTH = 1000
+MIN_PICKLE_PROTOCOL = 2
 
 
 def _coerce_integer_id(value: Any) -> Any:
@@ -58,6 +60,15 @@ class _RawMapping(ReadOnlyMapping):
     """
 
     __slots__ = ()
+
+    def __reduce_ex__(self, protocol: SupportsIndex, /) -> str | tuple[Any, ...]:
+        # An empty `__slots__` here hides the base's slot from `copyreg`, whose refusal at
+        # protocols 0 and 1 would otherwise be skipped and the state silently dropped.
+        if operator.index(protocol) < MIN_PICKLE_PROTOCOL:
+            raise TypeError(
+                f"cannot pickle {type(self).__name__!r} object below protocol {MIN_PICKLE_PROTOCOL}"
+            )
+        return object.__reduce_ex__(self, protocol)
 
 
 def _freeze(value: Mapping[str, Any]) -> Mapping[str, Any]:
