@@ -11,6 +11,7 @@ from pydantic_core import ErrorDetails
 
 from .errors import InvalidCredential
 from .frameless import frameless
+from .frozen import plain
 from .models import User
 from .once import OnceByKey
 
@@ -109,6 +110,9 @@ def parse_user(user_model: type[UserModelT], payload: Any) -> UserModelT:
 def _parsed_user(user_model: type[UserModelT], payload: Any) -> UserModelT:
     try:
         try:
+            # This library's own read-only row goes to pydantic as an exact `dict`; anything
+            # else as it came. Rebound here, so the `finally` below scrubs the copy too.
+            payload = plain(payload)
             return user_model.model_validate(payload)
         finally:
             # Whatever leaves here - this refusal, or an exception the model's own validator

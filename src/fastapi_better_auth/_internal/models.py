@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Annotated, Any, Generic, TypeVar
 
@@ -18,6 +18,8 @@ from pydantic import (
     StrictBool,
 )
 from pydantic.alias_generators import to_camel
+
+from .frozen import ReadOnlyMapping, plain
 
 ID_MAX_LENGTH = 255
 EMAIL_MAX_LENGTH = 320
@@ -46,36 +48,16 @@ def _assume_utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
 
 
-class _RawMapping(Mapping[str, Any]):
-    """A read-only view of the upstream payload whose repr masks the raw session token.
+class _RawMapping(ReadOnlyMapping):
+    """`Session.raw`: the upstream payload, read-only, printed as its keys and no value.
 
-    `Session.raw` carries the payload as it arrived so an application can read its own fields,
-    but in cookie mode that payload holds the raw session token under `token` in cleartext -
-    which `repr(session.raw)` would render even though `Session.token` (a `SecretStr`) is masked.
-    The value stays reachable by key; only the repr redacts it (D-194).
+    In cookie mode the payload holds the raw session token under `token`, and in every mode it
+    can hold the user's own data, so `repr` and `str` show the keys alone (D-194). Every value
+    stays reachable by key. Unlike a stored record's payload it pickles and copies, as a
+    `Session` does. Its module, name and `_data` slot are what a pickled `Session` names.
     """
 
-    __slots__ = ("_data",)
-    _MASKED = frozenset({"token"})
-
-    def __init__(self, value: Mapping[str, Any]) -> None:
-        self._data: dict[str, Any] = dict(value)
-
-    def __getitem__(self, key: str) -> Any:
-        return self._data[key]
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._data)
-
-    def __len__(self) -> int:
-        return len(self._data)
-
-    def __repr__(self) -> str:
-        rendered = ", ".join(
-            f"{key!r}: {'<redacted>' if key in self._MASKED else value!r}"
-            for key, value in self._data.items()
-        )
-        return f"{{{rendered}}}"
+    __slots__ = ()
 
 
 def _freeze(value: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -89,7 +71,8 @@ UserId = Annotated[
     AfterValidator(_reject_unusable_id),
 ]
 UpstreamDatetime = Annotated[datetime, AfterValidator(_assume_utc)]
-RawPayload = Annotated[Mapping[str, Any], AfterValidator(_freeze)]
+# `plain` first: pydantic is handed this library's own read-only rows as an exact `dict`.
+RawPayload = Annotated[Mapping[str, Any], BeforeValidator(plain), AfterValidator(_freeze)]
 
 
 class User(BaseModel):
@@ -239,9 +222,9 @@ class Session(BaseModel, Generic[UserT]):
             here, which is what keeps upstream field additions from being breaking
             changes. It is read-only and excluded from every serialization, so it never
             reaches a response body or an OpenAPI schema. In cookie mode it also carries
-            the raw session token under `token`: its repr masks that one value (as
-            `Session.token` is masked), but the value stays reachable by key, so do not
-            log `raw` wholesale.
+            the raw session token under `token`, and in every mode it can carry the user's
+            own data: its `repr` and `str` show the keys and no value, but every value stays
+            reachable by key, so do not log `dict(raw)` or its values wholesale.
 
     `raw` is copied one level deep: the mapping itself is new and read-only, but nested
     containers are shared with the payload that was passed in. Never hand one payload

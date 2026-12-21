@@ -5,8 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from types import MappingProxyType
 from typing import Any
+
+from ..frozen import FrozenRow
 
 NAIVE = (
     "{name} must be timezone-aware. Expiry is enforced against the current moment in UTC, and a"
@@ -29,8 +30,8 @@ BLANK_ID = (
 
 
 def freeze(payload: Mapping[str, Any]) -> Mapping[str, Any]:
-    """One level deep, the same contract `Session.raw` publishes."""
-    return MappingProxyType(dict(payload))
+    """One level deep, the same contract `Session.raw` publishes, printed as keys and no value."""
+    return FrozenRow(payload)
 
 
 def has_usable_offset(value: datetime) -> bool:
@@ -92,7 +93,8 @@ class StoredUser:
         payload: The row or JSON object as it arrived - camelCase keys, upstream's spelling,
             including every field this library does not know about. Read-only and copied one
             level deep. Kept out of `repr()`, because a record reaches tracebacks and error
-            reporters and this carries the user's own data.
+            reporters and this carries the user's own data; printed on its own, it shows its
+            keys and no value. Every value stays readable by key.
         banned: `True` or `False` when the admin plugin's `banned` column exists, and `None`
             when it does not. `None` means *unknown*, never *safe* - a deployment without the
             admin plugin has no ban state at all, and reading its absence as "not banned" is
@@ -143,7 +145,8 @@ class StoredSession:
             A store that found no usable expiry answers a miss instead of building this.
         payload: The session row or JSON object as it arrived - camelCase keys, upstream's
             spelling, `ipAddress`, `userAgent` and anything a plugin added. Read-only, copied
-            one level deep, and out of `repr()`.
+            one level deep, and out of `repr()`; printed on its own, it shows its keys and no
+            value.
         user: The user, when the store could answer both in one lookup. The Redis store always
             can, because the value it reads *is* `{session, user}`; the SQLAlchemy store always
             can, because it joins. `None` means "ask `fetch_user_by_id`", not "no user".
