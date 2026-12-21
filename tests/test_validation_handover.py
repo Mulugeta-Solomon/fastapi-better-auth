@@ -156,19 +156,27 @@ def _remote() -> Built:
     return Built(verifier, remote_fixtures.with_cookie())
 
 
-def _bearer() -> Built:
+def _bearer() -> Callable[[], Built]:
+    """The token is minted once, so both builds present the same one: its claims carry the second
+    it was minted in, and two mintings a second apart verify to two different sessions."""
     issued = int((datetime.now(timezone.utc) - timedelta(minutes=1)).timestamp())
     token = SIGNER.sign(claims(issued_at=issued))
-    return Built(jwt_verifier(json_reply(KEY_SET)), request(authorization=f"Bearer {token}"))
+    return lambda: Built(
+        jwt_verifier(json_reply(KEY_SET)), request(authorization=f"Bearer {token}")
+    )
 
 
-ROWS: dict[str, Callable[[], Built]] = {
-    "cookie, a store of your own": _own_store,
-    "cookie, a store of your own, a from_attributes user model": lambda: _own_store(FromAttributes),
-    "cookie, RedisSessionStore": _redis,
-    "remote": _remote,
+ROWS: dict[str, Callable[[], Callable[[], Built]]] = {
+    "cookie, a store of your own": lambda: _own_store,
+    "cookie, a store of your own, a from_attributes user model": lambda: (
+        lambda: _own_store(FromAttributes)
+    ),
+    "cookie, RedisSessionStore": lambda: _redis,
+    "remote": lambda: _remote,
     "bearer": _bearer,
 }
+"""Each row's builder, made once per test; the builder is called once without the fault and once
+with it."""
 
 
 async def outcome(built: Built) -> object:
@@ -210,7 +218,7 @@ async def assert_handed_no_row(build: Callable[[], Built]) -> None:
 @pytest.mark.anyio
 @pytest.mark.parametrize("row", list(ROWS))
 async def test_an_authentication_hands_pydantic_no_stored_row(row: str) -> None:
-    await assert_handed_no_row(ROWS[row])
+    await assert_handed_no_row(ROWS[row]())
 
 
 @pytest.mark.anyio
