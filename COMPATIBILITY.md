@@ -209,6 +209,29 @@ What moved that this library reads or depends on:
 - **Cookie signing kept its behaviour.** The peer package `better-call` moved from `1.4.0` to
   `1.4.6`, and every cookie-mode leg ran green against 1.7.28 (run 45535204980).
 
+### Between 1.7.30 and 1.7.31
+
+Two watched files changed, and nothing this library depends on moved. The lines are those of
+`better-auth@1.7.31`; `better-call` is still `1.4.6`.
+
+- **`dist/cookies/index.mjs`: the session cookie is built as before.** The block that gives the
+  cookie its name, `__Secure-` prefix, `Domain`, `SameSite` and other attributes is unchanged
+  (`:24-40`), one line lower than at 1.7.30. Three things were added. `setSessionCookie` (`:182`) and
+  `setCookieCache` (`:79`) now return without writing a cookie when the session is marked as built
+  without a session-store row, which a plugin does for a session it authenticates on every request;
+  nothing in `better-auth` itself marks one, and the harness loads no plugin that does (not read for
+  other packages). The compact `session_data` cookie is now checked by `verifyCompactCookieCache`
+  (`:130-142`, used at `:173` and `:349`), which also refuses a value whose JSON does not
+  re-serialise to the text that was signed. This library never parses that cookie: it only notices
+  its name and warns once (`cookie_verifier.py`, `_observe_session_data`).
+- **`dist/db/get-migration.mjs`: only array-typed fields moved.** The migrator's column check for a
+  `string[]` or `number[]` field now compares the column's type with the dialect's `json` list
+  (`:327`) instead of looking for "json" in its name; the MSSQL list gained `json` (`:89-93`). A
+  field whose type is a list of literals now gets the dialect's `string` column type, not `text`
+  (`:551`). The harness and the documents define no such field. What the documents cite is
+  unchanged: a required field's column is `NOT NULL` (`:618`, `:647`) and a migration that ran clears
+  the kept schema mismatch (`:673`), each four lines lower than at 1.7.30.
+
 ## Backend lines
 
 The live job runs once per backend line: a Postgres major and a Redis major.minor, because Redis
