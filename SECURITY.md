@@ -240,7 +240,8 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   while it runs, and with its own errors when your code calls a session store directly. The
   verified session is not scrubbed anywhere: your routes, rules and membership lookups receive
   it, the frames that pass it to them hold it, and in cookie mode its `raw` mapping carries the
-  stored row, token included; its `repr` masks the token. A database call whose caller was
+  stored row, token included; its `repr` and `str` show the keys and no value, as do a stored
+  record's `payload`'s, but every value is readable by key. A database call whose caller was
   cancelled runs on until the driver has wound it down, and until it has ended the store keeps
   it, with its parameters and, at the very end, its result: it is not among the locals of the
   cancelled lookup's frames, but code that walks from those frames into the store object reaches

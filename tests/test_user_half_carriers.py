@@ -7,7 +7,7 @@ planted here and found, by name: twice, once in a frame of this file and once in
 (`core.py:_contained`, which keeps its `verifier` while a broken log filter raises out of its
 `logger.exception`), carried as an attribute of the object that frame holds. The shapes are the
 upstream row or JSON object (a `dict`), a `StoredUser` (a slotted record whose payload is a
-`mappingproxy`), the `StoredSession` that carries it, the rows a SQL store reads (a list of
+slotted read-only mapping), the `StoredSession` that carries it, the rows a SQL store reads (a list of
 `dict`s), a get-session body (`bytes` and `str`), decoded claims, the application's pydantic
 model, and a `Session`.
 """
@@ -49,7 +49,7 @@ def _session_record() -> StoredSession:
 SHAPES: dict[str, Callable[[], object]] = {
     "a dict": user_payload,
     "a StoredUser": needled_user,
-    "a StoredUser's payload, a mappingproxy": lambda: needled_user().payload,
+    "a StoredUser's payload, a read-only mapping": lambda: needled_user().payload,
     "a StoredSession": _session_record,
     "a SQL store's rows": lambda: [{"session_token": TOKEN, **user_payload()}],
     "a get-session body as bytes": lambda: json.dumps({"user": user_payload()}).encode(),
