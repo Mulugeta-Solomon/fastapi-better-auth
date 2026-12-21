@@ -49,21 +49,21 @@ notes". The full release notes for each version are on the
   transport.
 - **A stored session or user row could be written to standard error, its token or the user's
   email included, if an error was raised inside an instance check while pydantic read it.** The
-  library handed pydantic the user row and the session row for `Session.raw` as read-only mappings
-  that are not a `dict`. For such a mapping pydantic's core asks
-  `isinstance(value, collections.abc.Mapping)`; an error raised inside that check, running out of
-  memory there for one, is passed to `sys.unraisablehook`, whose default prints the object, and
-  the request is refused. The library now hands pydantic an exact `dict` at both places, and
+  library handed pydantic the user row and the session row for `Session.raw` as this library's
+  own read-only mappings, which are not a `dict`, and pydantic's core checked each with
+  `isinstance(value, collections.abc.Mapping)`. An error raised inside that check, running out of
+  memory there for one, was passed to `sys.unraisablehook`, whose default prints the object, and
+  the request was refused. The library now hands pydantic an exact `dict` at both places, and
   `Session(raw=...)` turns this library's own read-only mappings into one before pydantic reads
-  them, so the check is never made on a stored row. A record's `payload` and `Session.raw` now
+  them, so that check is never made on a stored row. A record's `payload` and `Session.raw` now
   print their keys and no value. **What changes for you:** `repr()` and `str()` of
   `StoredSession.payload`, `StoredUser.payload` and `Session.raw`, and of their `keys()`,
   `values()` and `items()`, show each key with `<redacted>` in place of its value; they showed the
   values (`Session.raw` masked `token` alone). A record's `payload` is a private read-only mapping
-  rather than a `types.MappingProxyType`, so a check for that type no longer matches; it reads,
-  compares, copies with `.copy()` and `|`, and refuses pickling and copying as before.
-  `Session.raw` gains `.copy()`, `|` and `reversed()`, and a `Session` pickled by 0.9.1 still
-  loads.
+  rather than a `types.MappingProxyType`, and its views are no longer `dict` views, so a check for
+  either type no longer matches. It reads, compares, answers `.copy()`, `|` and `reversed()`, and
+  refuses `pickle`, `copy.copy` and `copy.deepcopy`, as before. `Session.raw` gains `.copy()`, `|`
+  with a `dict` and `reversed()`, and a `Session` pickled by 0.9.1 still loads.
 
 ### Project
 
