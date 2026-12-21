@@ -17,10 +17,11 @@ import copy
 import dataclasses
 import json
 import pickle
+from collections import ChainMap, OrderedDict, UserDict, defaultdict
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic import SecretStr
@@ -238,6 +239,73 @@ def test_two_raws_do_not_union() -> None:
 
     with pytest.raises(TypeError):
         _ = held | a_session().raw
+
+
+def test_a_raw_does_not_union_with_a_records_payload(payload: Mapping[str, Any]) -> None:
+    held: Any = a_session().raw
+
+    with pytest.raises(TypeError):
+        _ = held | payload
+
+
+class DictOnly:
+    """A foreign mapping written as `UserDict` is: its `|` reads a `dict` and nothing else."""
+
+    def __init__(self, held: dict[str, Any]) -> None:
+        self.held = held
+
+    def items(self) -> list[tuple[str, Any]]:
+        return list(self.held.items())
+
+    def __or__(self, other: Any) -> Any:
+        if not isinstance(other, dict):
+            return NotImplemented
+        return DictOnly({**self.held, **other})
+
+    def __ror__(self, other: Any) -> Any:
+        if not isinstance(other, dict):
+            return NotImplemented
+        return DictOnly({**other, **self.held})
+
+
+OPERANDS: dict[str, Callable[[], Any]] = {
+    "a dict": lambda: {"extra": 1},
+    "an OrderedDict": lambda: OrderedDict[str, int]({"extra": 1}),
+    "a defaultdict": lambda: defaultdict[str, Any](list, {"extra": 1}),
+    "a UserDict": lambda: UserDict({"extra": 1}),
+    "a ChainMap": lambda: ChainMap({"extra": 1}),
+    "a MappingProxyType": lambda: MappingProxyType({"extra": 1}),
+    "a list of pairs": lambda: [("extra", 1)],
+    "None": lambda: None,
+    "a class that reads only a dict": lambda: DictOnly({"extra": 1}),
+}
+SIDES: dict[str, Callable[[Any, Any], Any]] = {
+    "on the left": lambda held, other: held | other,
+    "on the right": lambda held, other: other | held,
+}
+
+
+def joined(join: Callable[[], Any]) -> object:
+    """The exception's type, or the result's type and its items in order."""
+    try:
+        result: Any = join()
+    except Exception as error:  # noqa: BLE001 - the row compares whatever the join ended in
+        return type(error)
+    return type(cast("object", result)), list(result.items())
+
+
+@pytest.mark.parametrize("side", list(SIDES))
+@pytest.mark.parametrize("operand", list(OPERANDS))
+def test_a_payload_joins_with_a_foreign_operand_as_a_mappingproxy_does(
+    payload: Mapping[str, Any], operand: str, side: str
+) -> None:
+    join = SIDES[side]
+    proxy = MappingProxyType(row())
+
+    expected = joined(lambda: join(proxy, OPERANDS[operand]()))
+    got = joined(lambda: join(payload, OPERANDS[operand]()))
+
+    assert got == expected
 
 
 def test_it_refuses_an_in_place_union(mapping: Mapping[str, Any]) -> None:
