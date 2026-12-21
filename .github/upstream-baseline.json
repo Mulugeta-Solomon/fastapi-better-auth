@@ -61,8 +61,8 @@
           "dist/api/to-auth-endpoints.mjs": "38cdbc62add23b0e917298039796e47a1ae9214abce014683a0804238854744d",
           "dist/auth/base.mjs": "946c6405cf5346ae0857921cd37d1f6763c1665205e27b478d63d7675d667dd5",
           "dist/context/create-context.mjs": "3092f6c7ad1267802458720dfa7240400f9a6038c600360efe1eee81ccbaab8e",
-          "dist/cookies/index.mjs": "3321fdb6b30ede87a06354aaa6b848db48aec7c4d209f4ac28a26bc1d36fe2a8",
-          "dist/db/get-migration.mjs": "3f5bdad9b790ee8e0e958a0645b01957c6fa029c75b34da461be0aff0713528a",
+          "dist/cookies/index.mjs": "c65762e7da0db9fb7769704742268d09d4e6ad9af97871a0aab258c6ede61e3c",
+          "dist/db/get-migration.mjs": "46127c80a3fef34abcf44ab9448395df9db43f147035dd93f1bfe5fb2cbd5717",
           "dist/db/internal-adapter.mjs": "449d843ebfb93ff43d70c68ce496b5a23b2e389397cb0e17b7976e692d37cbb1",
           "dist/db/schema.mjs": "150c364c8c70f01caf013e351f17a969a451a68987dfae07ca3fcea52dd9ec13",
           "dist/plugins/admin/admin.mjs": "f986f1a7197c1310d3a368a901f3d4e8b8514f78c638bcf3a86c4f019b11620b",
@@ -73,7 +73,7 @@
           "dist/utils/constants.mjs": "59dfcb30a854f02d29e3a805aa0523b3f687fbdccfe1a35cb7e7aeff68cc2d2c"
         }
       },
-      "version": "1.7.30"
+      "version": "1.7.31"
     },
     "release-1.6": {
       "better-call": "1.4.0",
