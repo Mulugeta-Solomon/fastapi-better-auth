@@ -192,6 +192,31 @@ def test_union_with_a_dict_answers_a_plain_dict(mapping: Mapping[str, Any]) -> N
         _ = held | EVERY["Session.raw"]()
 
 
+def test_two_record_payloads_union_to_a_plain_dict(payload: Mapping[str, Any]) -> None:
+    """As two `mappingproxy`s did: each side is read as the `dict` it holds."""
+    held: Any = payload
+
+    joined = held | StoredUser(id="u1", payload={"extra": 1}).payload
+
+    assert type(joined) is dict
+    assert joined == {**row(), "extra": 1}
+
+
+def test_two_raws_do_not_union() -> None:
+    held: Any = a_session().raw
+
+    with pytest.raises(TypeError):
+        _ = held | a_session().raw
+
+
+def test_it_refuses_an_in_place_union(mapping: Mapping[str, Any]) -> None:
+    held: Any = mapping
+
+    with pytest.raises(TypeError):
+        held |= {"extra": 1}
+    assert mapping == row()
+
+
 def test_reversed_answers_the_keys_last_first(mapping: Mapping[str, Any]) -> None:
     held: Any = mapping
 
