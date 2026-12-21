@@ -49,7 +49,7 @@ from tests.constructor_sites import (
 from tests.memory_sites import real_frames_of, slots_of
 from tests.recursion_limit import collector_paused
 from tests.refusal_frames import TOKEN
-from tests.test_constructor_frames import ERRORS, guard_in, left_by_call, plant
+from tests.test_constructor_frames import CUT_CALLS, ERRORS, guard_in, left_by_call, plant
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -254,7 +254,7 @@ def the_four_a_site_makes(site: str) -> list[str]:
     source = inspect.getsource(SITES[site].module)
     guard = guard_in(source, function, built)
     written = [ast.get_source_segment(source, statement) or "" for statement in guard.following]
-    return [re.sub(rf"\b{guard.name}\b", "error", each) for each in written[: len(RECIPE)]]
+    return [re.sub(rf"\b{guard.name}\b", "error", each) for each in written[: len(CUT_CALLS)]]
 
 
 def fenced_after(text: str, lead_in: str) -> list[str]:
