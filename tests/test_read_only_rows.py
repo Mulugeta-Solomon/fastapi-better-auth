@@ -301,6 +301,52 @@ def test_a_session_pickles_back_equal() -> None:
     assert pickle.loads(pickle.dumps(session)) == session
 
 
+PROTOCOLS = range(pickle.HIGHEST_PROTOCOL + 1)
+REFUSED_BELOW = 2
+"""Protocols 0 and 1 cannot carry a slotted object's state; a dump at either is refused rather
+than written without it."""
+PICKLED: dict[str, Callable[[], object]] = {
+    "a Session": a_session,
+    "Session.raw": lambda: a_session().raw,
+}
+
+
+@pytest.mark.parametrize("protocol", PROTOCOLS)
+@pytest.mark.parametrize("pickled", list(PICKLED))
+def test_a_session_and_its_raw_pickle_from_protocol_2_and_refuse_below(
+    pickled: str, protocol: int
+) -> None:
+    original = PICKLED[pickled]()
+
+    if protocol < REFUSED_BELOW:
+        with pytest.raises(TypeError):
+            pickle.dumps(original, protocol)
+        return
+    loaded = pickle.loads(pickle.dumps(original, protocol))
+    assert loaded == original
+    raw: Mapping[str, Any] = loaded.raw if isinstance(loaded, Session) else loaded
+    assert raw["token"] == TOKEN
+    assert dict(raw) == row()
+
+
+@pytest.mark.parametrize("protocol", PROTOCOLS)
+def test_a_records_payload_refuses_every_protocol(
+    payload: Mapping[str, Any], protocol: int
+) -> None:
+    with pytest.raises(TypeError):
+        pickle.dumps(payload, protocol)
+
+
+@pytest.mark.parametrize("clone", [copy.copy, copy.deepcopy], ids=["copy", "deepcopy"])
+def test_a_session_copies(clone: Callable[[Any], Any]) -> None:
+    session = a_session()
+
+    copied = clone(session)
+
+    assert copied == session
+    assert copied.raw["token"] == TOKEN
+
+
 # ---------------------------------------------------------------- a session pickled by 0.9.1
 
 PICKLED_TOKEN = "made-up-token-for-a-pickle-0123456789"
