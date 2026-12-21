@@ -279,7 +279,7 @@ async def test_a_loopback_https_request_is_not_tunnelled_through_the_proxy(
         scripted_server(replying(200)) as served,
         library.build(timeout=SHORT) as transport,
     ):
-        with pytest.raises(UNSENT):
+        with pytest.raises(TransportFailure):
             await transport.get(url_on("127.0.0.1", served.port, scheme="https"), max_bytes=CAP)
 
     assert proxy.requests == []
