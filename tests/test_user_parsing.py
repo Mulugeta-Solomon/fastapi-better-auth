@@ -11,12 +11,20 @@ from __future__ import annotations
 
 import logging
 import traceback
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 import pytest
 from pydantic import ConfigDict, Field, ValidationError, create_model, field_validator
 
-from fastapi_better_auth import AdminUser, InvalidCredential, User, parse_user
+from fastapi_better_auth import (
+    AdminUser,
+    InvalidCredential,
+    Session,
+    StoredUser,
+    User,
+    parse_user,
+)
 from fastapi_better_auth._internal import parsing
 from fastapi_better_auth._internal.once import OnceByKey
 
@@ -423,3 +431,69 @@ def test_a_payload_that_parses_is_silent(caplog: pytest.LogCaptureFixture) -> No
         parse_user(scoped_model(), {"id": "u1", "jurisdictionScope": "KE"})
 
     assert advisories(caplog.records) == []
+
+
+# ---------------------------------------------------------------- what parse_user is handed
+
+
+class OwnMapping(Mapping[str, Any]):
+    """A consumer's own read-only mapping: no `dict`, and nothing of this library's."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self._data = data
+
+    def __getitem__(self, key: str) -> Any:
+        return self._data[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._data)
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+
+class ReadsAttributes(User):
+    model_config = ConfigDict(from_attributes=True)
+
+
+NOT_A_DICT: dict[str, tuple[Any, str]] = {
+    "a list": ([("id", "u1")], "<root>: [{kind}]"),
+    "a str": ('{"id": "u1"}', "<root>: [{kind}]"),
+    "None": (None, "<root>: [{kind}]"),
+    "a mapping of your own without an id": (
+        OwnMapping({"email": "a@example.com"}),
+        "id: [missing]",
+    ),
+}
+"""What `parse_user` answered for each on `main` before it was handed only plain `dict`s of this
+library's own rows: the same refusal, by the field path and pydantic's error type."""
+KIND = {User: "model_type", ReadsAttributes: "model_attributes_type"}
+
+
+@pytest.mark.parametrize("model", [User, ReadsAttributes], ids=["User", "from_attributes"])
+@pytest.mark.parametrize("given", list(NOT_A_DICT))
+def test_anything_else_is_refused_as_it_always_was(given: str, model: type[User]) -> None:
+    payload, reason = NOT_A_DICT[given]
+
+    with pytest.raises(InvalidCredential) as caught:
+        parse_user(model, payload)
+
+    expected = reason.format(kind=KIND[model])
+    assert caught.value.reason == f"{model.__name__} payload rejected (1): {expected}"
+
+
+@pytest.mark.parametrize("model", [User, ReadsAttributes], ids=["User", "from_attributes"])
+def test_a_mapping_of_your_own_parses_as_it_always_did(model: type[User]) -> None:
+    user = parse_user(model, OwnMapping({"id": "u1", "email": "a@example.com"}))
+
+    assert type(user) is model
+    assert (user.id, user.email) == ("u1", "a@example.com")
+
+
+@pytest.mark.parametrize("model", [User, ReadsAttributes], ids=["User", "from_attributes"])
+def test_a_stored_row_and_a_sessions_raw_parse_as_a_dict_would(model: type[User]) -> None:
+    row = {"id": "u1", "email": "a@example.com", "emailVerified": True}
+    stored = StoredUser(id="u1", payload=row).payload
+    raw = Session[User](user=User(id="u1"), expires_at=None, raw=row).raw
+
+    assert parse_user(model, stored) == parse_user(model, raw) == parse_user(model, dict(row))
