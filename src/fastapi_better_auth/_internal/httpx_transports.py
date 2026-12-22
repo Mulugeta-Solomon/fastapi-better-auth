@@ -317,11 +317,18 @@ class _HttpxFamilyTransport:
                         content=content,
                         follow_redirects=False,
                     ) as response:
-                        return TransportResponse(
-                            status_code=response.status_code,
-                            headers=response.headers,
-                            content=await _capped(response, max_bytes),
-                        )
+                        try:
+                            return TransportResponse(
+                                status_code=response.status_code,
+                                headers=response.headers,
+                                content=await _capped(response, max_bytes),
+                            )
+                        finally:
+                            # Before the response is closed: that can wait, and a record of the
+                            # application's own request can lead to this frame meanwhile.
+                            headers = None
+                            content = b""
+                            response = None
             except UntrustedResponse:
                 raise
             except self._timeouts:
