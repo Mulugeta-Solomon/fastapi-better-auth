@@ -9,6 +9,9 @@ bounded by `GUARD`.
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+
 import anyio
 import anyio.abc
 import anyio.lowlevel
@@ -35,19 +38,31 @@ class CountedLock(NewestThenOldestLock):
 class Line:
     """Waiters of one lock: `served` says who held it, and at which hand-over."""
 
-    def __init__(self, group: anyio.abc.TaskGroup, newcomers: int = 0) -> None:
+    def __init__(self, newcomers: int = 0) -> None:
         self.lock = CountedLock()
         self.served: dict[str, int] = {}
         self.scopes: dict[str, anyio.CancelScope] = {}
         self.cut_at: tuple[int, str] | None = None
         """Which hand-over's holder cancels whom just before it releases, with no checkpoint between."""
-        self._group = group
         self._newcomers = newcomers
+        self._group: anyio.abc.TaskGroup | None = None
+
+    @asynccontextmanager
+    async def held(self) -> AsyncGenerator[None, None]:
+        """The lock is held while waiters join; it is released, and all of them served, after."""
+        with anyio.fail_after(GUARD):
+            async with anyio.create_task_group() as self._group:
+                await self.lock.acquire()
+                yield
+                self.lock.release()
 
     async def join(self, name: str) -> None:
+        assert self._group is not None
         self.scopes[name] = anyio.CancelScope()
         self._group.start_soon(self._wait, name)
-        await anyio.wait_all_tasks_blocked()
+        before = self.lock.waiting
+        while self.lock.waiting == before:
+            await anyio.lowlevel.checkpoint()
 
     async def newcomer(self) -> None:
         """One more waiter, as long as there are any left to come."""
@@ -99,14 +114,11 @@ async def test_one_holder_at_a_time() -> None:
 
 @pytest.mark.anyio
 async def test_the_turn_goes_to_the_newest_waiter_and_to_the_oldest_in_turn() -> None:
-    with anyio.fail_after(GUARD):
-        async with anyio.create_task_group() as group:
-            line = Line(group)
-            await line.lock.acquire()
-            for name in ("first", "second", "third", "fourth", "fifth"):
-                await line.join(name)
-            assert line.lock.waiting == 5
-            line.lock.release()
+    line = Line()
+    async with line.held():
+        for name in ("first", "second", "third", "fourth", "fifth"):
+            await line.join(name)
+        assert line.lock.waiting == 5
     assert list(line.served) == ["fifth", "first", "fourth", "second", "third"]
     await free_again(line.lock)
 
@@ -114,15 +126,11 @@ async def test_the_turn_goes_to_the_newest_waiter_and_to_the_oldest_in_turn() ->
 @pytest.mark.anyio
 async def test_each_line_starts_with_its_newest_waiter() -> None:
     """The line before ended after one hand-over; what it would have done next is forgotten."""
-    with anyio.fail_after(GUARD):
-        async with anyio.create_task_group() as group:
-            line = Line(group)
-            for names in (["alone"], ["older", "newer"]):
-                await line.lock.acquire()
-                for name in names:
-                    await line.join(name)
-                line.lock.release()
-                await anyio.wait_all_tasks_blocked()
+    line = Line()
+    for names in (["alone"], ["older", "newer"]):
+        async with line.held():
+            for name in names:
+                await line.join(name)
     assert list(line.served) == ["alone", "newer", "older"]
 
 
@@ -134,29 +142,23 @@ async def test_a_waiter_holds_it_within_a_number_of_hand_overs_set_by_who_is_old
     """A newcomer joins while each holder has the turn, so the newest is always somebody else: the
     worst case, and it takes exactly the number the lock promises."""
     promised = 2 * (older + 1)
-    with anyio.fail_after(GUARD):
-        async with anyio.create_task_group() as group:
-            line = Line(group, newcomers=promised * 3)
-            await line.lock.acquire()
-            for index in range(older):
-                await line.join(f"older-{index}")
-            await line.join("waiter")
-            await line.newcomer()
-            line.lock.release()
+    line = Line(newcomers=promised * 3)
+    async with line.held():
+        for index in range(older):
+            await line.join(f"older-{index}")
+        await line.join("waiter")
+        await line.newcomer()
     assert line.served["waiter"] == promised, line.served
     await free_again(line.lock)
 
 
 @pytest.mark.anyio
 async def test_the_newest_cancelled_as_it_is_handed_the_turn_passes_it_to_the_oldest() -> None:
-    with anyio.fail_after(GUARD):
-        async with anyio.create_task_group() as group:
-            line = Line(group, newcomers=6)
-            await line.lock.acquire()
-            await line.join("waiter")
-            await line.join("leaving")
-            line.scopes["leaving"].cancel()
-            line.lock.release()
+    line = Line(newcomers=6)
+    async with line.held():
+        await line.join("waiter")
+        await line.join("leaving")
+        line.scopes["leaving"].cancel()
     assert line.scopes["leaving"].cancelled_caught
     assert "leaving" not in line.served
     assert line.served["waiter"] == 2, line.served
@@ -167,15 +169,12 @@ async def test_the_newest_cancelled_as_it_is_handed_the_turn_passes_it_to_the_ol
 async def test_the_oldest_cancelled_as_it_is_handed_the_turn_passes_it_to_the_newest() -> None:
     """The one behind it had one older waiter ahead, so it holds the lock by the fourth hand-over:
     the newest, the one that left, the newest again, and then it."""
-    with anyio.fail_after(GUARD):
-        async with anyio.create_task_group() as group:
-            line = Line(group, newcomers=6)
-            await line.lock.acquire()
-            await line.join("leaving")
-            await line.join("waiter")
-            await line.newcomer()
-            line.cut_at = (1, "leaving")
-            line.lock.release()
+    line = Line(newcomers=6)
+    async with line.held():
+        await line.join("leaving")
+        await line.join("waiter")
+        await line.newcomer()
+        line.cut_at = (1, "leaving")
     assert line.scopes["leaving"].cancelled_caught
     assert "leaving" not in line.served
     assert line.served["waiter"] == 4, line.served
@@ -216,16 +215,13 @@ async def taken_then(lock: NewestThenOldestLock, leaving: anyio.CancelScope) -> 
 
 @pytest.mark.anyio
 async def test_a_waiter_cancelled_while_it_waits_leaves_the_line() -> None:
-    with anyio.fail_after(GUARD):
-        async with anyio.create_task_group() as group:
-            line = Line(group)
-            await line.lock.acquire()
-            for name in ("first", "leaves", "last"):
-                await line.join(name)
-            line.scopes["leaves"].cancel()
-            await anyio.wait_all_tasks_blocked()
-            assert line.lock.waiting == 2
-            line.lock.release()
+    line = Line()
+    async with line.held():
+        for name in ("first", "leaves", "last"):
+            await line.join(name)
+        line.scopes["leaves"].cancel()
+        await anyio.wait_all_tasks_blocked()
+        assert line.lock.waiting == 2
     assert list(line.served) == ["last", "first"]
     await free_again(line.lock)
 
@@ -253,6 +249,7 @@ async def test_waiters_join_in_the_order_they_came() -> None:
 
 @pytest.mark.anyio
 async def test_taking_a_free_turn_lets_other_tasks_run() -> None:
+    """The second time at the latest: trio runs the tasks of one pass in any order."""
     lock = NewestThenOldestLock()
     ran: list[bool] = []
 
@@ -261,8 +258,10 @@ async def test_taking_a_free_turn_lets_other_tasks_run() -> None:
 
     async with anyio.create_task_group() as group:
         group.start_soon(other)
-        async with lock:
-            assert ran == [True]
+        for _ in range(2):
+            async with lock:
+                pass
+        assert ran == [True]
 
 
 @pytest.mark.anyio
@@ -288,15 +287,13 @@ async def test_without_waiting_it_takes_a_free_turn_and_no_other() -> None:
 @pytest.mark.anyio
 async def test_without_waiting_it_never_takes_a_turn_that_was_handed_over() -> None:
     """Handed over and not yet picked up: nobody is in the line, and nobody has run inside."""
-    with anyio.fail_after(GUARD):
-        async with anyio.create_task_group() as group:
-            line = Line(group)
-            await line.lock.acquire()
-            await line.join("waiter")
-            line.lock.release()
-            assert (line.lock.waiting, line.served) == (0, {})
-            with pytest.raises(anyio.WouldBlock):
-                line.lock.acquire_nowait()
+    line = Line()
+    async with line.held():
+        await line.join("waiter")
+        line.lock.release()
+        assert (line.lock.waiting, line.served) == (0, {})
+        with pytest.raises(anyio.WouldBlock):
+            line.lock.acquire_nowait()
     assert line.served == {"waiter": 1}
     await free_again(line.lock)
 

@@ -16,7 +16,7 @@ the test cancels it, and both refetch windows run on a clock that stands still.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -44,7 +44,16 @@ ROUNDS = 6
 PASSES = 50
 """Passes of the event loop during which one more caller arrives on each."""
 
+SETTLED = 50
+"""Passes after which every caller has run as far as it can: no thread and no timer is involved, and
+nobody here needs more than a few."""
+
 Ask = Callable[[], Awaitable[object]]
+
+
+async def settled() -> None:
+    for _ in range(SETTLED):
+        await anyio.lowlevel.checkpoint()
 
 
 class Exchange:
@@ -117,12 +126,12 @@ class Callers:
 
     async def arrive(self) -> int:
         index = self.start()
-        await anyio.wait_all_tasks_blocked()
+        await settled()
         return index
 
     async def cut(self, index: int) -> None:
         self._scopes[index].cancel()
-        await anyio.wait_all_tasks_blocked()
+        await settled()
 
     async def cut_the_oldest(self) -> None:
         await self.cut(min(set(range(len(self._scopes))) - self.outcomes.keys()))
@@ -176,7 +185,7 @@ def verifier(place: str, upstream: Upstream) -> JwtVerifier | RemoteVerifier:
 
 
 @asynccontextmanager
-async def callers(ask: Ask) -> AsyncIterator[Callers]:
+async def callers(ask: Ask) -> AsyncGenerator[Callers, None]:
     """The callers of one row. Whoever is still waiting at its end is cancelled, so a row that
     fails says why instead of hanging."""
     with anyio.fail_after(GUARD):
@@ -201,7 +210,7 @@ async def test_requests_are_answered_again_while_each_is_cut_after_the_same_time
             await crowd.cut_the_oldest()
             if not running.abandoned:
                 running.answer()
-                await anyio.wait_all_tasks_blocked()
+                await settled()
                 break
 
     started = len(upstream.exchanges)
@@ -231,7 +240,7 @@ async def test_a_request_nobody_cuts_gets_its_turn_while_newer_ones_keep_arrivin
         assert turns.index(patient) <= 2, turns
 
         upstream.exchanges[-1].fail()
-        await anyio.wait_all_tasks_blocked()
+        await settled()
         assert len(upstream.exchanges) == len(turns)
         ended = [each for each in crowd.outcomes.values() if each != "cut"]
         assert len(ended) >= 2
@@ -241,16 +250,16 @@ async def test_a_request_nobody_cuts_gets_its_turn_while_newer_ones_keep_arrivin
 @pytest.mark.anyio
 @pytest.mark.parametrize("ends", ["answered", "failed"])
 async def test_the_oldest_waiter_is_served_while_one_more_arrives_on_every_pass(
-    verifier: JwtVerifier | RemoteVerifier, upstream: Upstream, ends: str
+    place: str, verifier: JwtVerifier | RemoteVerifier, upstream: Upstream, ends: str
 ) -> None:
     """Once the request upstream has ended, every turn is short: the waiter reads the answer and
     leaves. Callers that arrive on every pass of the loop must not keep the oldest from it. The
-    key set's are invented key ids, which a fresh set does not answer without the turn."""
+    key set's are invented key ids, which a fresh set does not answer without the turn. Once a probe
+    has passed, who arrives takes no turn at all, so there only those in line are counted."""
     async with callers(asking(verifier, INVENTED)) as crowd:
         await crowd.arrive()
         oldest = await crowd.arrive()
-        for _ in range(3):
-            await crowd.arrive()
+        in_line = [await crowd.arrive() for _ in range(3)]
         if ends == "answered":
             upstream.exchanges[0].answer()
         else:
@@ -258,9 +267,11 @@ async def test_the_oldest_waiter_is_served_while_one_more_arrives_on_every_pass(
         for _ in range(PASSES):
             crowd.start()
             await anyio.lowlevel.checkpoint()
-        assert oldest in crowd.outcomes, f"{len(crowd.outcomes)} others were served, not the oldest"
+        joins = (place, ends) != ("probe", "answered")
+        served = [index for index in crowd.outcomes if joins or index <= in_line[-1]]
+        assert oldest in served, f"{len(served)} others were served, not the oldest"
         # The holder, then at most one newer waiter: the second hand-over is the oldest's.
-        assert list(crowd.outcomes).index(oldest) <= 2, list(crowd.outcomes)
+        assert served.index(oldest) <= 2, served
 
     assert len(upstream.exchanges) == 1
 
@@ -273,7 +284,7 @@ async def test_a_failed_request_refuses_everyone_who_waited_on_it(
         for _ in range(4):
             await crowd.arrive()
         upstream.exchanges[0].fail()
-        await anyio.wait_all_tasks_blocked()
+        await settled()
 
     waited = {
         "keys": f"no fresh key set for {ORIGIN}/api/auth/jwks; kid=",
@@ -297,7 +308,7 @@ async def test_a_request_already_cancelled_is_not_answered_inside_a_shut_window(
     async with callers(ask) as crowd:
         await crowd.arrive()
         upstream.exchanges[0].fail()
-        await anyio.wait_all_tasks_blocked()
+        await settled()
         with anyio.CancelScope() as gone:
             gone.cancel()
             await outcome_of(ask)
@@ -328,7 +339,7 @@ def test_one_built_outside_a_loop_queues_inside_one(
             for _ in range(3):
                 await crowd.arrive()
             upstream.exchanges[0].answer()
-            await anyio.wait_all_tasks_blocked()
+            await settled()
         return list(crowd.outcomes.values())
 
     assert anyio.run(scenario, backend=anyio_backend_name) == ["answered"] * 3
@@ -348,9 +359,9 @@ async def test_a_stale_hit_does_not_take_a_turn_that_was_just_handed_over(
     straight_after: list[object] = []
     async with callers(rotated) as crowd:
         crowd.start(held)
-        await anyio.wait_all_tasks_blocked()
+        await settled()
         upstream.exchanges[0].answer()
-        await anyio.wait_all_tasks_blocked()
+        await settled()
         clock.advance(CACHE_TTL + 1)
         upstream.document = key_set(SIGNER, ROTATED)
         leaving = anyio.CancelScope()
@@ -363,14 +374,14 @@ async def test_a_stale_hit_does_not_take_a_turn_that_was_just_handed_over(
             straight_after.append(len(upstream.exchanges) - before)
 
         crowd.start(cut_then_held)
-        await anyio.wait_all_tasks_blocked()
+        await settled()
         waiting = await crowd.arrive()
         leaving.cancel()
-        await anyio.wait_all_tasks_blocked()
+        await settled()
         assert straight_after == ["answered", 0]
         assert len(upstream.exchanges) == 3
         upstream.exchanges[-1].answer()
-        await anyio.wait_all_tasks_blocked()
+        await settled()
         assert crowd.outcomes[waiting] == "answered"
 
     assert upstream.peak == 1

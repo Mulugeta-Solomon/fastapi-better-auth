@@ -72,6 +72,7 @@ from .frameless import frameless
 from .labels import cookie_source
 from .models import Session, User
 from .negative_cache import MAX_REMEMBERED_MISSES, NEGATIVE_TTL, NegativeCache
+from .newest_first import NewestThenOldestLock
 from .once import Once
 from .parsing import parse_user
 from .reasons import fingerprint
@@ -291,7 +292,7 @@ class RemoteVerifier:
         # AsyncLibraryNotFoundError if built outside a loop (D-198), so it is built lazily on
         # first use; the count is stored here.
         self._limiter_instance: anyio.CapacityLimiter | None = None
-        self._probe_lock = anyio.Lock()
+        self._probe_lock = NewestThenOldestLock()
         self._probed_ok = False
         self._contract_failure: str | None = None
         self._probe_attempted_at: float | None = None
@@ -578,6 +579,9 @@ class RemoteVerifier:
         fail-open. The lock collapses a first-request burst into one probe. A transient status
         (`408`, `425`, `429`, any `5xx`) takes the same window as a timeout: the probe raises it
         as `AuthServiceUnavailable`, so it is never remembered and the stamp spaces the retry.
+
+        A probe whose caller is cancelled is started again by the next holder, so the turn goes to
+        the newest waiter and the oldest by turns, as in `JwksClient.key_for`.
         """
         if self._probed_ok:
             return
