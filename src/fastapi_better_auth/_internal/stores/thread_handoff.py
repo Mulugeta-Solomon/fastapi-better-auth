@@ -82,8 +82,9 @@ async def run_in_worker(limiter: anyio.CapacityLimiter, call: Callable[[], T]) -
     Waiting for the token is cancellable and starts no thread. A cancellation while the call
     runs frees the caller at once (`abandon_on_cancel`); the token stays with the thread.
     """
-    slot = _Slot(limiter, _post_to_this_loop())
+    slot: _Slot | None = None
     try:
+        slot = _Slot(limiter, _post_to_this_loop())
         await limiter.acquire_on_behalf_of(slot)
         try:
             # The thread runner keeps what it is handed, and what it is given back, in its
@@ -101,8 +102,9 @@ async def run_in_worker(limiter: anyio.CapacityLimiter, call: Callable[[], T]) -
         return slot.answer()
     finally:
         # As above, for this frame: a cancellation - queued for the slot or waiting on the
-        # thread - leaves here.
-        del call
+        # thread - leaves here. The slot holds the outcome, and the limiter the slot.
+        del call, limiter
+        slot = None
 
 
 def _post_to_this_loop() -> Post:

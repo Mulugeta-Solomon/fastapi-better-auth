@@ -262,3 +262,14 @@ class TestLookupMarker:
 
     def test_a_boolean_is_not_a_subject(self) -> None:
         assert lookup_marker({"user_id": True}) == fingerprint("")
+
+    def test_a_token_is_fingerprinted_as_it_is(self) -> None:
+        assert lookup_marker({"token": TOKEN}) == fingerprint(TOKEN)
+
+    def test_a_statement_with_no_subject_has_the_marker_of_nothing(self) -> None:
+        assert lookup_marker({}) == fingerprint("")
+
+    def test_the_first_parameter_that_is_a_subject_is_the_one_named(self) -> None:
+        assert lookup_marker({"flag": True, "blank": "", "user_id": 7, "token": TOKEN}) == (
+            fingerprint("7")
+        )

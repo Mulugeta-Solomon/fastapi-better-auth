@@ -741,7 +741,8 @@ def lookup_marker(params: Mapping[str, Any]) -> str:
     A user id bound to an integer or uuid column is an `int` or a `uuid.UUID` by now; its `str()`
     is the canonical text it was bound from, so the marker matches the one the caller computed.
     """
-    return fingerprint(next((_subject(value) for value in params.values() if _subject(value)), ""))
+    subjects = [_subject(value) for value in params.values()]
+    return fingerprint(next(filter(None, subjects), ""))
 
 
 def _subject(value: object) -> str:

@@ -18,6 +18,16 @@ notes". The full release notes for each version are on the
   exception group, and there the record was the group's, with its frames and those of the error in
   it. It is now logged as one raised alone is. The refusal, its `reason`, the message and the level
   are unchanged.
+- **An unexpected error raised by some lines of this library was logged with a credential, a stored
+  row or the user still in the locals of the library's own frames.** An error reporter or a log
+  handler that reads the frame locals of a logged traceback could find them there. Just before the
+  library logs an error that escaped a verifier, a rule or a membership lookup, it now empties its
+  own finished frames on the traceback, on the errors linked to it and on the members of an
+  exception group. On Python 3.10 to 3.12 it leaves the frames of its coroutines and generators
+  alone, because clearing one that is only suspended closes it. The lines that needed it there now
+  drop what they were handed themselves, and credential values are no longer walked in a generator
+  expression. Your application's frames and those of other libraries keep their locals. The
+  refusal, its `reason`, the message, the level and the entries of the traceback are unchanged.
 
 ## [0.9.2] - 2026-12-21
 

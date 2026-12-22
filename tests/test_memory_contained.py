@@ -17,6 +17,8 @@ what is logged.
 from __future__ import annotations
 
 import logging
+import sys
+from types import FrameType
 from typing import Any, TypeVar
 
 import anyio
@@ -35,8 +37,9 @@ from fastapi_better_auth import (
     User,
 )
 from fastapi_better_auth._internal.containment import GROUP_TYPES
-from tests.emit_frames import watching
+from tests.emit_frames import function_of, is_library, watching, where
 from tests.fakes import connection, resolver_of
+from tests.log_hygiene import LIBRARY_LOGGER
 from tests.memory_sites import Plant, Seen, at_emit, framed_links, link_kinds
 
 UserModelT = TypeVar("UserModelT", bound=User)
@@ -479,3 +482,52 @@ async def test_a_group_of_two_errors_is_contained_as_the_group(
 
     assert record.logged is group
     assert record.handled is group
+
+
+class _KeepsTheGroup(logging.Handler):
+    """At `emit`, every library frame on the call stack that holds an exception group."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.DEBUG)
+        self.keeping: list[str] = []
+        self.passed: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        frame: FrameType | None = sys._getframe()  # pyright: ignore[reportPrivateUsage]
+        while frame is not None:
+            if is_library(frame):
+                self.passed.append(function_of(frame))
+                self.keeping += [
+                    where(frame, local)
+                    for local, value in list(frame.f_locals.items())
+                    if isinstance(value, GROUP_TYPES)
+                ]
+            frame = frame.f_back
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("place", "function"),
+    [
+        ("extract", "core.py:_extracted"),
+        ("verify", "core.py:_verified"),
+        ("predicate", "authz.py:permitted"),
+        ("lookup", "authz.py:granted"),
+    ],
+)
+async def test_no_local_keeps_the_group_while_its_one_memory_error_is_logged(
+    place: str, function: str
+) -> None:
+    """The leaf is logged with nothing linked to it. The group still has its own frames, so the
+    place that contains it lets the group go before the record is made."""
+    group = in_a_group(once_raised(MemoryError()))
+    library = logging.getLogger(LIBRARY_LOGGER)
+    handler = _KeepsTheGroup()
+    library.addHandler(handler)
+    try:
+        await contained(place, group, "MemoryError")
+    finally:
+        library.removeHandler(handler)
+
+    assert function in handler.passed
+    assert handler.keeping == []
