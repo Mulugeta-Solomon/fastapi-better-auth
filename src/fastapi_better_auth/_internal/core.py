@@ -14,7 +14,7 @@ from starlette.requests import HTTPConnection
 
 from .authz import Membership, membership_dependency, require_dependency
 from .construction import validate_user_model, validated_verifiers
-from .containment import unwrapped
+from .containment import starved_leaf, unwrapped
 from .errors import (
     AmbiguousCredentials,
     BetterAuthError,
@@ -593,7 +593,10 @@ def _extracted(verifier: Verifier, connection: HTTPConnection) -> object | None:
             # `failure` too, so it is bound on every path for the checker; replaced below.
             starved = failure = exc
         except Exception as exc:  # noqa: BLE001 - see _contained: a 500 here is the leak
-            failure = _resolved(exc, verifier, "extract", (BetterAuthError,))
+            failure = unwrapped(exc)
+            starved = starved_leaf(failure, (BetterAuthError,))
+            if starved is None:
+                failure = _resolved(failure, verifier, "extract", (BetterAuthError,))
         else:
             return _presence(credential, verifier)
         if starved is not None:
@@ -666,9 +669,12 @@ async def _verified(
             starved = failure = exc
         except Exception as exc:  # noqa: BLE001 - see _contained: a 500 here is the leak
             credential = None
-            # One name only: a second one would keep the replaced leaf, and its traceback, alive.
-            failure = _resolved(exc, verifier, "verify", (BetterAuthError, SessionError))
-            failure = unavailable.replacing(failure) or failure
+            failure = unwrapped(exc)
+            starved = starved_leaf(failure, (BetterAuthError, SessionError))
+            if starved is None:
+                # One name only: a second one would keep the replaced leaf, and its traceback, alive.
+                failure = _resolved(failure, verifier, "verify", (BetterAuthError, SessionError))
+                failure = unavailable.replacing(failure) or failure
         if starved is not None:
             failure = _contained_frameless(starved, verifier, "verify")
             failure = unavailable.replacing(failure) or failure
@@ -680,24 +686,24 @@ async def _verified(
 
 
 def _resolved(
-    exc: Exception,
+    leaf: BaseException,
     verifier: Verifier,
     method: str,
     honoured: tuple[type[BaseException], ...],
 ) -> BaseException:
     """Decide whether an escaping exception is an answer or an accident.
 
-    `anyio` task groups - the concurrency tool this library mandates - wrap a child's
-    exception in a `BaseExceptionGroup`, and a group whose leaves are all `Exception` is
-    itself an `Exception`. Without unwrapping, a verifier's deliberate `CsrfFailure` (403,
-    no challenge) raised from inside a task group is rewritten as `InvalidCredential`
-    (401, with a challenge) - a wire-shape change nothing else in the suite can see.
+    `leaf` is what `unwrapped` gave for it. `anyio` task groups - the concurrency tool this
+    library mandates - wrap a child's exception in a `BaseExceptionGroup`, and a group whose
+    leaves are all `Exception` is itself an `Exception`. Without unwrapping, a verifier's
+    deliberate `CsrfFailure` (403, no challenge) raised from inside a task group is rewritten
+    as `InvalidCredential` (401, with a challenge) - a wire-shape change nothing else in the
+    suite can see.
 
     A single-leaf group is that leaf, and an honoured leaf is re-raised **as itself**, so
     its class, status, headers and `reason` all survive. A group with more than one leaf is
     not one verifier's answer, so it stays contained rather than guessed at.
     """
-    leaf = unwrapped(exc)
     if isinstance(leaf, honoured):
         return leaf
     return _contained(leaf, verifier, method)

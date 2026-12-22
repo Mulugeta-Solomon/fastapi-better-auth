@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from typing import cast
 
 if sys.version_info >= (3, 11):  # pragma: no cover - one branch per interpreter
     from builtins import BaseExceptionGroup
@@ -28,3 +29,18 @@ def unwrapped(exc: BaseException) -> BaseException:
             break
         leaf = nested[0]
     return leaf
+
+
+def starved_leaf(
+    leaf: BaseException, honoured: tuple[type[BaseException], ...]
+) -> MemoryError | None:
+    """`leaf` if it is a `MemoryError` a place must contain without its frames, or `None`.
+
+    `leaf` is what `unwrapped` gave: a group is read once, since one can answer differently the
+    second time. The type is asked, not `isinstance`, as `except MemoryError` asks it: an error's
+    `__class__` can say anything. A refusal whose class also derives from `MemoryError` is an
+    answer, not an accident, so a leaf of an `honoured` class is not one.
+    """
+    if issubclass(type(leaf), MemoryError) and not isinstance(leaf, honoured):
+        return cast("MemoryError", leaf)
+    return None
