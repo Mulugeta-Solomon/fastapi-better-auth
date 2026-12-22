@@ -31,7 +31,7 @@ from tests.client_pools import (
     record_clients,
     versions_of,
 )
-from tests.proxies import PROXY_VARIABLES, clear_proxies, plant_proxy
+from tests.proxies import NO_PROXY_SPELLINGS, PROXY_VARIABLES, clear_proxies, plant_proxy
 
 MADE_UP_PROXY = "http://127.0.0.1:9"
 CERTIFICATE_VARIABLES = ("SSL_CERT_FILE", "SSL_CERT_DIR")
@@ -63,6 +63,9 @@ def proxies(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> 
     clear_proxies(monkeypatch)
     if request.param:
         plant_proxy(monkeypatch, MADE_UP_PROXY)
+        # A `*` left on some machine would switch the planted proxies off.
+        for spelling in NO_PROXY_SPELLINGS:
+            monkeypatch.setenv(spelling, "exempt.test")
     return request.param
 
 

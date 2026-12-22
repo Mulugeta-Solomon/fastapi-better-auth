@@ -547,6 +547,7 @@ def test_every_client_the_adapter_builds_reads_the_certificate_variables(
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv(variable, str(planted_at))
     plant_proxy(monkeypatch, f"http://127.0.0.1:{UNREACHED_PORT}")
+    clear_no_proxy(monkeypatch)
     loads = record_loads(monkeypatch)
     built = record_clients(monkeypatch, library.module)
 
