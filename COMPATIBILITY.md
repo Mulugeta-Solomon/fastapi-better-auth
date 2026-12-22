@@ -291,7 +291,7 @@ lines run them on the lockfile's versions.
 | `starlette` | `>=1.3.1` |
 | `pydantic` | `>=2.7` |
 | `pyjwt[crypto]` | `>=2.15.0` (a deeply nested token is a `DecodeError`; see SECURITY.md) |
-| `anyio` | `>=4.1` |
+| `anyio` | `>=4.5` (`httpx2` 2.3.0 to 2.6.0 fail every request on asyncio below it) |
 | `exceptiongroup` (Python 3.10 only) | `>=1.2` |
 | `httpx` (extra `[httpx]`) | `>=0.27` |
 | `httpx2` (extra `[httpx2]`) | `>=2.3.0` (checks certificates against the operating system's store; see SECURITY.md) |
@@ -313,6 +313,11 @@ decision, and pinning one here would be this library choosing it.
 here to call `anyio.to_thread.run_sync`, and anyio 4.0's Trio backend passes a `cancellable=`
 argument Trio removed in 0.23 — so on Trio it raises `TypeError` rather than running the query.
 The floor-resolution lane is what found it.
+
+It moved from `>=4.1` to `>=4.5` with `httpx2`'s floor. `httpx2` 2.3.0 to 2.6.0 use a lock option that
+anyio 4.5.0 added, and do not require that release on a plain install, so with an older anyio every
+request on asyncio failed. Measured on `httpx2` 2.3.0, 2.4.0, 2.5.0 and 2.6.0 with anyio 4.4.0, and
+on 2.3.0 and 2.6.0 with 4.5.0. From 2.7.0 `httpx2` asks for a later anyio itself.
 
 `httpx2`'s floor moved from `>=2.0` to `>=2.3.0`, the first release that checks certificates
 through `truststore`, against the operating system's store. 2.2.0 uses the `certifi` bundle, and

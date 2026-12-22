@@ -36,6 +36,12 @@ notes". The full release notes for each version are on the
   variables set. Which certificates are trusted, `SSL_CERT_FILE`, `SSL_CERT_DIR` and proxy routing
   are unchanged by this, and a client you pass in is not affected.
 
+### Fixed
+
+- **`Httpx2Transport` failed every request on asyncio when `httpx2` 2.3.0 to 2.6.0 was installed
+  with an `anyio` older than 4.5.** Those `httpx2` versions need `anyio` 4.5 but do not say so on a
+  plain install, and this library accepted 4.1 or later. It now requires `anyio` 4.5 or later.
+
 ## [0.9.2] - 2026-12-21
 
 ### Security

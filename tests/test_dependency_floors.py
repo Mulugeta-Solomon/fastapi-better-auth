@@ -105,6 +105,14 @@ of its clients through one context. `httpx2` asks only for `truststore>=0.10`, s
 ask for this itself.
 """
 
+ANYIO_FLOOR = (4, 5)
+"""The first anyio release every httpx2 the extra admits can work with.
+
+httpx2 2.3.0 to 2.6.0 pass `fast_acquire=` to `anyio.Lock`, which 4.5.0 added, and ask for that
+release only in httpcore2's own `asyncio` extra. With anyio 4.4.0 beside them every request on
+asyncio is a `TypeError`. Run on 2.3.0, 2.4.0, 2.5.0 and 2.6.0; 2.7.0 asks for a later anyio itself.
+"""
+
 HTTPX2_FLOOR = (2, 3, 0)
 """The first httpx2 release for which `SECURITY.md` is true of the certificates it checks against
 (the operating system's) and of `trust_env=False` keeping it from reading `SSLKEYLOGFILE`. 2.2.0
@@ -132,6 +140,17 @@ def test_the_httpx2_extra_excludes_the_truststore_that_can_switch_verification_o
         f"truststore is declared >={'.'.join(map(str, declared))}, which permits a release that can"
         " leave certificate verification off (see TRUSTSTORE_FLOOR); the floor is"
         f" {'.'.join(map(str, TRUSTSTORE_FLOOR))}"
+    )
+
+
+def test_the_anyio_floor_is_one_every_admitted_httpx2_works_with() -> None:
+    declared = _declared_floors(PYPROJECT.read_text(encoding="utf-8"), "anyio")
+
+    assert len(declared) == 1, f"anyio is declared {declared}"
+    assert declared[0] >= ANYIO_FLOOR, (
+        f"anyio is declared >={'.'.join(map(str, declared[0]))}, which permits a release that fails"
+        " every request of some httpx2 the extra admits (see ANYIO_FLOOR); the floor is"
+        f" {'.'.join(map(str, ANYIO_FLOOR))}"
     )
 
 
