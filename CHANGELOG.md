@@ -25,6 +25,17 @@ notes". The full release notes for each version are on the
   yet, you can upgrade `truststore` alone. `httpx2` 2.3.0 is the first version that checks
   certificates against the operating system's store, as `SECURITY.md` describes.
 
+### Changed
+
+- **An adapter that builds its own clients starts faster.** `HttpxTransport()` and
+  `Httpx2Transport()` now make one TLS context and share it between the two clients they build.
+  Before, every connection pool made its own, including one for each proxy. With `httpx`, and with
+  recent `httpx2` on Linux, each of them loaded the trusted certificates again. As a rough size,
+  on a busy Windows development machine with `httpx` 0.29.0 and Python 3.13, building an adapter
+  went from about 0.39 s to 0.20 s with no proxy, and from about 1.5 s to 0.21 s with three proxy
+  variables set. Which certificates are trusted, `SSL_CERT_FILE`, `SSL_CERT_DIR` and proxy routing
+  are unchanged by this, and a client you pass in is not affected.
+
 ## [0.9.2] - 2026-12-21
 
 ### Security

@@ -576,6 +576,7 @@ class Httpx2Transport(_HttpxFamilyTransport):
         if client is None:
             module = _import_httpx2()
             # Shared: otherwise every transport makes its own, the one built for each proxy too.
+            # Both clients and the proxies' pools connect through it at once: needs truststore>=0.10.5.
             context = module.create_ssl_context()
             client = module.AsyncClient(
                 timeout=module.Timeout(checked), follow_redirects=False, verify=context
