@@ -28,6 +28,18 @@ notes". The full release notes for each version are on the
   drop what they were handed themselves, and credential values are no longer walked in a generator
   expression. Your application's frames and those of other libraries keep their locals. The
   refusal, its `reason`, the message, the level and the entries of the traceback are unchanged.
+- **A record of one request could lead to the session token, the user id or the session cookie of
+  another that had not finished, when a database driver or an HTTP client raised the same exception
+  object for both.** Raised twice, one object carries the frames of both on its traceback. If the
+  other request was still closing its connection (`SqlAlchemySessionStore`, `SyncStoreAdapter`) or
+  its response (`HttpxTransport`, and `Httpx2Transport` with an `httpx2` older than 2.12), or was
+  still writing its outage warning (`SyncStoreAdapter`), the library's frame there still held what
+  it had been handed, and an error reporter or a log handler that reads the frame locals of a logged
+  traceback could find it. When a lookup fails, the two stores now drop its parameters before they
+  close its connection, and `SyncStoreAdapter` drops them before it writes the warning too. When
+  reading a response fails, the adapters drop the headers, the body they sent and the response
+  before they close it. The answers, the refusals, the `reason` with the same fingerprint and the
+  warning are unchanged.
 - **The `[httpx2]` extra now requires `truststore` 0.10.5 or later, and `httpx2` 2.3.0 or later.**
   `httpx2` checks certificates through `truststore`, and itself asks only for 0.10 or later. Below
   0.10.5, `truststore` can leave certificate verification switched off when several connections
@@ -51,6 +63,15 @@ notes". The full release notes for each version are on the
 - **`Httpx2Transport` failed every request on asyncio when `httpx2` 2.3.0 to 2.6.0 was installed
   with an `anyio` older than 4.5.** Those `httpx2` versions need `anyio` 4.5 but do not say so on a
   plain install, and this library accepted 4.1 or later. It now requires `anyio` 4.5 or later.
+- **An ordinary error whose `__class__` answers a refusal's class could be taken for that refusal.**
+  An error class of your own, or one from another library, can answer any class there. Raised by a
+  custom verifier, an authorization rule or a membership lookup, such an error left the
+  dispatcher or the gate as itself, or as an `AttributeError`, and was not logged. With
+  `unavailable_status=503`, one that answered `AuthServiceUnavailable` was sent as the 503. One
+  that answered an exception group's class, with a refusal in its `exceptions`, was answered as
+  that refusal. The library now asks an error's type, as an `except` clause does: such an error is
+  logged with its stack and answered with the uniform refusal, like any other unexpected one.
+  Nothing changes for an error whose `__class__` answers its own type.
 
 ## [0.9.2] - 2026-12-21
 

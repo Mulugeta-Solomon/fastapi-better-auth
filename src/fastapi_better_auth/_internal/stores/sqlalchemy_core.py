@@ -717,8 +717,10 @@ def rows(result: Any) -> list[Mapping[str, Any]]:
         result = None
 
 
-def lookup_unavailable(params: Mapping[str, Any]) -> AuthServiceUnavailable:
+def lookup_unavailable(marker: str) -> AuthServiceUnavailable:
     """The failure a query-time database error must be turned into - carrying NO parameter.
+
+    `marker` is `lookup_marker`'s, for the lookup that failed.
 
     SQLAlchemy's `DBAPIError.__str__` embeds the bound parameters (`[parameters: ('<token>',)]`)
     because an operator-built engine defaults to `hide_parameters=False`, so an untranslated error
@@ -730,9 +732,7 @@ def lookup_unavailable(params: Mapping[str, Any]) -> AuthServiceUnavailable:
     a refusal, the same family as a JWKS fetch that could not complete - which is what lets the
     bridge answer it like one: the uniform 401, or a 503 for a bridge that opted in.
     """
-    return AuthServiceUnavailable(
-        reason=f"session store lookup could not complete [{lookup_marker(params)}]"
-    )
+    return AuthServiceUnavailable(reason=f"session store lookup could not complete [{marker}]")
 
 
 def lookup_marker(params: Mapping[str, Any]) -> str:

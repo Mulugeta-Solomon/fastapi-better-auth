@@ -174,13 +174,25 @@ class SyncStoreAdapter(CoreStore):
         return limiter
 
     def _queried(self, statement: Select[Any], params: Mapping[str, Any]) -> Rows:
+        marker: str | None = None
         try:
             try:
                 with self._engine.connect() as connection:
-                    self._bounded(connection)
-                    return self._sql.rows(connection.execute(statement, dict(params)))
+                    try:
+                        self._bounded(connection)
+                        return self._sql.rows(connection.execute(statement, dict(params)))
+                    except BaseException:
+                        # Before the connection is closed: that can wait, and another request's
+                        # record can lead to this frame meanwhile. The marker comes first, for
+                        # any error: the close can still raise the one that is translated.
+                        marker = self._sql.lookup_marker(params)
+                        params = {}
+                        raise
             except self._sql.SQLAlchemyError as exc:
-                failure = self._unavailable(exc, params)
+                if marker is None:
+                    marker = self._sql.lookup_marker(params)
+                    params = {}  # as above: reporting runs the application's log handlers
+                failure = self._unavailable(exc, marker)
             raise failure from None
         finally:
             params = {}  # as `_select`
