@@ -2,7 +2,8 @@
 
 The peer of `tests/cookies.py`: the deadline suite and the cancellation suite drive the same
 scripted store through the same verifier and count the same outage lines, and two copies of any
-of that would be two chances to stop agreeing.
+of that would be two chances to stop agreeing. `until`, a wait on a state, is also what the
+suites outside the lookup deadline order two tasks by.
 """
 
 from __future__ import annotations
