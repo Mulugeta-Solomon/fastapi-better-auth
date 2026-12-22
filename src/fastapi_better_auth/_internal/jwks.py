@@ -167,7 +167,8 @@ class JwksClient:
         refreshes and the rest are answered from the set on hand (`_stale_hit`). Every other
         miss queues behind the lock, where concurrent misses collapse into one fetch. A fetch whose
         caller is cancelled is started again by the next holder, so the turn goes to the newest
-        waiter and the oldest by turns, not to the one with the least time left (`newest_first`).
+        waiter and the oldest by turns, not always to the one with the least time left
+        (`newest_first`).
 
         Raises:
             AuthServiceUnavailable: When there is no key set to answer from - the first fetch
