@@ -87,6 +87,22 @@ async def free_again(lock: NewestThenOldestLock) -> None:
             pass
 
 
+async def in_line(lock: NewestThenOldestLock, count: int) -> None:
+    while lock.waiting != count:
+        await anyio.lowlevel.checkpoint()
+
+
+def starve_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The next look at which task is running fails to allocate its answer; the one after does not."""
+    real = anyio.get_current_task
+
+    def starved() -> anyio.TaskInfo:
+        monkeypatch.setattr(anyio, "get_current_task", real)
+        raise MemoryError
+
+    monkeypatch.setattr(anyio, "get_current_task", starved)
+
+
 def test_it_is_built_outside_any_event_loop() -> None:
     """Verifiers are built in synchronous setup, before the loop exists."""
     assert NewestThenOldestLock().waiting == 0
@@ -177,6 +193,7 @@ async def test_the_oldest_cancelled_as_it_is_handed_the_turn_passes_it_to_the_ne
         line.cut_at = (1, "leaving")
     assert line.scopes["leaving"].cancelled_caught
     assert "leaving" not in line.served
+    assert list(line.served)[:3] == ["newcomer-5", "newcomer-4", "waiter"]
     assert line.served["waiter"] == 4, line.served
     await free_again(line.lock)
 
@@ -256,18 +273,19 @@ async def test_taking_a_free_turn_lets_other_tasks_run() -> None:
     async def other() -> None:
         ran.append(True)
 
-    async with anyio.create_task_group() as group:
-        group.start_soon(other)
-        for _ in range(2):
-            async with lock:
-                pass
-        assert ran == [True]
+    with anyio.fail_after(GUARD):
+        async with anyio.create_task_group() as group:
+            group.start_soon(other)
+            for _ in range(2):
+                async with lock:
+                    pass
+            assert ran == [True]
 
 
 @pytest.mark.anyio
 async def test_a_cancellation_that_came_first_takes_no_turn() -> None:
     lock = NewestThenOldestLock()
-    with anyio.CancelScope() as gone:
+    with anyio.fail_after(GUARD), anyio.CancelScope() as gone:
         gone.cancel()
         await lock.acquire()
     assert gone.cancelled_caught
@@ -286,16 +304,26 @@ async def test_without_waiting_it_takes_a_free_turn_and_no_other() -> None:
 
 @pytest.mark.anyio
 async def test_without_waiting_it_never_takes_a_turn_that_was_handed_over() -> None:
-    """Handed over and not yet picked up: nobody is in the line, and nobody has run inside."""
-    line = Line()
-    async with line.held():
-        await line.join("waiter")
-        line.lock.release()
-        assert (line.lock.waiting, line.served) == (0, {})
-        with pytest.raises(anyio.WouldBlock):
-            line.lock.acquire_nowait()
-    assert line.served == {"waiter": 1}
-    await free_again(line.lock)
+    """Handed over and not yet picked up: nobody is in the line, and nobody has run inside. The
+    turn is released once, so the waiter runs only if it was really handed it."""
+    lock = NewestThenOldestLock()
+    served: list[str] = []
+
+    async def waits() -> None:
+        async with lock:
+            served.append("waiter")
+
+    with anyio.fail_after(GUARD):
+        async with anyio.create_task_group() as group:
+            await lock.acquire()
+            group.start_soon(waits)
+            await in_line(lock, 1)
+            lock.release()
+            assert (lock.waiting, served) == (0, [])
+            with pytest.raises(anyio.WouldBlock):
+                lock.acquire_nowait()
+    assert served == ["waiter"]
+    await free_again(lock)
 
 
 @pytest.mark.anyio
@@ -309,26 +337,64 @@ async def test_the_holder_asking_again_is_an_error_and_not_a_hang(taken: str) ->
         else:
             await lock.acquire()
         try:
-            with anyio.fail_after(GUARD), pytest.raises(RuntimeError, match="already holds"):
+            with pytest.raises(RuntimeError, match="already holds"):
                 await lock.acquire()
         finally:
             lock.release()
 
-    if taken == "handed over":
+    with anyio.fail_after(GUARD):
+        if taken == "handed over":
+            async with anyio.create_task_group() as group:
+                await lock.acquire()
+                group.start_soon(ask_twice)
+                await in_line(lock, 1)
+                lock.release()
+        else:
+            await ask_twice()
+    await free_again(lock)
+
+
+@pytest.mark.anyio
+async def test_a_holder_that_handed_the_turn_over_may_ask_again_at_once() -> None:
+    """In the same step, before the waiter has run: it is a holder no longer, and gets in line."""
+    lock = NewestThenOldestLock()
+    served: list[str] = []
+
+    async def waits() -> None:
+        async with lock:
+            served.append("waiter")
+
+    with anyio.fail_after(GUARD):
         async with anyio.create_task_group() as group:
             await lock.acquire()
-            group.start_soon(ask_twice)
-            await anyio.wait_all_tasks_blocked()
+            group.start_soon(waits)
+            await in_line(lock, 1)
             lock.release()
-    else:
-        await ask_twice()
+            async with lock:
+                served.append("asked again")
+    assert served == ["waiter", "asked again"]
+    await free_again(lock)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("asked", ["waiting", "without waiting"])
+async def test_a_failed_allocation_takes_no_turn(
+    asked: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = NewestThenOldestLock()
+    starve_once(monkeypatch)
+    with anyio.fail_after(GUARD), pytest.raises(MemoryError):
+        if asked == "waiting":
+            await lock.acquire()
+        else:
+            lock.acquire_nowait()
     await free_again(lock)
 
 
 @pytest.mark.anyio
 async def test_a_holder_that_raises_releases_it() -> None:
     lock = NewestThenOldestLock()
-    with pytest.raises(LookupError):
+    with anyio.fail_after(GUARD), pytest.raises(LookupError):
         async with lock:
             raise LookupError("the fetch failed")
     await free_again(lock)

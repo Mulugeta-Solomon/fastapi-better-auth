@@ -2,12 +2,10 @@
 
 Each of the two makes one request upstream at a time, inside a caller's own request, and the rest
 queue. An application that cancels a request after a fixed time cancels the upstream request with
-it, and the next caller in line starts again from nothing. Handed to the oldest waiter each time,
-the next attempt has only the gap between two arrivals left, and none finishes on an upstream that
-answers again. Handed to the newest each time, a waiter that nobody cuts short is passed over for as
-long as others keep arriving. So the turn alternates, and these rows hold both halves, with what the
-queue has always promised beside them: one request at a time, one per window, a refusal for everyone
-who waited on a failure.
+it, and the next caller in line starts again from nothing. The turn goes to the newest waiter and to
+the oldest by turns, so an attempt gets most of a deadline to finish in, and a waiter that nobody
+cuts short gets its turn too. These rows hold both, with what the queue has always promised beside
+them: one request at a time, one per window, a refusal for everyone who waited on a failure.
 
 Through the real entry points, `JwtVerifier.verify` and `RemoteVerifier.verify`, on asyncio and trio.
 Nothing here is timed: upstream holds every request until the test answers it, a caller is cut when
@@ -33,6 +31,7 @@ from tests import remote_fixtures
 from tests.deadlines import GUARD
 from tests.jwks_fixtures import wind_jwks_clock
 from tests.jwt_fixtures import KEY_SET, SIGNER
+from tests.test_newest_then_oldest_lock import starve_once
 from tests.tokens import ORIGIN, Clock, claims, ed25519_signer, key_set
 from tests.transports import json_reply
 
@@ -385,3 +384,29 @@ async def test_a_stale_hit_does_not_take_a_turn_that_was_just_handed_over(
         assert crowd.outcomes[waiting] == "answered"
 
     assert upstream.peak == 1
+
+
+@pytest.mark.anyio
+async def test_a_stale_set_is_refreshed_after_a_request_that_ran_out_of_memory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The request that would have refreshed it fails to allocate as it takes the turn. It leaves
+    with its own error, and the turn is still there for the next one."""
+    clock = wind_jwks_clock(monkeypatch)
+    upstream = Upstream(KEY_SET)
+    held = asking(jwt_verifier(upstream))
+    async with callers(held) as crowd:
+        await crowd.arrive()
+        upstream.exchanges[0].answer()
+        await settled()
+        clock.advance(CACHE_TTL + 1)
+        starve_once(monkeypatch)
+        with pytest.raises(MemoryError):
+            await held()
+        assert len(upstream.exchanges) == 1
+
+        refresher = await crowd.arrive()
+        assert len(upstream.exchanges) == 2, "nobody refreshes the stale set any more"
+        upstream.exchanges[1].answer()
+        await settled()
+        assert crowd.outcomes[refresher] == "answered"
