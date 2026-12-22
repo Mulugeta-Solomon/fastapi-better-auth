@@ -84,6 +84,18 @@ class CallsItselfOutOfMemory(Exception):
         return MemoryError
 
 
+class CallsItselfAnAnswer(MemoryError):
+    """A `MemoryError` whose `__class__` answers `claimed`."""
+
+    def __init__(self, claimed: type[BaseException]) -> None:
+        super().__init__()
+        self.claimed = claimed
+
+    @property
+    def __class__(self) -> type[Any]:  # pyright: ignore[reportIncompatibleMethodOverride]
+        return self.claimed
+
+
 class Failing:
     """A custom verifier that raises `error` from `extract` or from `verify`."""
 
@@ -427,6 +439,28 @@ async def test_an_error_whose_class_only_answers_memory_error_is_contained_with_
     assert record.handled is raised
     assert record.record_traceback
     assert error.__traceback__ is not None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("place", "claimed"),
+    [
+        ("extract", ConfigurationError),
+        ("verify", SessionRevoked),
+        ("predicate", AuthorizationRefused),
+        ("lookup", AuthorizationRefused),
+    ],
+)
+@GROUPED
+async def test_a_memory_error_whose_class_only_answers_a_refusal_is_logged_with_no_stack(
+    place: str, claimed: type[BaseException], grouped: bool
+) -> None:
+    error = once_raised(CallsItselfAnAnswer(claimed))
+    assert isinstance(error, claimed) and not issubclass(type(error), claimed)
+
+    record = await contained(place, in_a_group(error) if grouped else error, "CallsItselfAnAnswer")
+
+    assert_logged_with_no_stack(record, error)
 
 
 @pytest.mark.anyio
