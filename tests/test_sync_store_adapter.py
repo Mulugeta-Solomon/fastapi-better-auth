@@ -219,7 +219,7 @@ def test_an_explicit_bound_wins_over_the_pool(engine: Engine) -> None:
 
 def test_the_adapter_is_constructable_outside_an_event_loop(engine: Engine) -> None:
     """Regression: an `anyio.CapacityLimiter` binds to the backend at construction, so building it
-    in `__init__` raises outside a loop on the anyio floor - and operators build stores in
+    in `__init__` raised outside a loop on anyio 4.1 - and operators build stores in
     synchronous setup. Construction must not touch the loop; the limiter is created lazily on first
     use. This test runs outside any event loop, so it fails if construction is made eager again."""
     adapter = SyncStoreAdapter(engine=engine)

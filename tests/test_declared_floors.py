@@ -32,6 +32,7 @@ EXPECTED_NAMES = {
     "exceptiongroup",
     "httpx",
     "httpx2",
+    "truststore",
     "redis",
     "sqlalchemy",
 }

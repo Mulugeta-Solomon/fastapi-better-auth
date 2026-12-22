@@ -49,7 +49,9 @@ from fastapi_better_auth._internal.transport import (
     TransportResponse,
 )
 from fastapi_better_auth._internal.urls import is_loopback_host, normalize_base_url
+from tests.client_pools import context_of, pools_of, record_clients
 from tests.proxies import (
+    NO_PROXY_SPELLINGS,
     SYSTEM_SOURCES,
     SystemSource,
     clear_no_proxy,
@@ -349,6 +351,23 @@ async def test_any_other_host_still_takes_the_environment_s_proxy(
     assert (request.method, request.target) == (method, url_on(OUTSIDE))
 
 
+@pytest.mark.anyio
+async def test_a_host_named_in_no_proxy_is_not_sent_to_the_environment_s_proxy(
+    library: Library, lookups: Lookups, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The client that takes the environment's proxy takes its exemptions too. The row above is
+    the control; here the client looks the name up itself, and the stub ends the fetch there."""
+    async with planted(monkeypatch) as proxy:
+        for spelling in NO_PROXY_SPELLINGS:
+            monkeypatch.setenv(spelling, OUTSIDE)
+        async with library.build() as transport:
+            with pytest.raises(TransportFailure):
+                await transport.get(url_on(OUTSIDE), max_bytes=CAP)
+
+    assert proxy.requests == []
+    assert set(lookups.take_refused()) == {OUTSIDE}
+
+
 @contextlib.asynccontextmanager
 async def system_planted(
     monkeypatch: pytest.MonkeyPatch,
@@ -473,54 +492,40 @@ async def test_a_url_the_library_cannot_parse_still_fails_as_a_transport_failure
     assert caught.value.__context__ is None
 
 
-@dataclass(frozen=True)
-class Built:
-    """A client the adapter built, and the CA locations loaded while it was being built."""
-
-    client: Any
-    loaded: list[Loaded]
-
-
 def path_of(location: str | os.PathLike[str] | None) -> str | None:
     return None if location is None else os.fspath(location)
 
 
-def record_clients(monkeypatch: pytest.MonkeyPatch, library: Library) -> list[Built]:
-    """Every client the adapter builds through its library's own `AsyncClient`. A CA location is
-    recorded, not loaded: these clients make no handshake."""
-    loads: list[Loaded] = []
-    built: list[Built] = []
-    real = library.module.AsyncClient
+def record_loads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[ssl.SSLContext, Loaded]]:
+    """Every CA location a TLS context is told to load, beside that context. Recorded, not
+    loaded: nothing here makes a handshake."""
+    loads: list[tuple[ssl.SSLContext, Loaded]] = []
 
-    def load(_context: ssl.SSLContext, cafile: Any = None, capath: Any = None, *_: Any) -> None:
-        loads.append((path_of(cafile), path_of(capath)))
-
-    def build(*args: Any, **kwargs: Any) -> Any:
-        start = len(loads)
-        client = real(*args, **kwargs)
-        built.append(Built(client, loads[start:]))
-        return client
+    def load(
+        context: ssl.SSLContext, cafile: Any = None, capath: Any = None, cadata: Any = None
+    ) -> None:
+        loads.append((context, (path_of(cafile), path_of(capath))))
 
     monkeypatch.setattr(ssl.SSLContext, "load_verify_locations", load)
-    monkeypatch.setattr(library.module, "AsyncClient", build)
-    return built
+    return loads
 
 
 @pytest.mark.anyio
 async def test_every_client_the_adapter_builds_is_built_alike_and_closed(
     library: Library, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    built = record_clients(monkeypatch, library)
+    record_loads(monkeypatch)
+    built = record_clients(monkeypatch, library.module)
 
     transport = library.build(timeout=SHORT)
     assert built, "the adapter built no client through its library's AsyncClient"
     for each in built:
-        assert each.client.trust_env is True
-        assert each.client.follow_redirects is False
-        assert each.client.timeout == library.module.Timeout(SHORT)
+        assert each.trust_env is True
+        assert each.follow_redirects is False
+        assert each.timeout == library.module.Timeout(SHORT)
     await transport.aclose()
 
-    assert all(each.client.is_closed for each in built)
+    assert all(each.is_closed for each in built)
 
 
 @pytest.mark.parametrize("variable", ["SSL_CERT_FILE", "SSL_CERT_DIR"])
@@ -528,7 +533,8 @@ def test_every_client_the_adapter_builds_reads_the_certificate_variables(
     library: Library, variable: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The loopback client too: an `https` loopback origin behind a private CA keeps working.
-    Asserted on what each client loaded while it was being built, not on a handshake."""
+    Asserted on what was loaded into the context of every pool each client has, whoever made that
+    context and whenever, and not on a handshake: the location the variable names, and no other."""
     if variable == "SSL_CERT_FILE":
         planted_at = tmp_path / "ca.pem"
         planted_at.write_bytes(b"")
@@ -540,12 +546,17 @@ def test_every_client_the_adapter_builds_reads_the_certificate_variables(
     for name in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv(variable, str(planted_at))
-    built = record_clients(monkeypatch, library)
+    plant_proxy(monkeypatch, f"http://127.0.0.1:{UNREACHED_PORT}")
+    clear_no_proxy(monkeypatch)
+    loads = record_loads(monkeypatch)
+    built = record_clients(monkeypatch, library.module)
 
     library.build()
 
     assert built, "the adapter built no client through its library's AsyncClient"
-    assert [expected in each.loaded for each in built] == [True] * len(built)
+    for client in built:
+        for context in map(context_of, pools_of(client)):
+            assert [loaded for owner, loaded in loads if owner is context] == [expected]
 
 
 @pytest.mark.parametrize(("host", "loopback"), HOSTS.items(), ids=HOSTS.keys())
