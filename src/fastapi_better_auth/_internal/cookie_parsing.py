@@ -73,7 +73,7 @@ def cookie_pairs(header: str) -> tuple[tuple[str, str], ...]:
 
     A name is trimmed of spaces and tabs only, as a browser trims it. A bare `strip()` also removes
     NBSP, NEL and others, and would read `\\xa0__Host-x`, which a browser stores without the prefix's
-    protection, as `__Host-x`.
+    protection, as `__Host-x`. A value still gets the full trim, because its signature decides.
     """
     pairs: list[tuple[str, str]] = []
     for fragment in header.split(";"):
