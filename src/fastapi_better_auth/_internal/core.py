@@ -6,6 +6,7 @@ import contextlib
 import inspect
 import logging
 import os
+import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from typing import Any, NoReturn, TypeVar, cast
 
@@ -26,6 +27,7 @@ from .errors import (
 from .frameless import frameless
 from .models import Session, User
 from .openapi import declaring, schemes_for
+from .own_frames import empty_own_frames
 from .unavailable import UNAUTHORIZED, UnavailablePolicy, unavailable_policy
 from .verifiers import PreparedVerifier, Verifier
 
@@ -668,7 +670,7 @@ async def _verified(
             # `failure` too, so it is bound on every path for the checker; replaced below.
             starved = failure = exc
         except Exception as exc:  # noqa: BLE001 - see _contained: a 500 here is the leak
-            credential = None
+            credential = answer = None
             failure = unwrapped(exc)
             starved = starved_leaf(failure, (BetterAuthError, SessionError))
             if starved is None:
@@ -719,6 +721,7 @@ def _contained(exc: BaseException, verifier: Verifier, method: str) -> InvalidCr
     Operators still get the whole traceback, through the log.
     """
     name = type(verifier).__name__
+    empty_own_frames(sys.exc_info()[1])
     logger.exception("%s.%s raised", name, method)
     return InvalidCredential(reason=f"{type(exc).__name__} escaped {name}.{method}")
 

@@ -455,9 +455,11 @@ class RemoteVerifier:
                 if len(pairs) > MAX_COOKIE_PAIRS:
                     return None
                 matched = tuple(
-                    (name, value)
-                    for name, value in pairs
-                    if name in self._acceptable and value.strip()
+                    [
+                        (name, value)
+                        for name, value in pairs
+                        if name in self._acceptable and value.strip()
+                    ]
                 )
                 if not matched:
                     return None
@@ -636,8 +638,8 @@ class RemoteVerifier:
         The slot is held for the whole exchange and released on every path; the header dict is
         scrubbed in `finally` whether the acquire, the fetch or the read raised (D-094).
         """
-        limiter = self._limiter()
         try:
+            limiter = self._limiter()
             await self._acquire(limiter)
             try:
                 return await self._get(outbound)

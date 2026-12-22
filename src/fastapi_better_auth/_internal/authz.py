@@ -18,6 +18,7 @@ from __future__ import annotations
 import inspect
 import keyword
 import logging
+import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Generic, TypeVar, cast
@@ -36,6 +37,7 @@ from .errors import (
 )
 from .frameless import frameless
 from .models import Session, User, UserId
+from .own_frames import empty_own_frames
 from .reasons import safe_label
 from .unavailable import UnavailablePolicy
 
@@ -298,6 +300,7 @@ def _contained(exc: BaseException, what: str) -> NotAuthorized:
     the log. The `reason` names the exception's type and not its message: that message is the
     consumer's own text and may hold anything at all.
     """
+    empty_own_frames(sys.exc_info()[1])
     logger.exception("the %s raised", what)
     return NotAuthorized(reason=f"{type(exc).__name__} escaped the {what}")
 
