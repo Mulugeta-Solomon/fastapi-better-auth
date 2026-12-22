@@ -4,10 +4,10 @@ beneath the entry point, and one the library logs is logged with no stack.
 Raise sites: `_authenticate` (what `current_session` and its kin resolve through), `startup`,
 `RemoteVerifier.prepare` and `probe`, and the two gate dependencies. Logging places: a verifier's
 `extract` and `verify`, a rule and a membership lookup, where the library contains the accident.
-There, a `MemoryError` is logged as the same object with no traceback, and `sys.exc_info()` is
-empty while the record is emitted; the memory guard does not touch any other error. Status,
-reason, message and level are pinned in `test_memory_contained.py`. `tests/memory_sites.py` has
-the plant and the checks.
+There, a `MemoryError`, raised alone or as a task group's one error, is logged as that same object
+with no traceback, and `sys.exc_info()` is empty while the record is emitted; the memory guard does
+not touch any other error. Status, reason, message and level are pinned in
+`test_memory_contained.py`. `tests/memory_sites.py` has the plant and the checks.
 """
 
 from __future__ import annotations
@@ -59,6 +59,8 @@ SESSION: Session[User] = Session(
     token=SecretStr(SESSION_TOKEN),
 )
 NEEDLES = [CREDENTIAL, EMAIL, SESSION_TOKEN]
+OTHER_WHERE_LOGGED = tuple(kind for kind in OTHER_ERRORS if kind != "a group of one MemoryError")
+"""A logging place contains a group's one `MemoryError` as one raised alone: it is not other here."""
 
 
 def accepting() -> FakeVerifier:
@@ -285,21 +287,28 @@ class Failing:
         self.plant.fire(credential)
 
 
+def contained_error(plant: Plant) -> BaseException:
+    """The plant's own error, or its one member when it is a group: what a logging place logs."""
+    (error,) = getattr(plant.only, "exceptions", (plant.only,))
+    return error
+
+
 def logged_frameless(seen: list[Seen], plant: Plant) -> list[str]:
     """Everything wrong with the one record as a memory failure logged with no stack."""
     wrong: list[str] = []
     if len(seen) != 1:
         return [f"{len(seen)} records"]
     record = seen[0]
-    if record.logged is not plant.only:
-        wrong.append("the record does not carry the plant's own error")
+    error = contained_error(plant)
+    if record.logged is not error:
+        wrong.append("the record does not carry the plant's memory error")
     if record.record_traceback:
         wrong.append(f"the record carries a traceback: {record.frames}")
     if record.handled is not None or record.handled_traceback:
         wrong.append("sys.exc_info() was not empty while the record was emitted")
-    wrong += [f"linked {kind} keeps its traceback" for kind in framed_links(plant.only)]
+    wrong += [f"linked {kind} keeps its traceback" for kind in framed_links(error)]
     for needle in (HELD, *NEEDLES):
-        wrong += [f"held at {entry}" for entry in holding(plant.only, needle)]
+        wrong += [f"held at {entry}" for entry in holding(error, needle)]
     return wrong
 
 
@@ -331,11 +340,11 @@ async def test_a_verifier_s_accident(kind: str, method: str, chain: str) -> None
     if kind == "no Exception":
         assert left is plant.only
         assert seen == []
-    elif kind in OTHER_ERRORS:
+    elif kind in OTHER_WHERE_LOGGED:
         assert logged_as_today(seen, plant) == []
     else:
         assert logged_frameless(seen, plant) == []
-        assert link_kinds(plant.only) == EXPECTED_LINKS[chain]
+        assert link_kinds(contained_error(plant)) == EXPECTED_LINKS[chain]
 
 
 @covers(("authz.py", "permitted"), ("authz.py", "granted"), log=True)
@@ -351,7 +360,7 @@ async def test_a_rule_s_accident(kind: str, dependency: str) -> None:
     if kind == "no Exception":
         assert left is plant.only
         assert seen == []
-    elif kind in OTHER_ERRORS:
+    elif kind in OTHER_WHERE_LOGGED:
         assert logged_as_today(seen, plant) == []
     else:
         assert logged_frameless(seen, plant) == []

@@ -49,8 +49,9 @@ KEPT = "starved"
 LOGGING_GUIDE = (
     "a place that contains an accident must log a memory failure with no stack: an"
     " `except MemoryError as exc: starved = failure = exc` after every refusal's own clause and"
-    " before `except Exception`, then `_contained_frameless(starved, ...)` once the handler is left"
-    " (see `_verified`)"
+    " before `except Exception`, `failure = unwrapped(exc)` and"
+    " `starved = starved_leaf(failure, ...)` in that clause for a task group's one leaf, then"
+    " `_contained_frameless(starved, ...)` once the handler is left (see `_verified`)"
 )
 
 
@@ -335,6 +336,17 @@ def _logs_outside(node: ast.FunctionDef | ast.AsyncFunctionDef, handler: ast.Try
     )
 
 
+def _keeps_the_single_leaf(handler: ast.ExceptHandler) -> bool:
+    """`starved = ... = starved_leaf(...)`, a statement of the clause's own body."""
+    return any(
+        isinstance(each, ast.Assign)
+        and any(_is_name(target, KEPT) for target in each.targets)
+        and isinstance(each.value, ast.Call)
+        and _is_name(each.value.func, "starved_leaf")
+        for each in handler.body
+    )
+
+
 def logging_place_problem(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
     tries = [each for each in ast.walk(node) if isinstance(each, ast.Try)]
     guarded = [
@@ -353,6 +365,8 @@ def logging_place_problem(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str |
     kept = [name for each in handler.body for name in _targets(each)]
     if handler.name != "exc" or KEPT not in kept:
         return f"the `except MemoryError` clause does not keep the error in `{KEPT}`"
+    if not _keeps_the_single_leaf(guard.handlers[order.index(["Exception"])]):
+        return f"the `except Exception` clause does not bind `{KEPT}` from `starved_leaf(...)`"
     if not _logs_outside(node, guard):
         return f"`_contained_frameless({KEPT}, ...)` is not called outside the handlers"
     return None
@@ -800,7 +814,10 @@ def contain(verifier, connection):
     except MemoryError as exc:
         starved = failure = exc
     except Exception as exc:
-        failure = resolved(exc)
+        failure = unwrapped(exc)
+        starved = starved_leaf(failure, ())
+        if starved is None:
+            failure = resolved(failure)
     else:
         return credential
     if starved is not None:
@@ -842,6 +859,13 @@ def logged(source: str) -> str | None:
             "no memory clause",
             LOGGED.replace("    except MemoryError as exc:\n        starved = failure = exc\n", ""),
             "no single `try`",
+        ),
+        (
+            "a group's one leaf not kept",
+            LOGGED.replace(
+                "starved = starved_leaf(failure, ())", "failure = starved_leaf(failure, ())"
+            ),
+            "from `starved_leaf(...)`",
         ),
     ],
 )
