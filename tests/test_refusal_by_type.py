@@ -17,6 +17,7 @@ from typing import Any, cast
 
 import pytest
 
+import fastapi_better_auth
 from fastapi_better_auth import (
     AuthorizationRefused,
     AuthServiceUnavailable,
@@ -26,7 +27,6 @@ from fastapi_better_auth import (
     SessionError,
     SessionRevoked,
 )
-from fastapi_better_auth._internal import containment
 from fastapi_better_auth._internal.containment import GROUP_TYPES, unwrapped
 from fastapi_better_auth._internal.unavailable import (
     AuthServiceUnavailable503,
@@ -43,7 +43,7 @@ from tests.test_memory_contained import (
     once_raised,
 )
 
-INTERNAL = pathlib.Path(containment.__file__).resolve().parent
+PACKAGE = pathlib.Path(fastapi_better_auth.__file__).resolve().parent
 RETRY_AFTER = 7
 OPT_IN: dict[str, Any] = {"unavailable_status": 503, "unavailable_retry_after": RETRY_AFTER}
 DEFAULT = UnavailablePolicy(retry_after=None)
@@ -216,58 +216,72 @@ GUIDE = (
 )
 
 
-def asks_the_instance(source: str, names: dict[str, Any]) -> list[str]:
-    """Every `isinstance` in `source` whose classes are exceptions: by value where the module
-    knows them (`names`), else by the annotation of the parameter that carries them."""
-    tree = ast.parse(source)
-    annotated = {
-        each.arg: ast.unparse(each.annotation)
-        for each in ast.walk(tree)
-        if isinstance(each, ast.arg) and each.annotation is not None
-    }
+UNRESOLVED = {
+    ("_internal/core.py", "isinstance(typed.user, user_model)"): "the application's user model",
+    ("_internal/stores/sql_widths.py", "isinstance(column_type, kind)"): "a column type",
+}
+"""Every check whose classes only the running function knows, and what they are."""
 
-    def exceptions(classes: ast.expr) -> bool:
+
+def instance_checks(source: str, names: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The `isinstance` calls and `case Class():` patterns in `source` that name an exception,
+    and those whose classes the module itself (`names`) does not know."""
+    asked: list[str] = []
+    unresolved: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.MatchClass):
+            text, classes = f"case {ast.unparse(node)}", node.cls
+        elif isinstance(node, ast.Call) and ast.unparse(node.func) == "isinstance":
+            text, classes = ast.unparse(node), node.args[1]
+        else:
+            continue
         try:
             value: Any = eval(ast.unparse(classes), dict(names))
-        except NameError as unknown:
-            return "BaseException" in annotated.get(str(unknown.name), "")
+        except NameError:
+            unresolved.append(text)
+            continue
         kinds = cast("tuple[object, ...]", value if type(value) is tuple else (value,))
-        return any(isinstance(kind, type) and issubclass(kind, BaseException) for kind in kinds)
-
-    return [
-        ast.unparse(node)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and ast.unparse(node.func) == "isinstance"
-        and exceptions(node.args[1])
-    ]
+        if any(isinstance(kind, type) and issubclass(kind, BaseException) for kind in kinds):
+            asked.append(text)
+    return asked, unresolved
 
 
 def test_no_module_asks_isinstance_whether_an_error_is_a_refusal_or_a_group() -> None:
-    package = containment.__name__.rpartition(".")[0]
-    found: dict[str, list[str]] = {}
-    for path in sorted(INTERNAL.rglob("*.py")):
-        parts = path.relative_to(INTERNAL).with_suffix("").parts
-        module = importlib.import_module(".".join((package, *parts)))
-        found[path.name] = asks_the_instance(path.read_text(encoding="utf-8"), vars(module))
+    asked: list[tuple[str, str]] = []
+    unresolved: list[tuple[str, str]] = []
+    paths = sorted(PACKAGE.rglob("*.py"))
+    for path in paths:
+        relative = path.relative_to(PACKAGE)
+        dotted = ".".join((PACKAGE.name, *relative.with_suffix("").parts))
+        module = importlib.import_module(dotted.removesuffix(".__init__"))
+        found = instance_checks(path.read_text(encoding="utf-8"), vars(module))
+        for into, checks in zip((asked, unresolved), found, strict=True):
+            into += [(relative.as_posix(), text) for text in checks]
 
-    assert len(found) > 40, "the modules were not found"
-    assert {file: calls for file, calls in found.items() if calls} == {}, GUIDE
+    assert len(paths) > 40, "the modules were not found"
+    assert asked == [], GUIDE
+    assert sorted(unresolved) == sorted(UNRESOLVED), "read what its classes are, then name it"
 
 
-def test_the_source_rule_sees_a_class_a_tuple_and_a_parameter() -> None:
+def test_the_source_rule_sees_every_spelling_and_says_what_it_cannot_resolve() -> None:
     source = (
-        "def decide(leaf, honoured: tuple[type[BaseException], ...], kind: type[int]):\n"
-        "    return (isinstance(leaf, Refusal), isinstance(leaf, HONOURED),\n"
-        "        isinstance(leaf, (int, Refusal)), isinstance(leaf, honoured),\n"
-        "        isinstance(leaf, int), isinstance(leaf, kind),\n"
-        "        issubclass(type(leaf), Refusal))\n"
+        "def decide(leaf, honoured):\n"
+        "    here = Refusal\n"
+        "    match leaf:\n"
+        "        case Refusal():\n"
+        "            return isinstance(leaf, Refusal), isinstance(leaf, HONOURED)\n"
+        "        case int():\n"
+        "            return isinstance(leaf, (int, Refusal)), isinstance(leaf, int)\n"
+        "    return isinstance(leaf, honoured), isinstance(leaf, here), issubclass(leaf, Refusal)\n"
     )
     names = {"Refusal": SessionError, "HONOURED": (SessionError, BetterAuthError)}
 
-    assert asks_the_instance(source, names) == [
-        "isinstance(leaf, Refusal)",
-        "isinstance(leaf, HONOURED)",
+    asked, unresolved = instance_checks(source, names)
+
+    assert sorted(asked) == [
+        "case Refusal()",
         "isinstance(leaf, (int, Refusal))",
-        "isinstance(leaf, honoured)",
+        "isinstance(leaf, HONOURED)",
+        "isinstance(leaf, Refusal)",
     ]
+    assert unresolved == ["isinstance(leaf, honoured)", "isinstance(leaf, here)"]
