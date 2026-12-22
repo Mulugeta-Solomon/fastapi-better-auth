@@ -294,7 +294,8 @@ lines run them on the lockfile's versions.
 | `anyio` | `>=4.1` |
 | `exceptiongroup` (Python 3.10 only) | `>=1.2` |
 | `httpx` (extra `[httpx]`) | `>=0.27` |
-| `httpx2` (extra `[httpx2]`) | `>=2.0` |
+| `httpx2` (extra `[httpx2]`) | `>=2.3.0` (checks certificates against the operating system's store; see SECURITY.md) |
+| `truststore` (extra `[httpx2]`) | `>=0.10.5` (connections opened at once cannot leave certificate verification off) |
 | `sqlalchemy[asyncio]` (extra `[sqlalchemy]`) | `>=2.0.38` (a cancelled lookup leaves neither its statement nor its connection on the server) |
 | `redis` (extra `[redis]`) | `>=5.0.1` |
 
@@ -312,6 +313,14 @@ decision, and pinning one here would be this library choosing it.
 here to call `anyio.to_thread.run_sync`, and anyio 4.0's Trio backend passes a `cancellable=`
 argument Trio removed in 0.23 — so on Trio it raises `TypeError` rather than running the query.
 The floor-resolution lane is what found it.
+
+`httpx2`'s floor moved from `>=2.0` to `>=2.3.0`, the first release that checks certificates
+through `truststore`, against the operating system's store. 2.2.0 uses the `certifi` bundle, and
+writes the file `SSLKEYLOGFILE` names even with `trust_env=False`. Measured on 2.2.0 and 2.3.0.
+
+`truststore` is a floor of its own because `httpx2` asks only for `>=0.10`. Before 0.10.5, several
+connections opened at once can leave certificate verification switched off, on Windows and macOS
+(GHSA-pmqj-r2x2-vx88).
 
 `sqlalchemy`'s floor moved from `>=2.0` to `>=2.0.38` with the lookup limit, for two reasons. Each
 was measured against a live Postgres.

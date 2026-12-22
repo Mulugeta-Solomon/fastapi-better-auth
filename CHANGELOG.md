@@ -18,6 +18,12 @@ notes". The full release notes for each version are on the
   exception group, and there the record was the group's, with its frames and those of the error in
   it. It is now logged as one raised alone is. The refusal, its `reason`, the message and the level
   are unchanged.
+- **The `[httpx2]` extra now requires `truststore` 0.10.5 or later, and `httpx2` 2.3.0 or later.**
+  `httpx2` checks certificates through `truststore`, and itself asks only for 0.10 or later. Below
+  0.10.5, `truststore` can leave certificate verification switched off when several connections
+  open at once, on Windows and macOS (GHSA-pmqj-r2x2-vx88). If you cannot upgrade this library
+  yet, you can upgrade `truststore` alone. `httpx2` 2.3.0 is the first version that checks
+  certificates against the operating system's store, as `SECURITY.md` describes.
 
 ## [0.9.2] - 2026-12-21
 
