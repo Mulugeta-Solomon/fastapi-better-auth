@@ -15,7 +15,7 @@ from starlette.requests import HTTPConnection
 
 from .authz import Membership, membership_dependency, require_dependency
 from .construction import validate_user_model, validated_verifiers
-from .containment import starved_leaf, unwrapped
+from .containment import caught_as, starved_leaf, unwrapped
 from .errors import (
     AmbiguousCredentials,
     BetterAuthError,
@@ -706,7 +706,7 @@ def _resolved(
     its class, status, headers and `reason` all survive. A group with more than one leaf is
     not one verifier's answer, so it stays contained rather than guessed at.
     """
-    if isinstance(leaf, honoured):
+    if caught_as(leaf, honoured):
         return leaf
     return _contained(leaf, verifier, method)
 

@@ -10,6 +10,22 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
+### Fixed
+
+- **`JwtVerifier` and `RemoteVerifier` could go on failing after the auth server answered again, if
+  your application cancels requests after a fixed time.** It could happen while `JwtVerifier` had no
+  key set it could use (none yet, or one past `max_stale`) or was fetching one for a rotated key id,
+  and while `RemoteVerifier` had not passed its readiness probe. At those times one request goes to
+  the auth server and the others wait for it. When the auth server hung and that request was
+  cancelled, the next one was sent for the request that had waited longest and had the least time
+  left. While requests arrived faster than the auth server answered, each was cancelled in turn and
+  none was answered. Now the turn goes to the newest waiting request and to the oldest alternately.
+  The newest usually has the most time left, and one that nothing cancels still gets its turn,
+  however many arrive after it. What is refused, and how often the auth server is asked after a
+  failure, are unchanged.
+
+## [0.9.3] - 2026-12-22
+
 ### Security
 
 - **A `MemoryError` that reached the dispatcher or an authorization gate as the only error in an
@@ -28,6 +44,18 @@ notes". The full release notes for each version are on the
   drop what they were handed themselves, and credential values are no longer walked in a generator
   expression. Your application's frames and those of other libraries keep their locals. The
   refusal, its `reason`, the message, the level and the entries of the traceback are unchanged.
+- **A record of one request could lead to the session token, the user id or the session cookie of
+  another that had not finished, when a database driver or an HTTP client raised the same exception
+  object for both.** Raised twice, one object carries the frames of both on its traceback. If the
+  other request was still closing its connection (`SqlAlchemySessionStore`, `SyncStoreAdapter`) or
+  its response (`HttpxTransport`, and `Httpx2Transport` with an `httpx2` older than 2.12), or was
+  still writing its outage warning (`SyncStoreAdapter`), the library's frame there still held what
+  it had been handed, and an error reporter or a log handler that reads the frame locals of a logged
+  traceback could find it. When a lookup fails, the two stores now drop its parameters before they
+  close its connection, and `SyncStoreAdapter` drops them before it writes the warning too. When
+  reading a response fails, the adapters drop the headers, the body they sent and the response
+  before they close it. The answers, the refusals, the `reason` with the same fingerprint and the
+  warning are unchanged.
 - **The `[httpx2]` extra now requires `truststore` 0.10.5 or later, and `httpx2` 2.3.0 or later.**
   `httpx2` checks certificates through `truststore`, and itself asks only for 0.10 or later. Below
   0.10.5, `truststore` can leave certificate verification switched off when several connections
@@ -51,17 +79,15 @@ notes". The full release notes for each version are on the
 - **`Httpx2Transport` failed every request on asyncio when `httpx2` 2.3.0 to 2.6.0 was installed
   with an `anyio` older than 4.5.** Those `httpx2` versions need `anyio` 4.5 but do not say so on a
   plain install, and this library accepted 4.1 or later. It now requires `anyio` 4.5 or later.
-- **`JwtVerifier` and `RemoteVerifier` could go on failing after the auth server answered again, if
-  your application cancels requests after a fixed time.** It could happen while `JwtVerifier` had no
-  key set it could use (none yet, or one past `max_stale`) or was fetching one for a rotated key id,
-  and while `RemoteVerifier` had not passed its readiness probe. At those times one request goes to
-  the auth server and the others wait for it. When the auth server hung and that request was
-  cancelled, the next one was sent for the request that had waited longest and had the least time
-  left. While requests arrived faster than the auth server answered, each was cancelled in turn and
-  none was answered. Now the turn goes to the newest waiting request and to the oldest alternately.
-  The newest usually has the most time left, and one that nothing cancels still gets its turn,
-  however many arrive after it. What is refused, and how often the auth server is asked after a
-  failure, are unchanged.
+- **An ordinary error whose `__class__` answers a refusal's class could be taken for that refusal.**
+  An error class of your own, or one from another library, can answer any class there. Raised by a
+  custom verifier, an authorization rule or a membership lookup, such an error left the
+  dispatcher or the gate as itself, or as an `AttributeError`, and was not logged. With
+  `unavailable_status=503`, one that answered `AuthServiceUnavailable` was sent as the 503. One
+  that answered an exception group's class, with a refusal in its `exceptions`, was answered as
+  that refusal. The library now asks an error's type, as an `except` clause does: such an error is
+  logged with its stack and answered with the uniform refusal, like any other unexpected one.
+  Nothing changes for an error whose `__class__` answers its own type.
 
 ## [0.9.2] - 2026-12-21
 
@@ -689,7 +715,8 @@ it.
 
 Name reservation on PyPI. Not usable.
 
-[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.9.2...main
+[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.9.3...main
+[0.9.3]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.3
 [0.9.2]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.2
 [0.9.1]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.1
 [0.9.0]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.0
