@@ -98,6 +98,10 @@ class Broken:
     patch: pytest.MonkeyPatch
     reported: list[tuple[str, int]] = field(default_factory=list[tuple[str, int]])
     """Each marker `report_once` was given, and the thread it was given on."""
+    held_at_the_report: list[tuple[str, ...]] = field(default_factory=list[tuple[str, ...]])
+    """What the library's frames on the error held of either subject when it was called."""
+    fired: list[str] = field(default_factory=list[str])
+    """Every planted error that was raised, by its step."""
 
     @property
     def dialect(self) -> Any:
@@ -117,6 +121,8 @@ async def broken(
 
     def report_once(latch: OutageLatch, error: BaseException, marker: str) -> None:
         made.reported.append((marker, threading.get_ident()))
+        seen = walked(error, Looking((TOKEN, USER_ID), (store,)))
+        made.held_at_the_report.append(seen.held_in_library)
         really_report(latch, error, marker)
 
     monkeypatch.setattr(sqlalchemy_store, "report_once", report_once)
@@ -128,12 +134,14 @@ async def broken(
 # ---------------------------------------------------------------- the steps of a lookup
 
 
-def database_error() -> OperationalError:
-    return OperationalError("SELECT 1", {"token": TOKEN, "user_id": USER_ID}, DeniedError(TOKEN))
+def database_error(params: dict[str, str] | None = None) -> OperationalError:
+    """As SQLAlchemy raises it: with the parameters where a statement had some."""
+    return OperationalError("SELECT 1", params, DeniedError("the server went away"))
 
 
 def out_of_connect(broken: Broken) -> None:
     def connect(self: Engine) -> Connection:
+        broken.fired.append("connect")
         raise database_error()
 
     broken.patch.setattr(Engine, "connect", connect)
@@ -141,10 +149,11 @@ def out_of_connect(broken: Broken) -> None:
 
 def out_of_the_bound(broken: Broken) -> None:
     def refused(connection: object) -> None:
+        broken.fired.append("the bound")
         raise database_error()
 
     async def refused_later(connection: object) -> None:
-        raise database_error()
+        refused(connection)
 
     is_async = isinstance(broken.store, SqlAlchemySessionStore)
     broken.patch.setattr(broken.store, "_bounded", refused_later if is_async else refused)
@@ -153,6 +162,7 @@ def out_of_the_bound(broken: Broken) -> None:
 def out_of_execute(error: BaseException) -> Plant:
     def plant(broken: Broken) -> None:
         def do_execute(cursor: Any, statement: str, parameters: Any, context: Any = None) -> None:
+            broken.fired.append("execute")
             raise error
 
         broken.patch.setattr(broken.dialect, "do_execute", do_execute)
@@ -162,7 +172,8 @@ def out_of_execute(error: BaseException) -> Plant:
 
 def out_of_the_rows(broken: Broken) -> None:
     def fetchmany(self: MappingResult, size: int | None = None) -> Any:
-        raise database_error()
+        broken.fired.append("the rows")
+        raise database_error({"token": TOKEN, "user_id": USER_ID})
 
     broken.patch.setattr(MappingResult, "fetchmany", fetchmany)
 
@@ -170,30 +181,36 @@ def out_of_the_rows(broken: Broken) -> None:
 def out_of_the_close(broken: Broken) -> None:
     """The first close raises once the connection is back in its pool; a second one succeeds."""
     really_close = Connection.close
-    raised: list[bool] = []
 
     def close(self: Connection) -> None:
         really_close(self)
-        if not raised:
-            raised.append(True)
+        if "the close" not in broken.fired:
+            broken.fired.append("the close")
             raise database_error()
 
     broken.patch.setattr(Connection, "close", close)
 
 
-STEPS: dict[str, tuple[Plant, ...]] = {
-    "connect": (out_of_connect,),
-    "the bound": (out_of_the_bound,),
-    "execute": (out_of_execute(DeniedError(TOKEN)),),
-    "the rows": (out_of_the_rows,),
-    "the close, after a good read": (out_of_the_close,),
-    "the close, after execute failed": (out_of_execute(DeniedError(TOKEN)), out_of_the_close),
-    "the close, after an error of another kind": (
-        out_of_execute(RuntimeError("no database error")),
-        out_of_the_close,
-    ),
-    "the close, after a MemoryError": (out_of_execute(MemoryError()), out_of_the_close),
+STEPS: dict[str, dict[str, Plant]] = {
+    "connect": {"connect": out_of_connect},
+    "the bound": {"the bound": out_of_the_bound},
+    "execute": {"execute": out_of_execute(DeniedError(TOKEN))},
+    "the rows": {"the rows": out_of_the_rows},
+    "the close, after a good read": {"the close": out_of_the_close},
+    "the close, after execute failed": {
+        "execute": out_of_execute(DeniedError(TOKEN)),
+        "the close": out_of_the_close,
+    },
+    "the close, after an error of another kind": {
+        "execute": out_of_execute(RuntimeError("no database error")),
+        "the close": out_of_the_close,
+    },
+    "the close, after a MemoryError": {
+        "execute": out_of_execute(MemoryError()),
+        "the close": out_of_the_close,
+    },
 }
+"""Each step a lookup can fail at: the errors planted there, in the order they are raised."""
 
 
 @pytest.mark.anyio
@@ -203,12 +220,13 @@ async def test_the_refusal_and_the_report_name_the_lookup_s_own_subject(
     step: str, lookup: str, broken: Broken, flavour: str, records: list[logging.LogRecord]
 ) -> None:
     ask, subject = LOOKUPS[lookup]
-    for plant in STEPS[step]:
+    for plant in STEPS[step].values():
         plant(broken)
 
     with pytest.raises(AuthServiceUnavailable) as caught:
         await ask(broken.store)
 
+    assert broken.fired == list(STEPS[step]), "a planted error was never raised"
     marker = fingerprint(subject)
     assert caught.value.reason == f"session store lookup could not complete [{marker}]"
     assert (caught.value.__cause__, caught.value.__context__) == (None, None)
@@ -273,7 +291,36 @@ async def test_a_memory_error_out_of_the_statement_leaves_as_itself_with_nothing
     assert broken.reported == []
 
 
-# ---------------------------------------------------------------- a caller that has left
+# ---------------------------------------------------------------- while the connection is closed
+
+
+@pytest.mark.anyio
+@EITHER_LOOKUP
+@pytest.mark.parametrize("kind", [RuntimeError, Interrupted])
+async def test_the_frame_holds_no_parameter_by_the_time_the_connection_is_closed(
+    kind: type[BaseException], lookup: str, broken: Broken, flavour: str
+) -> None:
+    ask, subject = LOOKUPS[lookup]
+    error = kind()
+    out_of_execute(error)(broken)
+    really_close = Connection.close
+    at_the_close: list[tuple[bool, tuple[str, ...]]] = []
+
+    def close(self: Connection) -> None:
+        seen = walked(error, Looking((subject,), (broken.store,)))
+        at_the_close.append((DEEPEST[flavour] in seen.library_frames, seen.held_in_library))
+        really_close(self)
+
+    broken.patch.setattr(Connection, "close", close)
+
+    with pytest.raises(kind) as caught:
+        await ask(broken.store)
+
+    assert caught.value is error
+    assert at_the_close == [(True, ())]
+
+
+# ---------------------------------------------------------------- one flavour at a time
 
 
 class TestTheSyncAdapter:
@@ -306,28 +353,19 @@ class TestTheSyncAdapter:
 
     @pytest.mark.anyio
     @EITHER_LOOKUP
-    async def test_its_frame_holds_no_parameter_by_the_time_the_connection_is_closed(
-        self, lookup: str, broken: Broken
+    @pytest.mark.parametrize("step", ["connect", "the close, after a good read"])
+    async def test_its_frame_holds_no_parameter_by_the_time_the_failure_is_reported(
+        self, step: str, lookup: str, broken: Broken
     ) -> None:
-        """For an error of any kind, one that is no `Exception` included."""
-        ask, subject = LOOKUPS[lookup]
-        error = Interrupted()
-        out_of_execute(error)(broken)
-        really_close = Connection.close
-        at_the_close: list[tuple[bool, tuple[str, ...]]] = []
+        """The warning goes to the application's log handlers, on the worker thread."""
+        ask, _ = LOOKUPS[lookup]
+        for plant in STEPS[step].values():
+            plant(broken)
 
-        def close(self: Connection) -> None:
-            seen = walked(error, Looking((subject,)))
-            at_the_close.append((DEEPEST["sync"] in seen.library_frames, seen.held_in_library))
-            really_close(self)
-
-        broken.patch.setattr(Connection, "close", close)
-
-        with pytest.raises(Interrupted) as caught:
+        with pytest.raises(AuthServiceUnavailable):
             await ask(broken.store)
 
-        assert caught.value is error
-        assert at_the_close == [(True, ())]
+        assert broken.held_at_the_report == [()]
 
 
 class TestTheAsynchronousStore:

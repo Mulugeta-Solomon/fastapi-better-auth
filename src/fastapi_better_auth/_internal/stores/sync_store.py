@@ -191,6 +191,7 @@ class SyncStoreAdapter(CoreStore):
             except self._sql.SQLAlchemyError as exc:
                 if marker is None:
                     marker = self._sql.lookup_marker(params)
+                    params = {}  # as above: reporting runs the application's log handlers
                 failure = self._unavailable(exc, marker)
             raise failure from None
         finally:
