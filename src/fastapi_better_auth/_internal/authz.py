@@ -25,7 +25,7 @@ from typing import Any, Generic, TypeVar, cast
 from fastapi import Depends
 from pydantic import TypeAdapter, ValidationError
 
-from .containment import unwrapped
+from .containment import starved_leaf, unwrapped
 from .errors import (
     AuthorizationRefused,
     BetterAuthError,
@@ -55,6 +55,7 @@ RESERVED = frozenset({SESSION_PARAM, "connection"})
 PREDICATE = "authorization predicate"
 LOOKUP = "membership lookup"
 HONOURED: tuple[type[BaseException], ...] = (BetterAuthError, SessionError)
+ANSWERS: tuple[type[BaseException], ...] = (*HONOURED, AuthorizationRefused)
 DROPPED: Any = None
 """What a dependency rebinds the session, the id and the grant to once it is done with them."""
 
@@ -186,11 +187,14 @@ def permitted(predicate: Predicate, session: Session[Any], unavailable: Unavaila
         if failure is None:
             raise
     except AuthorizationRefused as refusal:
-        failure = _resolved(refusal, PREDICATE, unavailable)
+        failure = _resolved(unwrapped(refusal), PREDICATE, unavailable)
     except MemoryError as exc:
         starved = failure = exc  # `failure` bound on every path, for the checker; replaced below
     except Exception as exc:  # noqa: BLE001 - see _contained: a 500 here is the leak
-        failure = _resolved(exc, PREDICATE, unavailable)
+        failure = unwrapped(exc)
+        starved = starved_leaf(failure, ANSWERS)
+        if starved is None:
+            failure = _resolved(failure, PREDICATE, unavailable)
     else:
         return _exactly_true(answer)
     if starved is not None:
@@ -228,11 +232,14 @@ async def granted(
         if failure is None:
             raise
     except AuthorizationRefused as refusal:
-        failure = _resolved(refusal, LOOKUP, unavailable)
+        failure = _resolved(unwrapped(refusal), LOOKUP, unavailable)
     except MemoryError as exc:
         starved = failure = exc  # `failure` bound on every path, for the checker; replaced below
     except Exception as exc:  # noqa: BLE001 - see _contained: a 500 here is the leak
-        failure = _resolved(exc, LOOKUP, unavailable)
+        failure = unwrapped(exc)
+        starved = starved_leaf(failure, ANSWERS)
+        if starved is None:
+            failure = _resolved(failure, LOOKUP, unavailable)
     if starved is not None:
         failure = _contained_frameless(starved, LOOKUP)
         starved = None
@@ -249,13 +256,13 @@ def _exactly_true(answer: object) -> bool:
     return answer is True
 
 
-def _resolved(exc: Exception, what: str, unavailable: UnavailablePolicy) -> BaseException:
+def _resolved(leaf: BaseException, what: str, unavailable: UnavailablePolicy) -> BaseException:
     """Decide whether an escaping exception is an answer or an accident (D-066).
 
-    The one place an `AuthorizationRefused` is honoured, bare or as a group's single leaf - and
-    so the one place it is checked as it now is rather than as it was built (D-337).
+    `leaf` is what `unwrapped` gave for it. The one place an `AuthorizationRefused` is honoured,
+    bare or as a group's single leaf - and so the one place it is checked as it now is rather
+    than as it was built (D-337).
     """
-    leaf = unwrapped(exc)
     if isinstance(leaf, HONOURED):
         return unavailable.replacing(leaf) or leaf
     if isinstance(leaf, AuthorizationRefused):
