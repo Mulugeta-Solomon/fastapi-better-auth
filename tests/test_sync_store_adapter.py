@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import pathlib
 import threading
-import time
 from collections.abc import Iterator, Mapping, Sequence
 from types import SimpleNamespace
 from typing import Any
@@ -27,6 +26,7 @@ from fastapi_better_auth._internal.stores.sync_store import (
     DEFAULT_MAX_CONCURRENCY,
     _pool_ceiling,  # pyright: ignore[reportPrivateUsage]
 )
+from tests.deadlines import abandoned_once_inside, until
 from tests.stores import TOKEN, USER_ID, StatementLog, build_schema, sync_engine
 
 
@@ -136,22 +136,22 @@ class GatedSyncAdapter(SyncStoreAdapter):
 @pytest.mark.anyio
 async def test_a_cancelled_lookup_returns_promptly_and_is_honoured(engine: Engine) -> None:
     """E3 (D-198). A lookup runs its DBAPI call on a worker thread; cancelled - a client
-    disconnect, a request deadline - the caller must return promptly rather than block until the
-    sync call finishes, which is `run_sync(..., abandon_on_cancel=True)`. RED before the fix: the
-    default `abandon_on_cancel=False` makes the thread uncancellable, so the cancel scope cannot
-    fire and the lookup blocks on the worker thread to completion (~`max_wait`)."""
-    gate = threading.Event()  # never set: the "DB call" hangs for the whole max_wait
-    adapter = GatedSyncAdapter(engine, max_concurrency=4, gate=gate, max_wait=2.0)
+    disconnect, a request deadline - the caller must return while that call is still running,
+    which is `run_sync(..., abandon_on_cancel=True)`. The caller is cancelled once the worker is
+    inside the call, and is back before the test lets the call go. Without the flag the thread is
+    uncancellable: the caller blocks on it until the `max_wait` backstop ends it, and fails."""
+    gate = threading.Event()  # set only once the caller is back
+    adapter = GatedSyncAdapter(engine, max_concurrency=4, gate=gate, max_wait=10.0)
     await adapter.connect()  # discover the schema up front, so only the query path is under test
 
-    start = time.perf_counter()
-    with anyio.move_on_after(0.3) as scope:
-        await adapter.fetch_session_by_token(TOKEN)
-    elapsed = time.perf_counter() - start
-
-    assert scope.cancelled_caught, "the lookup was not cancellable; abandon_on_cancel is not set"
-    assert elapsed < 1.5, "the cancelled lookup blocked on the worker thread instead of returning"
-    gate.set()  # release the abandoned worker thread so it exits cleanly
+    try:
+        await abandoned_once_inside(
+            lambda: until(lambda: adapter.entered == 1),
+            lambda: adapter.fetch_session_by_token(TOKEN),
+        )
+        assert adapter.entered == 1, "the cancelled lookup waited for the worker thread"
+    finally:
+        gate.set()  # release the abandoned worker thread so it exits cleanly
 
 
 @pytest.mark.anyio
@@ -173,10 +173,15 @@ async def test_concurrent_lookups_are_bounded_by_the_adapter_limiter(engine: Eng
         for _ in range(ceiling + 1):
             group.start_soon(look_up)
         try:
-            with anyio.fail_after(5):
-                while adapter.peak < ceiling:
-                    await anyio.sleep(0.02)
-            await anyio.sleep(0.2)  # give a would-be (K+1)th thread time to (wrongly) enter
+            # The moment after which no wrong thread can start: every permitted call is inside and
+            # the next is queued on the adapter's limiter, where it has no thread. A broken bound
+            # ends the wait too, by entering one call too many.
+            limiter = adapter._get_limiter()  # pyright: ignore[reportPrivateUsage]
+            await until(
+                lambda: adapter.peak > ceiling
+                or (adapter.entered == ceiling and limiter.statistics().tasks_waiting == 1),
+                within=5.0,
+            )
             assert adapter.entered == ceiling, (
                 f"{adapter.entered} threads ran at once, over {ceiling}"
             )
