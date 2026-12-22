@@ -4,8 +4,10 @@
 why). Neither may differ from what the library would have built: certificate verification on, the
 library's own trust store, its HTTP versions, its key log file, its connection limits. Each row
 reads every pool of every client the adapter built, the pools for proxies included, and compares
-it with the pool of a transport the library builds with no argument at all. So a row names no
-certificate store and no number, and holds on `certifi` and on the system's store alike.
+it with the pool of a transport the library builds with no argument at all, so no row names a
+certificate store or a number. A store is compared by what the context was told to load as well as
+by the certificates it lists: one that is a folder lists none until a handshake uses it, and one
+that asks the operating system (truststore's) never lists any.
 
 No row opens a connection. The proxies are made up, and the machine's own setting is never read.
 """
@@ -29,6 +31,7 @@ from tests.client_pools import (
     pool_of,
     pools_of,
     record_clients,
+    store_owner,
     versions_of,
 )
 from tests.proxies import NO_PROXY_SPELLINGS, PROXY_VARIABLES, clear_proxies, plant_proxy
@@ -84,13 +87,54 @@ def built_pools(library: Library, proxies: int, monkeypatch: pytest.MonkeyPatch)
     return pools
 
 
-def trust_store_of(context: ssl.SSLContext) -> tuple[type, list[bytes] | None]:
-    """The authorities loaded into a context; for one that asks the system, its type says so."""
-    try:
-        loaded = sorted(context.get_ca_certs(binary_form=True))
-    except NotImplementedError:  # truststore: the system decides, during the handshake
-        loaded = None
-    return type(context), loaded
+STORE_CALLS = ("load_verify_locations", "load_default_certs", "set_default_verify_paths")
+"""Every way a context is given authorities to trust."""
+
+StoreCall = tuple[str, tuple[object, ...], tuple[tuple[str, object], ...]]
+
+
+@dataclass(frozen=True)
+class TrustStore:
+    """What a context trusts: its kind, what it was told to load, and what it lists."""
+
+    kind: type
+    told: list[StoreCall]
+    listed: list[bytes]
+
+
+class StoreCalls:
+    """Every call that gives a TLS context authorities, recorded beside the context and made."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.made: list[tuple[ssl.SSLContext, StoreCall]] = []
+        for name in STORE_CALLS:
+            monkeypatch.setattr(ssl.SSLContext, name, self._recorded(name))
+
+    def _recorded(self, name: str) -> Callable[..., object]:
+        real = getattr(ssl.SSLContext, name)
+
+        def call(context: ssl.SSLContext, *args: object, **kwargs: object) -> object:
+            self.made.append((context, (name, args, tuple(sorted(kwargs.items())))))
+            return real(context, *args, **kwargs)
+
+        return call
+
+    def store_of(self, context: ssl.SSLContext) -> TrustStore:
+        owner = store_owner(context)
+        told = [call for each, call in self.made if each is owner]
+        return TrustStore(type(context), told, sorted(owner.get_ca_certs(binary_form=True)))
+
+
+def tls_settings_of(context: ssl.SSLContext) -> dict[str, object]:
+    """What a context accepts from a server, apart from whom it trusts."""
+    return {
+        "minimum_version": context.minimum_version,
+        "maximum_version": context.maximum_version,
+        "options": context.options,
+        "verify_flags": context.verify_flags,
+        "security_level": context.security_level,
+        "ciphers": [each["name"] for each in context.get_ciphers()],
+    }
 
 
 def load_nothing(*_: object, **__: object) -> None:
@@ -111,13 +155,25 @@ def test_every_pool_verifies_the_certificate_and_the_host_name(
 def test_every_pool_trusts_what_the_library_trusts_by_default(
     library: Library, proxies: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    expected = trust_store_of(context_of(default_pool(library)))
+    """The same authorities, from the same place, and nothing beside them."""
+    calls = StoreCalls(monkeypatch)
+    expected = calls.store_of(context_of(default_pool(library)))
+    assert expected.told or expected.kind is not ssl.SSLContext, "no load seen; this proves nothing"
 
     stores = [
-        trust_store_of(context_of(each)) for each in built_pools(library, proxies, monkeypatch)
+        calls.store_of(context_of(each)) for each in built_pools(library, proxies, monkeypatch)
     ]
 
     assert [each == expected for each in stores] == [True] * len(stores)
+
+
+def test_every_pool_accepts_the_tls_versions_ciphers_and_flags_the_library_accepts_by_default(
+    library: Library, proxies: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    expected = tls_settings_of(context_of(default_pool(library)))
+
+    for pool in built_pools(library, proxies, monkeypatch):
+        assert tls_settings_of(context_of(pool)) == expected
 
 
 def test_every_pool_offers_the_http_versions_the_library_offers_by_default(

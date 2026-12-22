@@ -43,6 +43,11 @@ def context_of(pool: Any) -> ssl.SSLContext:
     return pool._ssl_context
 
 
+def store_owner(context: ssl.SSLContext) -> ssl.SSLContext:
+    """The context certificates are loaded into: truststore's holds the real one inside itself."""
+    return getattr(context, "_ctx", context)
+
+
 def versions_of(pool: Any) -> tuple[bool, bool]:
     """Whether the pool offers HTTP/1.1, and whether it offers HTTP/2."""
     return pool._http1, pool._http2
