@@ -18,6 +18,39 @@ notes". The full release notes for each version are on the
   exception group, and there the record was the group's, with its frames and those of the error in
   it. It is now logged as one raised alone is. The refusal, its `reason`, the message and the level
   are unchanged.
+- **An unexpected error raised by some lines of this library was logged with a credential, a stored
+  row or the user still in the locals of the library's own frames.** An error reporter or a log
+  handler that reads the frame locals of a logged traceback could find them there. Just before the
+  library logs an error that escaped a verifier, a rule or a membership lookup, it now empties its
+  own finished frames on the traceback, on the errors linked to it and on the members of an
+  exception group. On Python 3.10 to 3.12 it leaves the frames of its coroutines and generators
+  alone, because clearing one that is only suspended closes it. The lines that needed it there now
+  drop what they were handed themselves, and credential values are no longer walked in a generator
+  expression. Your application's frames and those of other libraries keep their locals. The
+  refusal, its `reason`, the message, the level and the entries of the traceback are unchanged.
+- **The `[httpx2]` extra now requires `truststore` 0.10.5 or later, and `httpx2` 2.3.0 or later.**
+  `httpx2` checks certificates through `truststore`, and itself asks only for 0.10 or later. Below
+  0.10.5, `truststore` can leave certificate verification switched off when several connections
+  open at once, on Windows and macOS (GHSA-pmqj-r2x2-vx88). If you cannot upgrade this library
+  yet, you can upgrade `truststore` alone. `httpx2` 2.3.0 is the first version that checks
+  certificates against the operating system's store, as `SECURITY.md` describes.
+
+### Changed
+
+- **An adapter that builds its own clients starts faster.** `HttpxTransport()` and
+  `Httpx2Transport()` now make one TLS context and share it between the two clients they build.
+  Before, every connection pool made its own, including one for each proxy. With `httpx`, and with
+  recent `httpx2` on Linux, each of them loaded the trusted certificates again. As a rough size,
+  on a busy Windows development machine with `httpx` 0.29.0 and Python 3.13, building an adapter
+  went from about 0.39 s to 0.20 s with no proxy, and from about 1.5 s to 0.21 s with three proxy
+  variables set. Which certificates are trusted, `SSL_CERT_FILE`, `SSL_CERT_DIR` and proxy routing
+  are unchanged by this, and a client you pass in is not affected.
+
+### Fixed
+
+- **`Httpx2Transport` failed every request on asyncio when `httpx2` 2.3.0 to 2.6.0 was installed
+  with an `anyio` older than 4.5.** Those `httpx2` versions need `anyio` 4.5 but do not say so on a
+  plain install, and this library accepted 4.1 or later. It now requires `anyio` 4.5 or later.
 
 ## [0.9.2] - 2026-12-21
 

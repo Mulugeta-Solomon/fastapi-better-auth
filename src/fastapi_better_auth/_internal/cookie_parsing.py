@@ -293,7 +293,7 @@ def _reassembled(chunks: list[tuple[int, str]], base: str) -> str:
                 reason=f"the {base!r} cookie chunks are not a contiguous run from 0; a gap, a"
                 " repeat or a missing first chunk is refused"
             )
-        value = "".join(chunk_value for _, chunk_value in ordered)
+        value = "".join([chunk_value for _, chunk_value in ordered])
         length = len(value)
         if length > MAX_COOKIE_BYTES:
             raise InvalidCredential(

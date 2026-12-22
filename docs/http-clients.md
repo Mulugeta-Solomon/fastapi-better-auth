@@ -13,7 +13,7 @@ the Better Auth server and needs no HTTP client.
 | Extra | Installs | Adapter |
 |---|---|---|
 | `[httpx]` | `httpx>=0.27` | `HttpxTransport`, used by default when you pass no `transport=` |
-| `[httpx2]` | `httpx2>=2.0` | `Httpx2Transport` |
+| `[httpx2]` | `httpx2>=2.3.0` and `truststore>=0.10.5` | `Httpx2Transport` |
 
 A verifier built without `transport=` builds an `HttpxTransport` at construction. Without the
 `[httpx]` extra that is a `ConfigurationError`, so the application does not start, rather than

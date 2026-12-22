@@ -224,12 +224,11 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   adapters' `get` and `post`, and `parse_user`) is raised from that entry point with nothing
   beneath it on its traceback and with no error from beneath it linked to it, and that frame
   holds no credential, row or user apart from the request; where the library logs one instead,
-  the record has no stack and no linked error. Where the library already answers a memory failure
-  with a refusal (a failed store lookup or upstream exchange, for example), it still does. Seven
-  things are
-  outside this. The request carries the credential, and every frame that was handed it still
-  holds it, the framework's and this library's alike, on a traceback and on the call stack; the
-  library cannot scrub it. While that exception is being logged, a dispatcher frame further up
+  raised alone or as the only error in an exception group, the record has no stack and no linked
+  error. Where the library already answers a memory failure with a refusal (a failed store lookup
+  or upstream exchange, for example), it still does. Eight things are outside this. The request
+  carries the credential, and every frame that was handed it still holds it, the framework's and
+  this library's alike, on a traceback and on the call stack; the library cannot scrub it. While that exception is being logged, a dispatcher frame further up
   the stack still holds the credential, so a handler that walks the live call stack, rather than
   the logged traceback, finds it there. A third-party library that this one hands the credential
   to (the JWT library, the database library, the Redis client, the HTTP client) holds it in its
@@ -245,11 +244,14 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   cancelled runs on until the driver has wound it down, and until it has ended the store keeps
   it, with its parameters and, at the very end, its result: it is not among the locals of the
   cancelled lookup's frames, but code that walks from those frames into the store object reaches
-  it. And if you write
+  it. An exception put into a running thread from outside (by a signal handler that raises, or
+  through `PyThreadState_SetAsyncExc`) can interrupt a function before it reaches its own clean-up.
+  The frame it interrupted can then still hold what the function was handed, on an error that leaves
+  this library and, before Python 3.13, on one that it logs. And if you write
   your own `Verifier`, `SessionStore`, `CsrfPolicy` or `Transport`, the frames you own are yours
   to scrub the same way — the library cannot reach into them; and a `Transport` that answers
-  outside its declared types (a header value that is not a string, say) makes the library raise
-  before it has dropped that answer, which the logged traceback then holds. Last, a
+  outside its declared types (a list in place of the headers, say) can make the library raise an
+  error that itself holds that answer, and the logged record then carries it. Last, a
   `StoredSession`, `StoredUser` or `TransportResponse` that your own store or transport builds
   raises from its constructor when a value is wrong or memory runs out. That error's traceback
   holds the constructor's frames, which hold every value you passed: the token, the row, the user,

@@ -36,7 +36,8 @@ NO_PROXY_MOUNTS: Mapping[str, None] = MappingProxyType(
 )
 """Every scheme routed to the client's own connection pool. Both libraries lay `mounts` over the
 routes they built from the environment's proxies, and those take no other proxy keys, so these
-three replace every one of them; `trust_env` stays on, for `SSL_CERT_FILE` and `SSL_CERT_DIR`."""
+three replace every one of them. `SSL_CERT_FILE` and `SSL_CERT_DIR` are in the TLS context that both
+of the adapter's clients share."""
 
 MISSING = (
     "{adapter} needs the {library} package, which is not installed. Install it with:"
@@ -485,9 +486,16 @@ class HttpxTransport(_HttpxFamilyTransport):
         loopback = None
         if client is None:
             module = _import_httpx()
-            client = module.AsyncClient(timeout=module.Timeout(checked), follow_redirects=False)
+            # Shared: otherwise every transport makes its own, the one built for each proxy too.
+            context = module.create_ssl_context()
+            client = module.AsyncClient(
+                timeout=module.Timeout(checked), follow_redirects=False, verify=context
+            )
             direct = module.AsyncClient(
-                timeout=module.Timeout(checked), follow_redirects=False, mounts=NO_PROXY_MOUNTS
+                timeout=module.Timeout(checked),
+                follow_redirects=False,
+                verify=context,
+                mounts=NO_PROXY_MOUNTS,
             )
             loopback = _LoopbackRoute(direct, lambda url: module.URL(url).host)
         super().__init__(
@@ -567,9 +575,17 @@ class Httpx2Transport(_HttpxFamilyTransport):
         loopback = None
         if client is None:
             module = _import_httpx2()
-            client = module.AsyncClient(timeout=module.Timeout(checked), follow_redirects=False)
+            # Shared: otherwise every transport makes its own, the one built for each proxy too.
+            # Both clients and the proxies' pools connect through it at once: needs truststore>=0.10.5.
+            context = module.create_ssl_context()
+            client = module.AsyncClient(
+                timeout=module.Timeout(checked), follow_redirects=False, verify=context
+            )
             direct = module.AsyncClient(
-                timeout=module.Timeout(checked), follow_redirects=False, mounts=NO_PROXY_MOUNTS
+                timeout=module.Timeout(checked),
+                follow_redirects=False,
+                verify=context,
+                mounts=NO_PROXY_MOUNTS,
             )
             loopback = _LoopbackRoute(direct, lambda url: module.URL(url).host)
         super().__init__(

@@ -96,6 +96,77 @@ def test_the_sqlalchemy_floor_lets_an_abandoned_lookup_leave_nothing_on_the_serv
         )
 
 
+TRUSTSTORE_FLOOR = (0, 10, 5)
+"""The first truststore release without GHSA-pmqj-r2x2-vx88.
+
+Below it, connections opened at once on one TLS context can leave certificate verification switched
+off on that context for good, on Windows and macOS. `Httpx2Transport` sends every connection of both
+of its clients through one context. `httpx2` asks only for `truststore>=0.10`, so the extra has to
+ask for this itself.
+"""
+
+ANYIO_FLOOR = (4, 5)
+"""The first anyio release every httpx2 the extra admits can work with.
+
+httpx2 2.3.0 to 2.6.0 pass `fast_acquire=` to `anyio.Lock`, which 4.5.0 added, and ask for that
+release only in httpcore2's own `asyncio` extra. With anyio 4.4.0 beside them every request on
+asyncio is a `TypeError`. Run on 2.3.0, 2.4.0, 2.5.0 and 2.6.0; 2.7.0 asks for a later anyio itself.
+"""
+
+HTTPX2_FLOOR = (2, 3, 0)
+"""The first httpx2 release for which `SECURITY.md` is true of the certificates it checks against
+(the operating system's) and of `trust_env=False` keeping it from reading `SSLKEYLOGFILE`. 2.2.0
+uses `certifi`'s bundle and writes the key log either way. Both were run on both releases.
+"""
+
+HTTPX2_DECLARATIONS = 2
+"""The `[httpx2]` extra, and the dev group the declared-floors lane installs."""
+
+
+def _extra(pyproject: str, name: str) -> str:
+    """The requirements one extra declares, as written: what a consumer who names it resolves."""
+    table = pyproject.partition("[project.optional-dependencies]\n")[2].partition("\n[")[0]
+    found = re.search(rf"^{re.escape(name)} = \[(?P<body>[^]]*)\]$", table, re.MULTILINE)
+    assert found is not None, f"no [{name}] extra is declared"
+    return found.group("body")
+
+
+def test_the_httpx2_extra_excludes_the_truststore_that_can_switch_verification_off() -> None:
+    declared = _declared_floor(
+        _extra(PYPROJECT.read_text(encoding="utf-8"), "httpx2"), "truststore"
+    )
+
+    assert declared >= TRUSTSTORE_FLOOR, (
+        f"truststore is declared >={'.'.join(map(str, declared))}, which permits a release that can"
+        " leave certificate verification off (see TRUSTSTORE_FLOOR); the floor is"
+        f" {'.'.join(map(str, TRUSTSTORE_FLOOR))}"
+    )
+
+
+def test_the_anyio_floor_is_one_every_admitted_httpx2_works_with() -> None:
+    declared = _declared_floors(PYPROJECT.read_text(encoding="utf-8"), "anyio")
+
+    assert len(declared) == 1, f"anyio is declared {declared}"
+    assert declared[0] >= ANYIO_FLOOR, (
+        f"anyio is declared >={'.'.join(map(str, declared[0]))}, which permits a release that fails"
+        " every request of some httpx2 the extra admits (see ANYIO_FLOOR); the floor is"
+        f" {'.'.join(map(str, ANYIO_FLOOR))}"
+    )
+
+
+def test_the_httpx2_floor_is_a_release_security_md_describes() -> None:
+    pyproject = PYPROJECT.read_text(encoding="utf-8")
+    declared = _declared_floors(pyproject, "httpx2")
+
+    assert _declared_floor(_extra(pyproject, "httpx2"), "httpx2") in declared
+    assert len(declared) == HTTPX2_DECLARATIONS, f"httpx2 is declared {declared}"
+    for floor in declared:
+        assert floor >= HTTPX2_FLOOR, (
+            f"httpx2 is declared >={'.'.join(map(str, floor))}, which permits a release SECURITY.md"
+            f" is untrue of (see HTTPX2_FLOOR); the floor is {'.'.join(map(str, HTTPX2_FLOOR))}"
+        )
+
+
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
@@ -115,6 +186,18 @@ def test_the_floors_reader_sees_every_declaration() -> None:
     """A reader that stopped at the first match would let the second declaration drift alone."""
     text = f'"{SQLALCHEMY}>=2.0.24",\n    "{SQLALCHEMY}>=2.0",\n    "sqlalchemy>=1.4",'
     assert _declared_floors(text, SQLALCHEMY) == [(2, 0, 24), (2, 0)]
+
+
+def test_the_extra_reader_reads_the_extra_it_is_asked_for_and_nothing_else() -> None:
+    """The dev group and the other extras declare the same names, and none of them is the extra."""
+    text = (
+        '[project.optional-dependencies]\na = ["x>=1"]\nb = ["x>=2", "y>=3"]\n'
+        '\n[dependency-groups]\nc = ["x>=9"]\n'
+    )
+
+    assert _extra(text, "b") == '"x>=2", "y>=3"'
+    with pytest.raises(AssertionError, match="no \\[c\\] extra"):
+        _extra(text, "c")
 
 
 def test_a_dependency_with_no_declared_floor_fails_loudly() -> None:

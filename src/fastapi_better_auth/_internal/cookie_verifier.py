@@ -305,11 +305,13 @@ class CookieVerifier:
                 pairs = cookie_pairs(header)
                 if len(pairs) > MAX_COOKIE_PAIRS:
                     return None
-                self._observe_session_data(tuple(name for name, _value in pairs))
+                self._observe_session_data(tuple([name for name, _value in pairs]))
                 matched = tuple(
-                    (name, value)
-                    for name, value in pairs
-                    if name in self._acceptable and value.strip()
+                    [
+                        (name, value)
+                        for name, value in pairs
+                        if name in self._acceptable and value.strip()
+                    ]
                 )
                 if not matched:
                     return None
@@ -397,11 +399,11 @@ class CookieVerifier:
         # refusals, and `record` holds the token too (D-181). Scrub all of them (D-094).
         record: StoredSession | None = None
         stored: StoredUser | None = None
-        # One budget for the whole lookup phase, read once: every store call below runs against
-        # this same absolute deadline, so a slow session lookup leaves the user lookup only what
-        # is left of it rather than a fresh allowance.
-        deadline = lookup_deadline(self._lookup_timeout)
         try:
+            # One budget for the whole lookup phase, read once: every store call below runs
+            # against this same absolute deadline, so a slow session lookup leaves the user lookup
+            # only what is left of it rather than a fresh allowance.
+            deadline = lookup_deadline(self._lookup_timeout)
             record = await self._looked_up(token, marker, deadline)
             if record is None:
                 raise SessionRevoked(reason=f"no stored session for this token [{marker}]")
