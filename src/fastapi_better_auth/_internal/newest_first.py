@@ -116,8 +116,10 @@ class NewestThenOldestLock(NewestFirstLock):
         """
         if self._held:
             raise anyio.WouldBlock
+        # Asked for first: it allocates, and a failure after `_held` leaves a turn nobody gives back.
+        task = anyio.get_current_task().id
         self._held = True
-        self._owner = anyio.get_current_task().id
+        self._owner = task
 
     def release(self) -> None:
         """Hand the turn on, or leave it free if nobody waits: the next line starts afresh."""
