@@ -28,6 +28,14 @@ notes". The full release notes for each version are on the
   drop what they were handed themselves, and credential values are no longer walked in a generator
   expression. Your application's frames and those of other libraries keep their locals. The
   refusal, its `reason`, the message, the level and the entries of the traceback are unchanged.
+- **A record of one request could lead to the session token or the user id of another, when a
+  database driver raised the same exception object for both.** Raised twice, one object carries the
+  frames of both lookups on its traceback. If `SqlAlchemySessionStore` or `SyncStoreAdapter` was
+  still closing the first lookup's connection when the second request's error was logged, the
+  first lookup's frame still held its parameters, and an error reporter or a log handler that
+  reads the frame locals of a logged traceback could find them there. Both stores now drop a
+  failed lookup's parameters before they close its connection. The refusal, its `reason` with the
+  same fingerprint, and the outage warning are unchanged.
 - **The `[httpx2]` extra now requires `truststore` 0.10.5 or later, and `httpx2` 2.3.0 or later.**
   `httpx2` checks certificates through `truststore`, and itself asks only for 0.10 or later. Below
   0.10.5, `truststore` can leave certificate verification switched off when several connections

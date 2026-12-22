@@ -203,12 +203,10 @@ class CoreStore(ABC):
     def _reflected(self, connection: Connection) -> Discovered:
         return self._sql.reflected(connection, self._names, self._schema)
 
-    def _unavailable(
-        self, error: BaseException, params: Mapping[str, Any]
-    ) -> AuthServiceUnavailable:
+    def _unavailable(self, error: BaseException, marker: str) -> AuthServiceUnavailable:
         """The refusal a lookup's database error becomes, the operator told once per kind (R47)."""
-        report_once(self._outage, error, self._sql.lookup_marker(params))
-        return self._sql.lookup_unavailable(params)
+        report_once(self._outage, error, marker)
+        return self._sql.lookup_unavailable(marker)
 
     @abstractmethod
     async def _columns(self) -> Discovered:
@@ -404,7 +402,7 @@ class SqlAlchemySessionStore(CoreStore):
             try:
                 return await self._handoff.run(partial(self._queried, statement, dict(params)))
             except self._sql.SQLAlchemyError as exc:
-                failure = self._unavailable(exc, params)
+                failure = self._unavailable(exc, self._sql.lookup_marker(params))
             # Raised outside the `except` so no `__context__` links back to the DBAPIError whose
             # str() embeds the token; `from None` clears `__cause__` as well (A1).
             raise failure from None
@@ -418,6 +416,9 @@ class SqlAlchemySessionStore(CoreStore):
                 await self._bounded(connection)
                 return self._sql.rows(await connection.execute(statement, params))
             finally:
+                # Before the connection is closed: that can wait, and another request's record
+                # can lead to this frame meanwhile.
+                params = {}
                 await _returned(connection)
         finally:
             params = {}  # as `fetch_session_by_token`
