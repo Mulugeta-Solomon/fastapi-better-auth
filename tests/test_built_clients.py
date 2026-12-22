@@ -159,3 +159,27 @@ def test_every_pool_writes_the_key_log_the_library_writes_by_default(
     contexts = [context_of(each) for each in built_pools(library, proxies, monkeypatch)]
 
     assert {each.keylog_filename for each in contexts} == {expected}
+
+
+def test_building_an_adapter_makes_as_many_tls_contexts_as_one_bare_call_does(
+    library: Library, proxies: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Making a context, and loading certificates into it, is nearly the whole cost of building an
+    adapter on `httpx`. Counted, not timed, and against the library's own call: one context may be
+    two objects (truststore's holds another inside)."""
+    made: list[type] = []
+    real = ssl.SSLContext.__new__
+
+    def count(cls: type[ssl.SSLContext], *args: Any, **kwargs: Any) -> ssl.SSLContext:
+        made.append(cls)
+        return real(cls, *args, **kwargs)
+
+    monkeypatch.setattr(ssl.SSLContext, "__new__", staticmethod(count))
+    library.module.create_ssl_context()
+    one_call = len(made)
+    assert one_call, "no context was counted; this proves nothing"
+    made.clear()
+
+    built_pools(library, proxies, monkeypatch)
+
+    assert len(made) == one_call
