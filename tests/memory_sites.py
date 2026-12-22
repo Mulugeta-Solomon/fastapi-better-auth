@@ -53,8 +53,7 @@ ERRORS: dict[str, Callable[[], BaseException]] = {
     "a group of one MemoryError": lambda: ExceptionGroup("a task group", [MemoryError()]),
 }
 OTHER_ERRORS = ("RuntimeError", "RecursionError", "no Exception", "a group of one MemoryError")
-"""Every class but `MemoryError` itself: the memory guard does not touch them. A group is what was
-raised, whatever it holds."""
+"""What the raise-site rows plant besides a `MemoryError` itself: each is raised as it came."""
 
 
 class Locked(Exception):

@@ -10,7 +10,14 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
-Nothing yet.
+### Security
+
+- **A `MemoryError` that reached the dispatcher or an authorization gate as the only error in an
+  exception group was logged with its stack.** Since 0.9.1 a contained `MemoryError` is logged
+  without a stack and without a linked error. An `anyio` task group delivers an error inside an
+  exception group, and there the record was the group's, with its frames and those of the error in
+  it. It is now logged as one raised alone is. The refusal, its `reason`, the message and the level
+  are unchanged.
 
 ## [0.9.2] - 2026-12-21
 
