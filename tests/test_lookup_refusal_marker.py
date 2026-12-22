@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from fastapi_better_auth import AuthServiceUnavailable, SqlAlchemySessionStore, SyncStoreAdapter
 from fastapi_better_auth._internal.reasons import fingerprint
-from fastapi_better_auth._internal.stores import sqlalchemy_store
+from fastapi_better_auth._internal.stores import sqlalchemy_core, sqlalchemy_store
 from fastapi_better_auth._internal.stores.outage import OutageLatch
 from tests.deadlines import (
     AsyncDriverGate,
@@ -59,6 +59,11 @@ LOOKUPS: dict[str, tuple[Lookup, str]] = {
 }
 EITHER_LOOKUP = pytest.mark.parametrize("lookup", list(LOOKUPS))
 DEEPEST = {"async": "sqlalchemy_store.py:_queried", "sync": "sync_store.py:_queried"}
+TRANSLATES = {"async": "sqlalchemy_store.py:_select", "sync": "sync_store.py:_queried"}
+
+
+class Interrupted(BaseException):
+    """An error that is no `Exception`."""
 
 
 @pytest.fixture(params=list(CASES))
@@ -211,9 +216,23 @@ async def test_the_refusal_and_the_report_name_the_lookup_s_own_subject(
     assert [line.args for line in outage_lines(records)] == [("DeniedError", "42501", marker)]
     on_the_callers_thread = broken.reported[0][1] == threading.get_ident()
     assert on_the_callers_thread is (flavour == "async")
+    assert TRANSLATES[flavour] in library_frames(caught.value)
+    assert walked(caught.value, Looking((subject,))).held_in_library == ()
 
 
 # ---------------------------------------------------------------- what is not translated
+
+
+@pytest.mark.anyio
+@EITHER_LOOKUP
+async def test_a_lookup_that_succeeds_computes_no_marker(lookup: str, broken: Broken) -> None:
+    ask, _ = LOOKUPS[lookup]
+    asked: list[object] = []
+    broken.patch.setattr(sqlalchemy_core, "lookup_marker", asked.append)
+
+    assert await ask(broken.store) is not None
+
+    assert (asked, broken.reported) == ([], [])
 
 
 @pytest.mark.anyio
@@ -284,6 +303,31 @@ class TestTheSyncAdapter:
         assert [given for given, _ in broken.reported] == [fingerprint(subject)]
         assert broken.reported[0][1] != threading.get_ident()
         assert kinds(records) == ["DeniedError"]
+
+    @pytest.mark.anyio
+    @EITHER_LOOKUP
+    async def test_its_frame_holds_no_parameter_by_the_time_the_connection_is_closed(
+        self, lookup: str, broken: Broken
+    ) -> None:
+        """For an error of any kind, one that is no `Exception` included."""
+        ask, subject = LOOKUPS[lookup]
+        error = Interrupted()
+        out_of_execute(error)(broken)
+        really_close = Connection.close
+        at_the_close: list[tuple[bool, tuple[str, ...]]] = []
+
+        def close(self: Connection) -> None:
+            seen = walked(error, Looking((subject,)))
+            at_the_close.append((DEEPEST["sync"] in seen.library_frames, seen.held_in_library))
+            really_close(self)
+
+        broken.patch.setattr(Connection, "close", close)
+
+        with pytest.raises(Interrupted) as caught:
+            await ask(broken.store)
+
+        assert caught.value is error
+        assert at_the_close == [(True, ())]
 
 
 class TestTheAsynchronousStore:
