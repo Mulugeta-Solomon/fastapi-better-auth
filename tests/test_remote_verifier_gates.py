@@ -23,6 +23,7 @@ from starlette.requests import HTTPConnection
 from fastapi_better_auth import AuthServiceUnavailable, CsrfFailure, InvalidCredential, OriginCheck
 from fastapi_better_auth._internal import remote_verifier as rv
 from fastapi_better_auth._internal.remote_verifier import RemoteVerifier
+from tests.deadlines import GUARD, until
 from tests.remote_fixtures import (
     APP,
     COOKIE_NAME,
@@ -206,8 +207,8 @@ class TestLimiter:
 
         async with anyio.create_task_group() as tg:
             tg.start_soon(hold_the_only_slot)
-            await anyio.sleep(0.02)
-            with pytest.raises(AuthServiceUnavailable) as caught:
+            await until(lambda: held.calls == 1)  # inside the transport, so the slot is taken
+            with anyio.fail_after(GUARD), pytest.raises(AuthServiceUnavailable) as caught:
                 await run(saturating, garbage())
             saturation.append(caught.value)
             gate.set()

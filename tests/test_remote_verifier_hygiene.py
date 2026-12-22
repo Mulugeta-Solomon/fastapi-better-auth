@@ -27,6 +27,7 @@ from fastapi_better_auth import (
     SessionRevoked,
 )
 from fastapi_better_auth._internal.remote_verifier import RemoteVerifier
+from tests.deadlines import GUARD, until
 from tests.refusal_frames import holding, refused
 from tests.remote_fixtures import (
     COOKIE_VALUE,
@@ -241,8 +242,9 @@ class TestRefusalFramesNewGates:
 
         async with anyio.create_task_group() as tg:
             tg.start_soon(hold_the_only_slot)
-            await anyio.sleep(0.01)
-            errors.append(await refused(built, connection))
+            await until(lambda: held.calls == 1)  # inside the transport, so the slot is taken
+            with anyio.fail_after(GUARD):
+                errors.append(await refused(built, connection))
             gate.set()
 
         error = errors[0]
