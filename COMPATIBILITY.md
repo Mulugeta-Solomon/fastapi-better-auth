@@ -12,19 +12,20 @@ than on its version, and a posture asserted in only one direction is not asserte
 
 | better-auth | Lane | When | Last green on the published wheel |
 |---|---|---|---|
-| 1.7.29 | conformance, gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.29 with `secondaryStorage` (Redis) | conformance, gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.29 with `bearer({ requireSignature: true })` | conformance (strict posture), gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.29 with `rateLimit: { enabled: true, customRules: { "/get-session": { window: 10, max: 3 } } }` | conformance (throttled posture), gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.29 with `advanced: { useSecureCookies: true, cookiePrefix: "harness", crossSubDomainCookies: { enabled: true, domain: "harness.test" } }` | conformance (cookie posture), gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.29 with `advanced: { database: { generateId: "serial" } }` | conformance (serial ids), gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.29 with `advanced: { database: { generateId: "uuid" } }` | conformance (uuid ids), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.31 | conformance, gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.31 with `secondaryStorage` (Redis) | conformance, gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.31 with `bearer({ requireSignature: true })` | conformance (strict posture), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.31 with `rateLimit: { enabled: true, customRules: { "/get-session": { window: 10, max: 3 } } }` | conformance (throttled posture), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.31 with `advanced: { useSecureCookies: true, cookiePrefix: "harness", crossSubDomainCookies: { enabled: true, domain: "harness.test" } }` | conformance (cookie posture), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.31 with `advanced: { database: { generateId: "serial" } }` | conformance (serial ids), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.31 with `advanced: { database: { generateId: "uuid" } }` | conformance (uuid ids), gating | every pull request, and every push to `main` | — (HEAD only) |
 | 1.6.30 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.2 on 2026-12-21 (run 50763260874) |
 | 1.7.1 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.2 on 2026-12-21 (run 50763260874) |
 | 1.7.5 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.2 on 2026-12-21 (run 50763260874) |
 | 1.7.6 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.2 on 2026-12-21 (run 50763260874) |
 | 1.7.28 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.2 on 2026-12-21 (run 50763260874) |
 | 1.7.29 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.2 on 2026-12-21 (run 50763260874) |
+| 1.7.31 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.2 on 2026-12-21 (run 50763260874), as `latest` |
 | `latest` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.2 on 2026-12-21 (run 50763260874), `latest` = 1.7.31 that day |
 | `release-1.6` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.2 on 2026-12-21 (run 50763260874), `release-1.6` = 1.6.35 that day |
 | `beta` | conformance, canary (HEAD + published wheel), information only | weekly, and when better-auth publishes | 0.9.2 on 2026-12-21 (run 50763260874), `beta` = 1.8.0-beta.13 that day |
@@ -51,7 +52,7 @@ SQL stores (on `asyncpg`, `psycopg` and `psycopg2`) and both cookie modes run ag
 Postgres `integer` and `uuid` id columns; secondary storage with those ids is not covered. Every
 canary lane runs all seven.
 
-The gating lane pins `better-auth@1.7.29`, so no change lands without passing against it. The canary
+The gating lane pins `better-auth@1.7.31`, so no change lands without passing against it. The canary
 runs the same suite twice against the matrix above — once from the repository HEAD, and once against
 the wheel currently published on PyPI, with a guard that refuses to run unless the library under
 test really is that installed wheel. Three of its entries are npm dist-tags, resolved when a leg's
