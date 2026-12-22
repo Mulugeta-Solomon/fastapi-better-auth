@@ -42,6 +42,7 @@ MAX_COOKIE_PAIRS = 512
 SESSION_TOKEN_SUFFIX = ".session_token"
 SESSION_DATA_SUFFIX = ".session_data"
 DATA_COOKIE_FALLBACK = "better-auth.session_data"
+NAME_PADDING = " \t"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, repr=False)
@@ -69,12 +70,16 @@ def cookie_pairs(header: str) -> tuple[tuple[str, str], ...]:
     Reading the raw header rather than `request.cookies` is deliberate: Starlette collapses
     duplicate names with an unstated precedence, and a duplicate session cookie is exactly what the
     verifier has to be able to see and refuse.
+
+    A name is trimmed of spaces and tabs only, as a browser trims it. A bare `strip()` also removes
+    NBSP, NEL and others, and would read `\\xa0__Host-x`, which a browser stores without the prefix's
+    protection, as `__Host-x`.
     """
     pairs: list[tuple[str, str]] = []
     for fragment in header.split(";"):
-        name, separator, value = fragment.strip().partition("=")
+        name, separator, value = fragment.strip(NAME_PADDING).partition("=")
         if separator:
-            pairs.append((name.strip(), value.strip()))
+            pairs.append((name.strip(NAME_PADDING), value.strip()))
     return tuple(pairs)
 
 
