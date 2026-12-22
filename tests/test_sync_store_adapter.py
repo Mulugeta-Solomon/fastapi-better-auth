@@ -173,9 +173,8 @@ async def test_concurrent_lookups_are_bounded_by_the_adapter_limiter(engine: Eng
         for _ in range(ceiling + 1):
             group.start_soon(look_up)
         try:
-            # The moment after which no wrong thread can start: every permitted call is inside and
-            # the next is queued on the adapter's limiter, where it has no thread. A broken bound
-            # ends the wait too, by entering one call too many.
+            # Every permitted call is inside and the next is queued on the adapter's limiter, where
+            # it has no thread. A broken bound ends the wait too, by entering one call too many.
             limiter = adapter._get_limiter()  # pyright: ignore[reportPrivateUsage]
             await until(
                 lambda: (
@@ -184,6 +183,9 @@ async def test_concurrent_lookups_are_bounded_by_the_adapter_limiter(engine: Eng
                 ),
                 within=5.0,
             )
+            # For a bound that gives way while the call is queued. No order rests on this pause: a
+            # slow machine can only make it miss such a thread, never fail a bound that holds.
+            await anyio.sleep(0.2)
             assert adapter.entered == ceiling, (
                 f"{adapter.entered} threads ran at once, over {ceiling}"
             )
