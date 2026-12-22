@@ -1,15 +1,18 @@
 """A cookie whose name only resembles the configured one is another cookie, and it is never read.
 
-A browser enforces `__Host-` and `__Secure-` on a name that begins with those exact characters, and
-it trims only spaces and tabs from a name. `\\xa0__Host-x` therefore has no prefix to a browser: a
-sibling subdomain may set it with a `Domain`, and the browser sends it back with the byte in place.
-Python's `str.strip()` counts that byte as whitespace, and nine others that a latin-1 header can
-carry, so a parser that trims with it reads the unprotected cookie as the protected one.
+A browser enforces `__Host-` and `__Secure-`, in any letter case, on a name that begins with one of
+them, and it trims only spaces and tabs from a name. `\\xa0__Host-x` therefore has no prefix to a
+browser: a sibling subdomain may set it with a `Domain`, and the browser sends it back with the byte
+in place. Python's `str.strip()` counts that byte as whitespace, and nine others that a latin-1
+header can carry, so a parser that trims with it reads the unprotected cookie as the protected one.
 
-Each rule here runs through both cookie verifiers, by their own `extract` and `verify` and in a real
-FastAPI app, with the header's raw bytes placed in the ASGI scope as a server places them. Presence
-is asserted, not only the refusal: a request refused for an odd name would let the sibling that
-planted it lock a signed-in user out.
+The same holds for a name that only a decoder, a case-folder or an unquoter would take for the
+configured one: a browser never treats two such names as one cookie, so neither does a verifier.
+
+Each rule here runs through both cookie verifiers, by their own `extract` and `verify`, and a name
+that is not read in a real FastAPI app too, with the header's raw bytes placed in the ASGI scope as
+a server places them. Presence is asserted, not only the refusal: a request refused for an odd name
+would let the sibling that planted it lock a signed-in user out.
 """
 
 from __future__ import annotations
@@ -238,6 +241,60 @@ async def test_the_real_cookie_beside_an_odd_one_is_accepted_as_if_alone(
     assert refused == []
     forwarded = {None if sent is None else sent["cookie"].encode() for sent in lane.upstream.sent}
     assert forwarded <= {lane.name + b"=" + lane.value}
+
+
+# ---------------------------------------------------------------- a name that only resembles ours
+
+
+def lookalikes(name: bytes) -> dict[str, bytes]:
+    """Names that decoding, case-folding or unquoting would turn into `name`, by what differs."""
+    first = b"%5F%5F" + name[2:] if name.startswith(b"__") else b"%62" + name[1:]
+    found = {
+        "first character percent-encoded": first,
+        "inner character percent-encoded": name.replace(b"session_token", b"session%5Ftoken"),
+        "suffix in upper case": name.replace(b"session_token", b"SESSION_TOKEN"),
+        "double-quoted": b'"' + name + b'"',
+    }
+    prefix, base, chunk = name.partition(BASE.encode())
+    if prefix:
+        found["prefix in upper case"] = prefix.upper() + base + chunk
+        found["prefix in lower case"] = prefix.lower() + base + chunk
+    assert name not in found.values()
+    return found
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("chunk", [b"", b".0"], ids=["whole", "chunk"])
+async def test_a_name_is_compared_as_it_is_and_never_decoded_folded_or_unquoted(
+    lane: Lane, chunk: bytes
+) -> None:
+    app = lane.app()
+    without = await answer(app, "/optional", None)
+    outcomes: dict[str, str] = {}
+    for what, name in lookalikes(lane.name + chunk).items():
+        header = name + b"=" + lane.value
+        outcomes[what] = await outcome(lane, header)
+        assert await answer(app, "/optional", header) == without, what
+
+    assert outcomes == dict.fromkeys(outcomes, "absent")
+    assert lane.upstream.sent == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("chunk", [b"", b".0"], ids=["whole", "chunk"])
+async def test_the_real_cookie_beside_one_that_resembles_it_is_accepted(
+    lane: Lane, chunk: bytes
+) -> None:
+    own = lane.name + b"=" + lane.value
+    outcomes: dict[tuple[str, str], str] = {}
+    for what, name in lookalikes(lane.name + chunk).items():
+        planted = name + b"=" + lane.planted
+        outcomes[what, "last"] = await outcome(lane, own + b"; " + planted)
+        outcomes[what, "first"] = await outcome(lane, planted + b"; " + own)
+
+    assert outcomes == dict.fromkeys(outcomes, "accepted")
+    forwarded = {None if sent is None else sent["cookie"].encode() for sent in lane.upstream.sent}
+    assert forwarded <= {own}
 
 
 # ---------------------------------------------------------------- spaces and tabs
