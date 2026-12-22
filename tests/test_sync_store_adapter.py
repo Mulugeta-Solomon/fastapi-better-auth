@@ -178,8 +178,10 @@ async def test_concurrent_lookups_are_bounded_by_the_adapter_limiter(engine: Eng
             # ends the wait too, by entering one call too many.
             limiter = adapter._get_limiter()  # pyright: ignore[reportPrivateUsage]
             await until(
-                lambda: adapter.peak > ceiling
-                or (adapter.entered == ceiling and limiter.statistics().tasks_waiting == 1),
+                lambda: (
+                    adapter.peak > ceiling
+                    or (adapter.entered == ceiling and limiter.statistics().tasks_waiting == 1)
+                ),
                 within=5.0,
             )
             assert adapter.entered == ceiling, (
