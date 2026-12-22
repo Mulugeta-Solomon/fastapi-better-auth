@@ -28,16 +28,17 @@ notes". The full release notes for each version are on the
   drop what they were handed themselves, and credential values are no longer walked in a generator
   expression. Your application's frames and those of other libraries keep their locals. The
   refusal, its `reason`, the message, the level and the entries of the traceback are unchanged.
-- **When a database driver or an HTTP client raised the same exception object for two requests, the
-  record of one could lead to the session token, the user id or the session cookie of the other.**
-  Raised twice, one object carries the frames of both on its traceback. If the other request was
-  still closing its connection (`SqlAlchemySessionStore`, `SyncStoreAdapter`) or its response
-  (`HttpxTransport`), or was still writing its outage warning (`SyncStoreAdapter`), the library's
-  frame there still held what it had been handed, and an error reporter or a log handler that reads
-  the frame locals of a logged traceback could find it. The two stores now drop a failed lookup's
-  parameters before they close its connection, and `SyncStoreAdapter` drops them before it writes
-  the warning too. The adapter drops the headers, the body it sends and the response before the
-  response is closed. The answers, the refusals, the `reason` with the same fingerprint and the
+- **A record of one request could lead to the session token, the user id or the session cookie of
+  another that had not finished, when a database driver or an HTTP client raised the same exception
+  object for both.** Raised twice, one object carries the frames of both on its traceback. If the
+  other request was still closing its connection (`SqlAlchemySessionStore`, `SyncStoreAdapter`) or
+  its response (`HttpxTransport`, and `Httpx2Transport` with an `httpx2` older than 2.12), or was
+  still writing its outage warning (`SyncStoreAdapter`), the library's frame there still held what
+  it had been handed, and an error reporter or a log handler that reads the frame locals of a logged
+  traceback could find it. When a lookup fails, the two stores now drop its parameters before they
+  close its connection, and `SyncStoreAdapter` drops them before it writes the warning too. When
+  reading a response fails, the adapters drop the headers, the body they sent and the response
+  before they close it. The answers, the refusals, the `reason` with the same fingerprint and the
   warning are unchanged.
 - **The `[httpx2]` extra now requires `truststore` 0.10.5 or later, and `httpx2` 2.3.0 or later.**
   `httpx2` checks certificates through `truststore`, and itself asks only for 0.10 or later. Below

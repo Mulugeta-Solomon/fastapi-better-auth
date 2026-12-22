@@ -5,11 +5,12 @@ for requests of its own, and a client can raise one exception object twice: the 
 request is then logged, by the gate it ran in, with a traceback that leads to the adapter's frame,
 which is still closing its response. That frame holds no header, no body and no response by then.
 
-`httpx` closes the response where the adapter's `async with` ends, so the first rows hold that
-close open and read the record. `httpx2` closes it inside the body's iterator, before the error
-reaches a frame of this library, and the adapter's own close then finds it closed and returns at
-once; there is nothing to hold open. So the rows after it read the frame at every call that closes
-the response, on both libraries, and pin that the body is closed once.
+`httpx`, and `httpx2` before 2.12, close the response where the adapter's `async with` ends, so the
+first rows hold that close open, with `httpx`, and read the record. From 2.12 `httpx2` closes it
+inside the body's iterator, before the error reaches a frame of this library, and the adapter's own
+close then finds it closed and returns at once; there is nothing to hold open. So the rows after it
+read the frame at every call that closes the response, on both libraries, and pin that the body is
+closed once.
 """
 
 from __future__ import annotations
