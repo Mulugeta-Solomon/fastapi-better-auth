@@ -163,7 +163,12 @@ class DriverGate:
                 return self._changed.wait_for(lambda: self.entries >= count, GUARD)
 
         if not await anyio.to_thread.run_sync(reached):
-            pytest.fail(f"only {self.entries} of {count} calls reached the driver in {GUARD}s")
+            # Not `pytest.fail`: callers await this inside a task group, and its `Failed` leaves
+            # one as a `BaseExceptionGroup`, which ends anyio's test runner before the fixtures
+            # are torn down.
+            raise AssertionError(
+                f"only {self.entries} of {count} calls reached the driver in {GUARD}s"
+            )
 
 
 async def every_slot_returned(store: SyncStoreAdapter) -> None:
