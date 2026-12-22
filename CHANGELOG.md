@@ -10,6 +10,10 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.9.3] - 2026-12-22
+
 ### Security
 
 - **A `MemoryError` that reached the dispatcher or an authorization gate as the only error in an
@@ -699,7 +703,8 @@ it.
 
 Name reservation on PyPI. Not usable.
 
-[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.9.2...main
+[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.9.3...main
+[0.9.3]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.3
 [0.9.2]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.2
 [0.9.1]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.1
 [0.9.0]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.0
