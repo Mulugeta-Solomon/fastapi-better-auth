@@ -9,9 +9,8 @@ on a database that is answering again (F22). Handed to the newest waiter instead
 has close to a whole deadline to finish in.
 
 A key-set fetch (`JwksClient`) and the readiness probe (`RemoteVerifier`) are such work too, cut
-short by whatever cancels a request from outside. There a waiter may have no deadline at all, and
-handed to the newest every time it would be passed over for as long as others arrive. They take
-their turns under `NewestThenOldestLock`, which hands every second one to the oldest.
+short by whatever cancels a request from outside. A waiter there may have no deadline at all, so
+they take their turns under `NewestThenOldestLock`: every second one goes to the oldest waiter.
 
 Waiters are ordered by arrival alone; no deadline is read. Built on `anyio.Event`, so it runs on
 asyncio and on trio, and it is constructible outside a running loop: each waiter's event is made
