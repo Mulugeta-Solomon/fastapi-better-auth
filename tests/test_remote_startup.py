@@ -36,6 +36,7 @@ from fastapi_better_auth import (
 )
 from fastapi_better_auth._internal import remote_probe
 from fastapi_better_auth._internal.once import Once
+from tests.deadlines import until
 from tests.fakes import TestClient
 from tests.transports import Reply, ScriptedTransport, json_reply
 
@@ -483,7 +484,8 @@ async def test_concurrent_cold_verifies_share_one_probe() -> None:
     async with anyio.create_task_group() as tg:
         for _ in range(5):
             tg.start_soon(run, v)
-        await anyio.sleep(0.05)
+        # All five have met: one inside the probe, the other four queued on its lock.
+        await until(lambda: v._probe_lock.statistics().tasks_waiting == 4)  # pyright: ignore[reportPrivateUsage]
         gate.set()
 
     assert transport.probes == 1, "five cold verifies triggered exactly one probe"
@@ -527,9 +529,9 @@ async def test_a_contract_failure_is_seen_by_a_request_queued_behind_the_lock() 
 
     async with anyio.create_task_group() as tg:
         tg.start_soon(attempt)
-        await anyio.sleep(0.05)  # let the first acquire the lock and block in its probe
         tg.start_soon(attempt)
-        await anyio.sleep(0.05)  # let the second reach the lock and wait
+        # One holds the lock, blocked in its probe; the other is queued behind it.
+        await until(lambda: v._probe_lock.statistics().tasks_waiting == 1)  # pyright: ignore[reportPrivateUsage]
         gate.set()  # the first probe returns a non-null body, fails, releases the lock
 
     assert len(errors) == 2, "both requests were refused; the second saw the remembered failure"

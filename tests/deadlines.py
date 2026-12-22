@@ -58,6 +58,14 @@ OVERRUN_KIND = "LookupDeadlineExceeded"
 OVERRUN_REASON = "session store lookup did not answer within"
 
 
+async def until(condition: Callable[[], bool], *, within: float = GUARD) -> None:
+    """Wait for a state the test can see, a counter in a fake or a lock's queue, where there is
+    no event to wait on. The state is what lets the test go on; `within` only ever fires red."""
+    with anyio.fail_after(within):
+        while not condition():
+            await anyio.sleep(0.001)
+
+
 class ScriptedStore:
     """A `SessionStore` each lookup of which can be told to answer, raise, or never return.
 
