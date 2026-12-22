@@ -45,6 +45,7 @@ from fastapi_better_auth import (
     User,
     Verifier,
 )
+from fastapi_better_auth._internal import core
 from tests import cookies, remote_fixtures
 from tests.emit_frames import Emitted, Looking, library_locals, walked, watching
 from tests.fakes import (
@@ -567,8 +568,18 @@ SESSION_DATA_VALUE = "session-data-cookie-value-0123456789abcdef"
 
 
 @pytest.mark.anyio
-async def test_a_raising_log_filter_on_the_session_data_warning_carries_no_cookie_value() -> None:
-    """The filter's raise escapes `extract` and then the containment's own log call, as today."""
+async def test_a_raising_log_filter_on_the_session_data_warning_carries_no_cookie_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The filter's raise escapes `extract` and then the containment's own log call, as today.
+
+    The clean-up of `own_frames.py` is switched off, so the row holds what `extract` itself does:
+    `_observe_session_data` is handed the cookies' names and no value."""
+
+    def nothing(error: BaseException | None) -> None:
+        del error
+
+    monkeypatch.setattr(core, "empty_own_frames", nothing)
     store = Store(session=stored_session())
     verifier = CookieVerifier(
         secret=SECRET,
