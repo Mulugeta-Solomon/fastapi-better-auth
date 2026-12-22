@@ -37,10 +37,10 @@ def starved_leaf(
     """`leaf` if it is a `MemoryError` a place must contain without its frames, or `None`.
 
     `leaf` is what `unwrapped` gave: a group is read once, since one can answer differently the
-    second time. The type is asked, not `isinstance`, as `except MemoryError` asks it: an error's
-    `__class__` can say anything. A refusal whose class also derives from `MemoryError` is an
-    answer, not an accident, so a leaf of an `honoured` class is not one.
+    second time. The type is asked for both, not `isinstance`, as an `except` clause asks it: an
+    error's `__class__` can say anything. A refusal whose class also derives from `MemoryError` is
+    an answer, not an accident, so a leaf whose type is an `honoured` one is not contained here.
     """
-    if issubclass(type(leaf), MemoryError) and not isinstance(leaf, honoured):
+    if issubclass(type(leaf), MemoryError) and not issubclass(type(leaf), honoured):
         return cast("MemoryError", leaf)
     return None
