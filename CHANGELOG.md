@@ -51,6 +51,15 @@ notes". The full release notes for each version are on the
 - **`Httpx2Transport` failed every request on asyncio when `httpx2` 2.3.0 to 2.6.0 was installed
   with an `anyio` older than 4.5.** Those `httpx2` versions need `anyio` 4.5 but do not say so on a
   plain install, and this library accepted 4.1 or later. It now requires `anyio` 4.5 or later.
+- **An ordinary error whose `__class__` answers a refusal's class could be taken for that refusal.**
+  An error class of your own, or one from another library, can answer any class there. Raised by a
+  custom verifier, an authorization rule or a membership lookup, such an error left the
+  dispatcher or the gate as itself, or as an `AttributeError`, and was not logged. With
+  `unavailable_status=503`, one that answered `AuthServiceUnavailable` was sent as the 503. One
+  that answered an exception group's class, with a refusal in its `exceptions`, was answered as
+  that refusal. The library now asks an error's type, as an `except` clause does: such an error is
+  logged with its stack and answered with the uniform refusal, like any other unexpected one.
+  Nothing changes for an error whose type is a refusal's or an exception group's.
 
 ## [0.9.2] - 2026-12-21
 

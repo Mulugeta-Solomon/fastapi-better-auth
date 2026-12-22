@@ -1,9 +1,9 @@
-"""What an `anyio` task group does to an exception on its way out, and how to undo it."""
+"""What an escaping exception is: a refusal, a memory failure, or a task group around either."""
 
 from __future__ import annotations
 
 import sys
-from typing import cast
+from typing import TypeGuard, TypeVar
 
 if sys.version_info >= (3, 11):  # pragma: no cover - one branch per interpreter
     from builtins import BaseExceptionGroup
@@ -11,6 +11,18 @@ else:  # pragma: no cover - one branch per interpreter
     from exceptiongroup import BaseExceptionGroup
 
 GROUP_TYPES: tuple[type[BaseException], ...] = (BaseExceptionGroup,)
+
+ErrorT = TypeVar("ErrorT", bound=BaseException)
+
+
+def caught_as(
+    error: BaseException, classes: type[ErrorT] | tuple[type[ErrorT], ...]
+) -> TypeGuard[ErrorT]:
+    """Whether `except classes:` would catch `error`: its type decides.
+
+    Not `isinstance`, which also believes the error's own `__class__`, and that can say anything.
+    """
+    return issubclass(type(error), classes)
 
 
 def unwrapped(exc: BaseException) -> BaseException:
@@ -23,7 +35,7 @@ def unwrapped(exc: BaseException) -> BaseException:
     back untouched, to be contained rather than guessed at.
     """
     leaf = exc
-    while isinstance(leaf, GROUP_TYPES):
+    while caught_as(leaf, GROUP_TYPES):
         nested: tuple[BaseException, ...] = getattr(leaf, "exceptions", ())
         if len(nested) != 1:
             break
@@ -37,10 +49,9 @@ def starved_leaf(
     """`leaf` if it is a `MemoryError` a place must contain without its frames, or `None`.
 
     `leaf` is what `unwrapped` gave: a group is read once, since one can answer differently the
-    second time. The type is asked for both, not `isinstance`, as an `except` clause asks it: an
-    error's `__class__` can say anything. A refusal whose class also derives from `MemoryError` is
-    an answer, not an accident, so a leaf whose type is an `honoured` one is not contained here.
+    second time. A refusal whose class also derives from `MemoryError` is an answer, not an
+    accident, so a leaf whose type is an `honoured` one is not contained here.
     """
-    if issubclass(type(leaf), MemoryError) and not issubclass(type(leaf), honoured):
-        return cast("MemoryError", leaf)
+    if caught_as(leaf, MemoryError) and not caught_as(leaf, honoured):
+        return leaf
     return None

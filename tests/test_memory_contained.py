@@ -118,8 +118,8 @@ class Failing:
         raise self.error
 
 
-async def left_the_request(verifier: Failing) -> BaseException:
-    resolve = resolver_of(BetterAuth(verifiers=[verifier]).current_session())
+async def left_the_request(verifier: Failing, **options: Any) -> BaseException:
+    resolve = resolver_of(BetterAuth(verifiers=[verifier], **options).current_session())
     try:
         await resolve(connection(x_memory=CREDENTIAL))
     except BaseException as error:  # noqa: BLE001 - the row is about what leaves, whatever it is
@@ -143,8 +143,8 @@ def looking_up(error: BaseException) -> Any:
     return lookup
 
 
-async def left_the_gate(kind: str, error: BaseException) -> BaseException:
-    auth = BetterAuth(verifiers=[Failing("verify", RuntimeError("not reached"))])
+async def left_the_gate(kind: str, error: BaseException, **options: Any) -> BaseException:
+    auth = BetterAuth(verifiers=[Failing("verify", RuntimeError("not reached"))], **options)
     try:
         if kind == "predicate":
             await auth.require(raising(error), reason=REASON)(session=SESSION)
@@ -194,16 +194,16 @@ async def delivered_by_a_task_group(leaf: Exception) -> BaseException:
     raise AssertionError("the task group raised nothing")
 
 
-async def contained(place: str, raised: BaseException, name: str) -> Seen:
+async def contained(place: str, raised: BaseException, name: str, **options: Any) -> Seen:
     """Raise `raised` at `place`, hold the refusal and its one line to the class `name`, and
-    hand back that line's record."""
+    hand back that line's record. `options` are the bridge's."""
     with at_emit() as seen:
         if place in WHAT:
-            left = await left_the_gate(place, raised)
+            left = await left_the_gate(place, raised, **options)
             expected = (NotAuthorized, 403, f"{name} escaped the {WHAT[place]}")
             message = f"the {WHAT[place]} raised"
         else:
-            left = await left_the_request(Failing(place, raised))
+            left = await left_the_request(Failing(place, raised), **options)
             expected = (InvalidCredential, 401, f"{name} escaped Failing.{place}")
             message = f"Failing.{place} raised"
 

@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from types import MappingProxyType
 
+from .containment import caught_as
 from .errors import AuthServiceUnavailable, ConfigurationError
 
 UNAUTHORIZED = 401
@@ -98,13 +99,13 @@ class UnavailablePolicy:
         Everything else passes as itself, so what leaves the dispatcher is what `main` raised.
         With the opt-in, every `AuthServiceUnavailable` becomes this bridge's 503.
         """
-        if not isinstance(refusal, AuthServiceUnavailable):
+        if not caught_as(refusal, AuthServiceUnavailable):
             return None
         if self.retry_after is not None:
             return AuthServiceUnavailable503(
                 reason=_reason_of(refusal), retry_after=self.retry_after
             )
-        if isinstance(refusal, AuthServiceUnavailable503):
+        if caught_as(refusal, AuthServiceUnavailable503):
             return AuthServiceUnavailable(reason=_reason_of(refusal))
         return None
 

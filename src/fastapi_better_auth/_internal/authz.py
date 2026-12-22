@@ -26,7 +26,7 @@ from typing import Any, Generic, TypeVar, cast
 from fastapi import Depends
 from pydantic import TypeAdapter, ValidationError
 
-from .containment import starved_leaf, unwrapped
+from .containment import caught_as, starved_leaf, unwrapped
 from .errors import (
     AuthorizationRefused,
     BetterAuthError,
@@ -265,9 +265,9 @@ def _resolved(leaf: BaseException, what: str, unavailable: UnavailablePolicy) ->
     bare or as a group's single leaf - and so the one place it is checked as it now is rather
     than as it was built (D-337).
     """
-    if isinstance(leaf, HONOURED):
+    if caught_as(leaf, HONOURED):
         return unavailable.replacing(leaf) or leaf
-    if isinstance(leaf, AuthorizationRefused):
+    if caught_as(leaf, AuthorizationRefused):
         return _answered(leaf, what)
     return _contained(leaf, what)
 
