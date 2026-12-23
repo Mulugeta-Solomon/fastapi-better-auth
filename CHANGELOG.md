@@ -24,6 +24,20 @@ notes". The full release notes for each version are on the
   character makes it another cookie's name: that cookie is not read, and does not affect the real one
   beside it.
 
+### Fixed
+
+- **`JwtVerifier` and `RemoteVerifier` could go on failing after the auth server answered again, if
+  your application cancels requests after a fixed time.** It could happen while `JwtVerifier` had no
+  key set it could use (none yet, or one past `max_stale`) or was fetching one for a rotated key id,
+  and while `RemoteVerifier` had not passed its readiness probe. At those times one request goes to
+  the auth server and the others wait for it. When the auth server hung and that request was
+  cancelled, the next one was sent for the request that had waited longest and had the least time
+  left. While requests arrived faster than the auth server answered, each was cancelled in turn and
+  none was answered. Now the turn goes to the newest waiting request and to the oldest alternately.
+  The newest usually has the most time left, and one that nothing cancels still gets its turn,
+  however many arrive after it. What is refused, and how often the auth server is asked after a
+  failure, are unchanged.
+
 ## [0.9.3] - 2026-12-22
 
 ### Security

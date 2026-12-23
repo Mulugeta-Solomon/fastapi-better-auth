@@ -116,6 +116,10 @@ UNCOVERED_CALLS: dict[Named, Exempt] = {
     ("newest_first.py", "NewestFirstLock.__aenter__"): (2, QUEUE),
     ("newest_first.py", "NewestFirstLock.__aexit__"): (1, RELEASES),
     ("newest_first.py", "NewestFirstLock.acquire"): (7, QUEUE),
+    ("newest_first.py", "NewestThenOldestLock.acquire"): (
+        7,
+        "its place in the queue, and its task's id",
+    ),
     ("redis_store.py", "RedisSessionStore.__aexit__"): (2, LEAVES),
     ("redis_store.py", "RedisSessionStore.aclose"): (2, CLIENT),
     ("remote_probe.py", "_advise"): (9, "a made-up token"),

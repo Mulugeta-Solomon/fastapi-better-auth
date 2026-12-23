@@ -485,7 +485,7 @@ async def test_concurrent_cold_verifies_share_one_probe() -> None:
         for _ in range(5):
             tg.start_soon(run, v)
         # All five have met: one inside the probe, the other four queued on its lock.
-        await until(lambda: v._probe_lock.statistics().tasks_waiting == 4)  # pyright: ignore[reportPrivateUsage]
+        await until(lambda: v._probe_lock.waiting == 4)  # pyright: ignore[reportPrivateUsage]
         gate.set()
 
     assert transport.probes == 1, "five cold verifies triggered exactly one probe"
@@ -531,7 +531,7 @@ async def test_a_contract_failure_is_seen_by_a_request_queued_behind_the_lock() 
         tg.start_soon(attempt)
         tg.start_soon(attempt)
         # One holds the lock, blocked in its probe; the other is queued behind it.
-        await until(lambda: v._probe_lock.statistics().tasks_waiting == 1)  # pyright: ignore[reportPrivateUsage]
+        await until(lambda: v._probe_lock.waiting == 1)  # pyright: ignore[reportPrivateUsage]
         gate.set()  # the first probe returns a non-null body, fails, releases the lock
 
     assert len(errors) == 2, "both requests were refused; the second saw the remembered failure"
