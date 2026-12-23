@@ -77,6 +77,22 @@ def fails_once(patch: pytest.MonkeyPatch, name: str, error: BaseException) -> No
     patch.setattr(SLOT, name, method)
 
 
+def limiter_fails_once(
+    limiter: anyio.CapacityLimiter, patch: pytest.MonkeyPatch, error: BaseException
+) -> None:
+    """The first token given back to `limiter` is refused with `error`, and stays taken."""
+    owner = type(limiter)
+    original = owner.release_on_behalf_of
+    left = [error]
+
+    def release_on_behalf_of(self: anyio.CapacityLimiter, borrower: object) -> None:
+        if self is limiter and left:
+            raise left.pop()
+        original(self, borrower)
+
+    patch.setattr(owner, "release_on_behalf_of", release_on_behalf_of)
+
+
 async def raised_by(store: SyncStoreAdapter) -> BaseException | None:
     try:
         with anyio.fail_after(GUARD):
@@ -94,7 +110,7 @@ async def serves_again(store: SyncStoreAdapter) -> bool:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", [Planted, MemoryError, RecursionError])
-@pytest.mark.parametrize("name", ["answer", "_release"])
+@pytest.mark.parametrize("name", ["answer", "_release", "the limiter"])
 async def test_the_token_is_back_when_the_caller_s_side_fails_once(
     store: SyncStoreAdapter,
     monkeypatch: pytest.MonkeyPatch,
@@ -105,7 +121,10 @@ async def test_the_token_is_back_when_the_caller_s_side_fails_once(
     limiter = limiter_of(store)
     releases = given_back(limiter, monkeypatch)
     error = kind()
-    fails_once(monkeypatch, name, error)
+    if name == "the limiter":
+        limiter_fails_once(limiter, monkeypatch, error)
+    else:
+        fails_once(monkeypatch, name, error)
 
     raised = await raised_by(store)
 
@@ -177,6 +196,55 @@ async def test_a_call_s_own_error_gives_the_token_back_once(
     assert await raised_by(store) is error
     assert (error.__cause__, error.__context__) == (None, None)
     assert (limiter.borrowed_tokens, len(releases)) == (0, 1)
+
+
+@pytest.mark.anyio
+async def test_a_runner_that_returns_while_the_call_runs_leaves_the_token_with_the_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """There is no outcome to take yet, so the caller gets an error. The token stays taken until
+    the call has ended, and is then given back once."""
+    call = Bearing("waits")
+    limiter = anyio.CapacityLimiter(1)
+    releases = given_back(limiter, monkeypatch)
+    threads: list[threading.Thread] = []
+
+    async def returned_early(start: Callable[[], None], **options: object) -> None:
+        threads.append(threading.Thread(target=start))
+        threads[0].start()
+        while not call.entered.is_set():
+            await anyio.sleep(0.001)
+
+    monkeypatch.setattr(thread_handoff, "run_sync", returned_early)
+
+    try:
+        with anyio.fail_after(GUARD), pytest.raises(RuntimeError, match="without the call's"):
+            await run_in_worker(limiter, call)
+        while_it_ran = limiter.borrowed_tokens
+    finally:
+        call.released.set()
+        for thread in threads:
+            thread.join(GUARD)
+    with anyio.fail_after(GUARD):
+        while limiter.borrowed_tokens:
+            await anyio.sleep(0.001)
+
+    assert (while_it_ran, len(releases)) == (1, 1)
+
+
+@pytest.mark.anyio
+async def test_a_slot_started_again_runs_nothing_and_keeps_its_answer() -> None:
+    """Its call was taken out when it ran, so a second start is refused as a withdrawn one is."""
+    limiter = anyio.CapacityLimiter(1)
+    slot = SLOT(limiter, lambda _callback: None)
+    await limiter.acquire_on_behalf_of(slot)
+    slot.hold(lambda: "the answer")
+    slot.start()
+
+    with pytest.raises(thread_handoff.AbandonedBeforeStartError):
+        slot.start()
+
+    assert (slot.answer(), limiter.borrowed_tokens) == ("the answer", 0)
 
 
 # ---------------------------------------------------------------- no frame has a name for the call
