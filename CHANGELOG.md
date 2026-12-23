@@ -10,6 +10,10 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.9.5] - 2026-12-24
+
 ### Security
 
 - **After a short rush of requests, `SyncStoreAdapter` and `RemoteVerifier` could refuse every
@@ -811,7 +815,8 @@ it.
 
 Name reservation on PyPI. Not usable.
 
-[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.9.4...main
+[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.9.5...main
+[0.9.5]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.5
 [0.9.4]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.4
 [0.9.3]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.3
 [0.9.2]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.2
