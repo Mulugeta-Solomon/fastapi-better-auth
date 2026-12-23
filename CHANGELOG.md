@@ -30,6 +30,16 @@ notes". The full release notes for each version are on the
   while its error passed. An error reporter that reads the frame locals of a logged traceback could
   find them there. Neither frame names the lookup any more. The answers and the refusals are
   unchanged.
+- **`RemoteVerifier` could ask the auth server many times about one dead cookie.** It remembers for
+  30 seconds that a cookie names no session, so that repeating the cookie does not cost a
+  `get-session` call per request. In every version since 0.3.0 two things got past that. The answer
+  was kept for the cookie's bytes as they arrived, while the auth server reads the decoded value, so
+  each new percent-encoding of one cookie was one more call. And it was looked up only before a
+  request waited for a free slot, so requests that arrived together each made their call. Both
+  happened with `secret=` configured or without it. Those calls count against the rate limit that
+  all your users share, and once it is reached, signed-in users are refused until it clears. It gave
+  nobody a session. The answer is now kept for the decoded value, and looked up again once a request
+  has its slot.
 
 ### Changed
 
@@ -47,6 +57,12 @@ notes". The full release notes for each version are on the
   `CookieVerifier`'s own `lookup_timeout` did not cause it. The slot is now given back, and the
   request gets its cancellation. More rarely, an error as a request took the answer of its finished
   lookup, such as running out of memory, lost a slot too. That slot is now given back as well.
+- **A cookie value with a badly formed percent-escape, such as `%z`, is now read as it arrived.**
+  Better Auth decodes a value whole or not at all, while `CookieVerifier` and `RemoteVerifier`
+  decoded its good escapes and left the bad one. `CookieVerifier` accepted some signed cookies that
+  mix a bare `%` with escaped characters. It now refuses them, as Better Auth does: percent-encode
+  the whole value. The tokens Better Auth makes hold only letters and digits, so this concerns only
+  an application that makes its own.
 
 ## [0.9.4] - 2026-12-23
 

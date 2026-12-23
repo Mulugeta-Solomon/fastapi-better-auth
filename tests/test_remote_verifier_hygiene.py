@@ -25,13 +25,16 @@ from fastapi_better_auth import (
     InvalidCredential,
     SessionExpired,
     SessionRevoked,
+    User,
 )
+from fastapi_better_auth._internal import negative_cache
 from fastapi_better_auth._internal.remote_verifier import RemoteVerifier
 from tests.deadlines import GUARD, until
 from tests.refusal_frames import holding, refused
 from tests.remote_fixtures import (
     COOKIE_VALUE,
     ORIGIN,
+    SECRET,
     TOKEN,
     RecordingTransport,
     document,
@@ -192,6 +195,41 @@ class TestRefusalFramesNewGates:
         assert isinstance(error, InvalidCredential)
         assert holding(error, TOKEN, ignore=[connection, transport]) == []
         assert holding(error, COOKIE_VALUE, ignore=[connection, transport]) == []
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        ("keys_made", "calls"),
+        [(0, 0), (1, 0), (2, 1)],
+        ids=["asking the cache", "asking it again", "remembering"],
+    )
+    @pytest.mark.parametrize("configured", [{"secret": SECRET}, {}], ids=["a secret", "none"])
+    async def test_a_failed_allocation_for_the_cache_key_holds_no_credential(
+        self,
+        configured: dict[str, Any],
+        keys_made: int,
+        calls: int,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        made: list[bytes] = []
+        real = negative_cache._key  # pyright: ignore[reportPrivateUsage]
+
+        def starved(material: str) -> bytes:
+            if len(made) == keys_made:
+                raise MemoryError
+            made.append(real(material))
+            return made[-1]
+
+        monkeypatch.setattr(negative_cache, "_key", starved)
+        transport = ScriptedTransport(Reply(b"null"))
+        built = verifier(transport, **configured)
+        credential = built.extract(with_cookie())
+
+        with pytest.raises(MemoryError) as caught:  # a direct caller, not the dispatcher
+            await built.verify(credential, User)
+
+        assert (transport.calls, built.remembered) == (calls, 0)
+        assert holding(caught.value, TOKEN, ignore=[credential, transport]) == []
+        assert holding(caught.value, COOKIE_VALUE, ignore=[credential, transport]) == []
 
     @pytest.mark.anyio
     async def test_a_latched_refusal_holds_no_credential(self) -> None:
