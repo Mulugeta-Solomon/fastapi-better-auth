@@ -508,7 +508,7 @@ class RemoteVerifier:
         """
         starved: MemoryError | None = None
         outbound: dict[str, str] | None = None
-        material = name = token = ""
+        material = name = token = subject = ""
         try:
             try:
                 if not isinstance(credential, RemoteCredential):
@@ -516,11 +516,13 @@ class RemoteVerifier:
                         reason="remote credential snapshot is not this verifier's"
                     )
                 name, material = resolve_named_cookie(credential.pairs, self._base)
-                token = _rung_one(material)
+                token, subject = _rung_one(material)
                 marker = fingerprint(token)
                 origin = enforce_policy(self._csrf, credential.facts, token)
                 verified = self._rung_two(material, marker)
-                if self._cache.holds(material):
+                if verified:
+                    subject = token
+                if self._cache.holds(subject, verified=verified):
                     raise null_outcome(verified, marker)
                 if self._backoff.latched():
                     raise AuthServiceUnavailable(
@@ -531,7 +533,7 @@ class RemoteVerifier:
                 outbound = self._outbound(name, material)
                 response = await self._fetched(outbound, marker)
                 self._backoff.observe(response)
-                record = self._document(response, material, marker, verified)
+                record = self._document(response, subject, marker, verified)
                 return self._session(record, token, marker, user_model, (name, material), origin)
             except MemoryError as exc:
                 starved = exc
@@ -542,7 +544,7 @@ class RemoteVerifier:
             # every verify() exit - success, the D-094/180/210 refusals, and the WP15 cache/latch/
             # limiter/ready gates - routes through this finally, so all are cleared here (D-210).
             credential = None
-            material = name = token = ""
+            material = name = token = subject = ""
             record = response = starved = None
             if outbound is not None:
                 outbound.clear()
@@ -693,24 +695,25 @@ class RemoteVerifier:
         raise failure from None
 
     def _document(
-        self, response: TransportResponse, material: str, marker: str, verified: bool
+        self, response: TransportResponse, subject: str, marker: str, verified: bool
     ) -> StoredSession:
         """Map the response to a record, caching the one cacheable outcome on the way through.
 
         Only a `200 + null` is remembered, and only when that is what this response actually is -
         `is_cacheable_null` re-confirms it, so a token mismatch or an unreadable document (also an
-        `InvalidCredential`/`SessionRevoked` family, but not 200-null) is never cached. `material`
-        and `response` are dropped in `finally`: this frame holds the cookie and upstream's answer,
-        which names the session token, and every refusal of that answer unwinds through it.
+        `InvalidCredential`/`SessionRevoked` family, but not 200-null) is never cached. `subject`
+        and `response` are dropped in `finally`: this frame holds the token or the decoded cookie,
+        and upstream's answer, which names the session token, and every refusal of that answer
+        unwinds through it.
         """
         try:
             if is_cacheable_null(response):
-                self._cache.remember(material)
+                self._cache.remember(subject, verified=verified)
             return session_document_from(
                 response, uri=self._uri, marker=marker, signature_verified=verified
             )
         finally:
-            material = ""
+            subject = ""
             del response
 
     def _session(
@@ -740,14 +743,14 @@ class RemoteVerifier:
             del record, stored
 
 
-def _rung_one(material: str) -> str:
+def _rung_one(material: str) -> tuple[str, str]:
     """The always-on structural rung: the loosest rule that still filters garbage, zero outbound.
 
     Byte cap (cookie mode's `MAX_COOKIE_BYTES`), RFC 6265 cookie-octets, strict `unquote`, a
     last-dot split into a non-empty token and a non-empty signature, and a token byte cap. The
     32-alnum token rule is deliberately dropped: `advanced.database` makes token shape
-    operator-defined. One frame holds every credential local, scrubbed in `finally`; the returned
-    token is the caller's to scrub.
+    operator-defined. One frame holds every credential local, scrubbed in `finally`. Returns the
+    token and the decoded value it was split from, both the caller's to scrub.
 
     The octet rule reads `material` as it arrived - still percent-encoded, which is exactly the
     form forwarded upstream - so it is a rule about what may enter the outbound `cookie:` header,
@@ -784,7 +787,7 @@ def _rung_one(material: str) -> str:
         length = len(token)
         if length > MAX_TOKEN_BYTES:
             raise InvalidCredential(reason=f"token is {length} bytes, over the cap [{marker}]")
-        result = token
+        result = (token, decoded)
     finally:
         material = decoded = token = signature = ""
     return result

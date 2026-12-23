@@ -160,8 +160,9 @@ outbound calls by construction:
    never an oracle for whether the cookie behind it is live.
 3. If you configured a secret, the signature is verified locally against the keyring. A forgery
    stops here and never becomes traffic.
-4. A `200`-with-`null` verdict is remembered for 30 seconds by default, keyed on the whole cookie
-   value, so repeating one forged cookie costs one upstream call per window rather than one per
+4. A `200`-with-`null` verdict is remembered for 30 seconds by default, keyed on the token when
+   step 3 verified its signature and on the whole percent-decoded cookie value when you configured
+   no secret, so repeating one forged cookie costs one upstream call per window rather than one per
    request. A new value each time is not in the cache; step 3 is what stops that.
 5. If upstream has recently answered `429`, the backoff latch refuses without calling it again.
 6. If the readiness probe has not passed yet, it runs now (at most once per ten seconds), and the
