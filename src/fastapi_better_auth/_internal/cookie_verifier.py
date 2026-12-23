@@ -15,6 +15,7 @@ the store is reached on a CSRF failure. These are named invariants, spy-tested, 
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
 from collections.abc import Callable, Mapping, Sequence
@@ -60,9 +61,11 @@ from .reasons import fingerprint, safe_label
 from .refusal_clock import RefusalClock, check_ban, check_expiry
 from .shared_secret import SharedSecret
 from .signing import verify_signature
+from .stores.diagnostics import bound_not_below_deadline
 from .stores.outage import OutageLatch, report_once
 from .stores.protocol import SessionStore
 from .stores.records import StoredSession, StoredUser
+from .stores.sqlalchemy_store import statement_bound
 
 logger = logging.getLogger("fastapi_better_auth")
 
@@ -188,7 +191,9 @@ class CookieVerifier:
             store that blocks a worker thread (`SyncStoreAdapter`) is released from the request
             at the deadline, but the thread cannot be interrupted: its call runs on, holding its
             connection, until the database answers or, with the adapter's `statement_timeout`
-            set, the server ends it.
+            set, the server ends it. Building a verifier whose `SqlAlchemySessionStore` or
+            `SyncStoreAdapter` has a `statement_timeout` that is not below this deadline logs one
+            WARNING, and builds as before.
 
     Raises:
         ConfigurationError: For any unusable configuration, at construction: neither or both of
@@ -242,6 +247,8 @@ class CookieVerifier:
         self._session_outage = OutageLatch()
         self._user_outage = OutageLatch()
         self.credential_source = cookie_source(self._base)
+        # Last, so a configuration that is refused says nothing first.
+        _warn_of_a_late_bound(self._store, self._lookup_timeout)
 
     @property
     def cookie_name(self) -> str:
@@ -591,6 +598,19 @@ def _session(
         raw = payload = {}
         parsed = None
         failure = None
+
+
+def _warn_of_a_late_bound(store: object, lookup_timeout: float | None) -> None:
+    """Say once that a SQL store's statement bound is not below the lookup deadline.
+
+    A warning and never a reason not to start, so a log filter of the application's that raises
+    is not allowed to make it one.
+    """
+    bound = statement_bound(store)
+    if bound is None or lookup_timeout is None or bound < lookup_timeout:
+        return
+    with contextlib.suppress(Exception):
+        bound_not_below_deadline(bound, lookup_timeout)
 
 
 def _validated_keyring(

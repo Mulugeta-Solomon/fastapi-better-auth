@@ -10,6 +10,16 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
+### Added
+
+- **`SqlAlchemySessionStore` and `SyncStoreAdapter` publish `engine` and `statement_timeout`**,
+  both read-only. `statement_timeout` is the value applied, in seconds, or `None`. A subclass of
+  either store that assigns an attribute of one of these names now raises `AttributeError`.
+- **A `WARNING` when a `CookieVerifier` is built with one of these stores whose
+  `statement_timeout` is not below its `lookup_timeout`.** There the request deadline can refuse
+  a slow lookup before the server ends its statement. It is a warning only: the application starts
+  as before.
+
 ### Changed
 
 - **With `unavailable_status=503`, the exception is now named `AuthServiceUnavailable`.** Its class

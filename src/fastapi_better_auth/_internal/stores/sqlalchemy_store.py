@@ -16,7 +16,7 @@ from ..frameless import frameless
 from ..newest_first import NewestFirstLock
 from .outage import OutageLatch, report_once
 from .records import StoredSession, StoredUser
-from .statement_timeout import validated_statement_timeout
+from .statement_timeout import MILLISECONDS_PER_SECOND, validated_statement_timeout
 from .task_handoff import TaskHandoff
 
 if TYPE_CHECKING:
@@ -58,6 +58,9 @@ class CoreStore(ABC):
     about what a row means live here and are proven once for both.
     """
 
+    _timeout: int | None
+    """The bound as applied, in whole milliseconds; each flavour sets it."""
+
     def __init__(
         self,
         *,
@@ -78,6 +81,13 @@ class CoreStore(ABC):
         self._turn = NewestFirstLock()
         self._plan: Plan | None = None
         self._outage = OutageLatch()
+
+    @property
+    def statement_timeout(self) -> float | None:
+        """Seconds after which the server ends a statement of this store, or `None` for no bound
+        of the store's own. It is the value applied: what was passed as `statement_timeout=`,
+        rounded up to whole milliseconds. Read-only."""
+        return statement_bound(self)
 
     async def connect(self) -> None:
         """Read the live schema now, rather than on whichever request arrives first.
@@ -217,6 +227,19 @@ class CoreStore(ABC):
         """Run one statement and materialize its rows before the connection closes."""
 
 
+def statement_bound(store: object) -> float | None:
+    """The bound in seconds that one of this library's SQL stores applies, or `None`.
+
+    Asks the type and reads the instance dictionary, never an attribute. A store of somebody
+    else's may mean milliseconds by the same name and reading it would run their code, and so
+    would a subclass's override.
+    """
+    if not issubclass(type(store), CoreStore):
+        return None
+    applied = vars(store).get("_timeout")
+    return applied / MILLISECONDS_PER_SECOND if type(applied) is int else None
+
+
 class SqlAlchemySessionStore(CoreStore):
     """Better Auth's `session` and `user` tables, read through an async SQLAlchemy engine.
 
@@ -346,7 +369,7 @@ class SqlAlchemySessionStore(CoreStore):
             only: a transaction-local `statement_timeout`, rounded up to whole milliseconds, set
             before any read in every transaction the store opens - each lookup and the schema
             read, where a probe is set just before it. Keep it below `CookieVerifier`'s
-            `lookup_timeout`.
+            `lookup_timeout`: a verifier built with a bound that is not logs a `WARNING`.
 
     Raises:
         ConfigurationError: If `sqlalchemy` is not installed, if `engine` is not an
@@ -383,6 +406,11 @@ class SqlAlchemySessionStore(CoreStore):
             self._engine, validated_statement_timeout(statement_timeout)
         )
         self._handoff = TaskHandoff()
+
+    @property
+    def engine(self) -> AsyncEngine:
+        """The engine this store was given, the same object. Read-only."""
+        return self._engine
 
     async def _columns(self) -> Discovered:
         return await self._handoff.run(self._inspected)

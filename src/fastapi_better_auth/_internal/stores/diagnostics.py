@@ -1,4 +1,4 @@
-"""The four things a store tells an operator, and the shape that keeps a credential out of all."""
+"""The five things an operator is told about a store, none of them carrying a credential."""
 
 from __future__ import annotations
 
@@ -75,4 +75,20 @@ def drifted(table: str, missing: tuple[str, ...]) -> None:
         " the fields they feed will be absent from every record",
         safe_label(table),
         named,
+    )
+
+
+def bound_not_below_deadline(bound: float, lookup_timeout: float) -> None:
+    """A SQL store's statement bound that the request's deadline gets to first (#206).
+
+    True of both stores: one cancels its call at the deadline and one cannot, and in neither
+    does the bound end the statement before the request is refused.
+    """
+    logger.warning(
+        "CookieVerifier: the store's statement_timeout (%s seconds) is not below"
+        " lookup_timeout (%s seconds), so the request deadline can refuse a slow lookup"
+        " before the server's timeout ends its statement. Set statement_timeout below"
+        " lookup_timeout, or raise lookup_timeout.",
+        bound,
+        lookup_timeout,
     )

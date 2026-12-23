@@ -53,6 +53,9 @@ More lines at `WARNING`, and how often some of the lines named above are logged:
 - **Mode A store lookups that passed `lookup_timeout`.** The kind is `LookupDeadlineExceeded`, with
   no SQLSTATE. It follows the once-per-kind rule above: one line, then nothing until a lookup
   completes. A lookup cancelled with its request logs nothing.
+- **A SQL store's `statement_timeout` that is not below `lookup_timeout`.** One line for each
+  `CookieVerifier` built that way, as it is built, with both numbers in seconds. See
+  [A statement timeout](stores.md#a-statement-timeout).
 - **Redis store: a revocation key it cannot read.** One line for each lookup it refuses for that
   reason, with a fingerprint of the session's key. A session that was revoked logs nothing. See
   [The Redis store](stores.md#the-redis-store).
