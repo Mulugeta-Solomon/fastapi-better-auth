@@ -19,6 +19,7 @@ import sys
 import pytest
 
 PROBE = """
+import secrets
 import sys
 
 BLOCKED = {"sqlalchemy", "redis", "greenlet", "aiosqlite", "asyncpg"}
@@ -54,6 +55,23 @@ def refused(build, extra):
     else:
         raise AssertionError(f"{extra}: a store was built without the library")
 
+
+
+class PlainStore:
+    async def fetch_session_by_token(self, token):
+        return None
+
+    async def fetch_user_by_id(self, user_id):
+        return None
+
+
+# A verifier looks at its store's type when it is built: that must import neither library.
+package.CookieVerifier(
+    secret=package.SharedSecret(secrets.token_urlsafe(48)),
+    store=PlainStore(),
+    csrf=package.CsrfDisabled(reason="import probe, no request is verified"),
+)
+assert not [name for name in sys.modules if name.split(".")[0] in BLOCKED], "building imported one"
 
 refused(lambda: package.SqlAlchemySessionStore(engine=object()), "sqlalchemy")
 refused(lambda: package.SyncStoreAdapter(engine=object()), "sqlalchemy")

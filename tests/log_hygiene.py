@@ -286,6 +286,16 @@ COVERED_BY: Mapping[LogSite, str] = {
             " probe is retried on its own window. Not repeated for this verifier."
         ),
     ): "test_a_transient_probe_status_warning_carries_no_body_or_credential",
+    LogSite(
+        module="diagnostics",
+        level="warning",
+        template=(
+            "CookieVerifier: the store's statement_timeout (%s seconds) is not below"
+            " lookup_timeout (%s seconds), so the request deadline can refuse a slow lookup"
+            " before the server's timeout ends its statement. Set statement_timeout below"
+            " lookup_timeout, or raise lookup_timeout."
+        ),
+    ): "test_a_statement_bound_warning_carries_no_url_and_no_secret",
 }
 
 
