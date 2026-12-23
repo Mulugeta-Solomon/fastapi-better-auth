@@ -10,7 +10,18 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
-Nothing yet.
+### Security
+
+- **`RemoteVerifier` could ask the auth server many times about one dead cookie.** It remembers for
+  30 seconds that a cookie names no session, so that repeating the cookie does not cost a
+  `get-session` call per request. In every version since 0.3.0 two things got past that. The answer
+  was kept for the cookie's bytes as they arrived, while the auth server reads the decoded value, so
+  each new percent-encoding of one cookie was one more call. And it was looked up only before a
+  request waited for a free slot, so requests that arrived together each made their call. Both
+  happened with `secret=` configured or without it. Those calls count against the rate limit that
+  all your users share, and once it is reached, signed-in users are refused until it clears. It gave
+  nobody a session. The answer is now kept for the decoded value, and looked up again once a request
+  has its slot.
 
 ## [0.9.4] - 2026-12-23
 
@@ -27,16 +38,6 @@ Nothing yet.
   It gave nobody the user's session. A name is now trimmed of spaces and tabs only. Any other
   character makes it another cookie's name: that cookie is not read, and does not affect the real one
   beside it.
-- **`RemoteVerifier` could ask the auth server many times about one dead cookie.** It remembers for
-  30 seconds that a cookie names no session, so that repeating the cookie does not cost a
-  `get-session` call per request. In every version since 0.3.0 two things got past that. The answer
-  was kept for the cookie's bytes as they arrived, while the auth server reads the decoded value, so
-  each new percent-encoding of one cookie was one more call. And it was looked up only before a
-  request waited for a free slot, so requests that arrived together each made their call. Both
-  happened with `secret=` configured or without it. Those calls count against the rate limit that
-  all your users share, and once it is reached, signed-in users are refused until it clears. It gave
-  nobody a session. The answer is now kept for the decoded value, and looked up again once a request
-  has its slot.
 
 ### Changed
 
