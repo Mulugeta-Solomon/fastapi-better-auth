@@ -78,10 +78,10 @@ forwarded to `get-session`.
 
 Those calls come out of the one rate-limit bucket that all your users share; see
 [The shared rate-limit bucket](#the-shared-rate-limit-bucket). The negative cache remembers a
-`null` answer for 30 seconds *per cookie value*, so a client that sends a new forged value on
-every request costs one upstream call per request. Unauthenticated traffic can then use up the
-bucket. When upstream answers `429`, the backoff latch refuses every request, real users included,
-until it clears.
+`null` answer for 30 seconds *per cookie value, after percent-decoding*, so a client that sends a
+new forged value on every request costs one upstream call per request. Unauthenticated traffic can
+then use up the bucket. When upstream answers `429`, the backoff latch refuses every request, real
+users included, until it clears.
 
 With `secret=` configured (or `secrets=` during a rotation), the signature is checked locally
 first. Only a cookie signed with your secret is forwarded, and a forgery is refused with no
@@ -160,10 +160,9 @@ outbound calls by construction:
    never an oracle for whether the cookie behind it is live.
 3. If you configured a secret, the signature is verified locally against the keyring. A forgery
    stops here and never becomes traffic.
-4. A `200`-with-`null` verdict is remembered for 30 seconds by default, keyed on the token when
-   step 3 verified its signature and on the whole percent-decoded cookie value when you configured
-   no secret, so repeating one forged cookie costs one upstream call per window rather than one per
-   request. A new value each time is not in the cache; step 3 is what stops that.
+4. A `200`-with-`null` verdict is remembered for 30 seconds by default, keyed on the whole cookie
+   value after percent-decoding, so repeating one forged cookie costs one upstream call per window
+   rather than one per request. A new value each time is not in the cache; step 3 is what stops that.
 5. If upstream has recently answered `429`, the backoff latch refuses without calling it again.
 6. If the readiness probe has not passed yet, it runs now (at most once per ten seconds), and the
    request is refused until it passes.
@@ -252,7 +251,7 @@ Every parameter is keyword-only. An unusable value is a `ConfigurationError` at 
 | `base_path` | `"/api/auth"` | The path Better Auth is mounted at; `""` for the root. |
 | `concurrency` | `8` | How many `get-session` calls may be in flight at once, 1 to 256. |
 | `queue_timeout` | `2.0` | Seconds to wait for a free slot before refusing. At least 0.1. |
-| `negative_ttl` | `30.0` | Seconds a `200`-with-`null` answer is remembered per cookie value, 0 to 300. `0` turns the cache off. |
+| `negative_ttl` | `30.0` | Seconds a `200`-with-`null` answer is remembered per cookie value, after percent-decoding, 0 to 300. `0` turns the cache off. |
 | `max_remembered` | `1024` | The most remembered `null` answers, 1 to 65536. |
 | `max_bytes` | `65536` | The largest `get-session` body read, in bytes. |
 | `refuse_unsigned_bearer` | `False` | `True` makes the probe refuse a server whose `bearer` plugin is at `requireSignature: false`. |

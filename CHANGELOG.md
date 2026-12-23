@@ -23,6 +23,14 @@ notes". The full release notes for each version are on the
   It gave nobody the user's session. A name is now trimmed of spaces and tabs only. Any other
   character makes it another cookie's name: that cookie is not read, and does not affect the real one
   beside it.
+- **`RemoteVerifier` asked the auth server again about a dead cookie each time it was
+  percent-encoded differently.** It remembers for 30 seconds that a cookie names no session, so that
+  repeating the cookie costs one `get-session` call and not one per request. Every version since
+  0.3.0 kept that answer for the cookie's bytes as they arrived, while the auth server reads the
+  decoded value. So each new encoding of one cookie was one more call, with `secret=` configured or
+  without it. Those calls count against the rate limit that all your users share, and once it is
+  reached, signed-in users are refused until it clears. It gave nobody a session. The answer is now
+  kept for the decoded value, so every encoding of one cookie counts as the same cookie.
 
 ### Changed
 

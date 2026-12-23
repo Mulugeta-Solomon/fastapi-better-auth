@@ -2,21 +2,20 @@
 
 A `RemoteVerifier` with no local secret pays one upstream call to learn that a forged cookie names
 no session. `NegativeCache` is what keeps a flood of the same forged cookie from paying that call
-every time: the "200 + null" verdict is remembered for a short window, and a hit refuses locally
-with zero outbound.
+every time: the "200 + null" verdict is remembered for a short window, keyed by the whole decoded
+cookie value, and a hit refuses locally with zero outbound.
 
 Three properties make the remembered verdict safe to trust:
 
-- **The key is what upstream reads, and as much of it as somebody has checked.** Upstream
-  percent-decodes the cookie before it reads it, so the entry is made from the decoded value and
-  every encoding of one value is one entry. With `verified`, the keyring has checked the signature,
-  and the entry is the token's. Without it nobody here has, and the entry is the whole decoded
-  value's, signature included: the null may be the signature's fault, so it must not answer for the
-  same token under another one. A better-auth session token is minted once from a CSPRNG and never
-  revived, so one whose session has ended does not later name a live one. The two kinds are hashed
-  under different labels, so an entry of one is never found as the other. The key is a 32-byte
-  sha256, internal and never rendered; the 8-hex fingerprint would drive a denial off a 32-bit key
-  (a false 401 for a real user on a birthday collision).
+- **The key is the whole cookie value as upstream reads it, decoded: not the token, and not the
+  8-hex fingerprint.** Upstream percent-decodes the cookie before it reads it, so every encoding of
+  one value is one entry. A better-auth session token is minted once from a CSPRNG and never
+  revived, so a value upstream called dead does not later name a live session. The signature stays
+  in the key, also when a keyring verified it: the auth server checks with its current secret only,
+  so its `null` can be about the signature rather than the token, and the same token under another
+  signature is a different key and a miss. Keying on the 8-hex fingerprint would drive a denial off
+  a 32-bit key (a false 401 for a real user on a birthday collision). The key is a 32-byte sha256 of
+  the value, internal and never rendered.
 - **Exactly one outcome is cached.** Never `AuthServiceUnavailable` (caching a blip would amplify
   an outage into `ttl` seconds of refusals), never a structural refusal (free to redo), never
   expired/banned/mismatch (those are real sessions whose state can change).
@@ -43,15 +42,10 @@ MAX_NEGATIVE_TTL = 300.0
 MAX_REMEMBERED_MISSES = 1024
 MIN_REMEMBERED = 1
 MAX_REMEMBERED = 65536
-VERIFIED_TOKEN = b"token\0"
-DECODED_VALUE = b"value\0"
 
 
 class NegativeCache:
-    """A bounded, expiring set of what upstream has answered `200 + null` about.
-
-    An entry is made from a `subject` and `verified`: the token when the keyring verified its
-    signature, the whole decoded cookie value when no secret is configured.
+    """A bounded, expiring set of decoded cookie values upstream has answered `200 + null` about.
 
     Args:
         ttl: Seconds a remembered verdict stays live. `0.0` disables the cache: every method then
@@ -75,12 +69,12 @@ class NegativeCache:
         """How many verdicts are currently held. Bounded by `max_remembered` at all times."""
         return len(self._entries)
 
-    def holds(self, subject: str, *, verified: bool) -> bool:
-        """Whether this subject has a live `200 + null` verdict, expiring it lazily if not."""
+    def holds(self, material: str) -> bool:
+        """Whether this decoded value has a live `200 + null` verdict, expiring it lazily if not."""
         try:
             if self._ttl <= MIN_NEGATIVE_TTL:
                 return False
-            key = _key(subject, verified=verified)
+            key = _key(material)
             remembered_at = self._entries.get(key)
             if remembered_at is None:
                 return False
@@ -91,10 +85,10 @@ class NegativeCache:
         finally:
             # D-094: the clock is the caller's (`RemoteVerifier(clock=...)`), and what it raises
             # is logged with this frame on its traceback.
-            subject = ""
+            material = ""
 
-    def remember(self, subject: str, *, verified: bool) -> None:
-        """Record that upstream answered `200 + null` for this subject.
+    def remember(self, material: str) -> None:
+        """Record that upstream answered `200 + null` for this decoded cookie value.
 
         Oldest-first eviction keeps the set bounded; a garbage-cookie space is the attacker's
         imagination, so the bound is what makes remembering it safe. A disabled cache (`ttl <= 0`)
@@ -103,15 +97,14 @@ class NegativeCache:
         try:
             if self._ttl <= MIN_NEGATIVE_TTL:
                 return
-            key = _key(subject, verified=verified)
+            key = _key(material)
             while key not in self._entries and len(self._entries) >= self._max:
                 self._entries.pop(next(iter(self._entries)))
             self._entries[key] = self._clock()
         finally:
-            subject = ""  # as `holds`
+            material = ""  # as `holds`
 
 
-def _key(subject: str, *, verified: bool) -> bytes:
-    """The 32-byte sha256 of the subject under its kind's label. Never rendered, retains nothing."""
-    label = VERIFIED_TOKEN if verified else DECODED_VALUE
-    return hashlib.sha256(label + subject.encode("utf-8", "replace")).digest()
+def _key(material: str) -> bytes:
+    """The 32-byte sha256 of the whole decoded value. Internal, never rendered, retains no material."""
+    return hashlib.sha256(material.encode("utf-8", "replace")).digest()

@@ -508,7 +508,7 @@ class RemoteVerifier:
         """
         starved: MemoryError | None = None
         outbound: dict[str, str] | None = None
-        material = name = token = subject = ""
+        material = name = token = decoded = ""
         try:
             try:
                 if not isinstance(credential, RemoteCredential):
@@ -516,13 +516,11 @@ class RemoteVerifier:
                         reason="remote credential snapshot is not this verifier's"
                     )
                 name, material = resolve_named_cookie(credential.pairs, self._base)
-                token, subject = _rung_one(material)
+                token, decoded = _rung_one(material)
                 marker = fingerprint(token)
                 origin = enforce_policy(self._csrf, credential.facts, token)
                 verified = self._rung_two(material, marker)
-                if verified:
-                    subject = token
-                if self._cache.holds(subject, verified=verified):
+                if self._cache.holds(decoded):
                     raise null_outcome(verified, marker)
                 if self._backoff.latched():
                     raise AuthServiceUnavailable(
@@ -533,7 +531,7 @@ class RemoteVerifier:
                 outbound = self._outbound(name, material)
                 response = await self._fetched(outbound, marker)
                 self._backoff.observe(response)
-                record = self._document(response, subject, marker, verified)
+                record = self._document(response, decoded, marker, verified)
                 return self._session(record, token, marker, user_model, (name, material), origin)
             except MemoryError as exc:
                 starved = exc
@@ -544,7 +542,7 @@ class RemoteVerifier:
             # every verify() exit - success, the D-094/180/210 refusals, and the WP15 cache/latch/
             # limiter/ready gates - routes through this finally, so all are cleared here (D-210).
             credential = None
-            material = name = token = subject = ""
+            material = name = token = decoded = ""
             record = response = starved = None
             if outbound is not None:
                 outbound.clear()
@@ -695,25 +693,25 @@ class RemoteVerifier:
         raise failure from None
 
     def _document(
-        self, response: TransportResponse, subject: str, marker: str, verified: bool
+        self, response: TransportResponse, decoded: str, marker: str, verified: bool
     ) -> StoredSession:
         """Map the response to a record, caching the one cacheable outcome on the way through.
 
         Only a `200 + null` is remembered, and only when that is what this response actually is -
         `is_cacheable_null` re-confirms it, so a token mismatch or an unreadable document (also an
-        `InvalidCredential`/`SessionRevoked` family, but not 200-null) is never cached. `subject`
-        and `response` are dropped in `finally`: this frame holds the token or the decoded cookie,
-        and upstream's answer, which names the session token, and every refusal of that answer
-        unwinds through it.
+        `InvalidCredential`/`SessionRevoked` family, but not 200-null) is never cached. `decoded`
+        and `response` are dropped in `finally`: this frame holds the decoded cookie and
+        upstream's answer, which names the session token, and every refusal of that answer unwinds
+        through it.
         """
         try:
             if is_cacheable_null(response):
-                self._cache.remember(subject, verified=verified)
+                self._cache.remember(decoded)
             return session_document_from(
                 response, uri=self._uri, marker=marker, signature_verified=verified
             )
         finally:
-            subject = ""
+            decoded = ""
             del response
 
     def _session(

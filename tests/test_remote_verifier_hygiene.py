@@ -205,10 +205,10 @@ class TestRefusalFramesNewGates:
         made: list[bytes] = []
         real = negative_cache._key  # pyright: ignore[reportPrivateUsage]
 
-        def starved(subject: str, *, verified: bool) -> bytes:
+        def starved(material: str) -> bytes:
             if len(made) == keys_made:
                 raise MemoryError
-            made.append(real(subject, verified=verified))
+            made.append(real(material))
             return made[-1]
 
         monkeypatch.setattr(negative_cache, "_key", starved)
