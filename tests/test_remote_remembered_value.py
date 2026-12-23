@@ -1,10 +1,8 @@
 """What a remembered `200 + null` answer is about: the decoded cookie, however it was encoded.
 
 Better Auth percent-decodes a cookie before it reads the token and the signature, and so does the
-local signature check. A `RemoteVerifier` remembers a null answer the same way. With a secret
-configured, the entry is the token's, because the keyring has verified its signature. Without one,
-it is the decoded value's, token and signature together, because nobody here has checked that the
-two belong together.
+local signature check. A `RemoteVerifier` remembers a null answer the same way: the entry is the
+whole decoded value's, token and signature together, whether or not a secret is configured.
 
 All but one of these tests drive a real FastAPI application. `BetterAuthServer` answers the way
 Better Auth does: it decodes the forwarded cookie, checks the signature against its one secret, and
@@ -200,19 +198,22 @@ def test_without_a_secret_a_token_under_another_signature_is_asked_about(
 # ---------------------------------------------------------------- what the keyring settles first
 
 
-def test_a_token_the_keyring_verified_is_one_entry_whichever_secret_signed_it(
+def test_a_null_about_an_older_secrets_signature_leaves_the_live_cookie_alone(
     client_backend: str,
 ) -> None:
-    upstream = BetterAuthServer()
+    """The keyring accepts either secret and the auth server reads only its current one, so a null
+    can be about the signature: it says nothing about the same token signed with the other."""
+    upstream = BetterAuthServer(TOKEN)
     keyring = [SharedSecret(SECRET_VALUE), SharedSecret(OTHER_VALUE)]
     browser, made = built(upstream, client_backend, secrets=keyring)
 
     with browser:
-        values = [*spellings(sign(TOKEN), 4), *spellings(sign(TOKEN, OTHER_VALUE), 4)]
-        assert statuses(browser, values) == {401}
+        assert statuses(browser, [COOKIE_VALUE]) == {200}
+        assert statuses(browser, spellings(sign(TOKEN, OTHER_VALUE))) == {401}
+        assert (upstream.calls, made.remembered) == (2, 1)
+        assert statuses(browser, [COOKIE_VALUE]) == {200}
 
-    assert upstream.calls == 1
-    assert made.remembered == 1
+    assert upstream.calls == 3
 
 
 def test_a_signature_that_only_decodes_to_the_same_bytes_is_refused_with_no_call(
@@ -233,24 +234,6 @@ def test_a_signature_that_only_decodes_to_the_same_bytes_is_refused_with_no_call
 
     assert upstream.calls == 0
     assert made.remembered == 0
-
-
-@pytest.mark.parametrize(
-    ("configured", "subject", "verified"),
-    [({"secret": SECRET}, TOKEN, True), ({}, COOKIE_VALUE, False)],
-    ids=["with a secret", "without"],
-)
-def test_the_entry_is_of_the_kind_the_keyring_makes_it(
-    configured: dict[str, Any], subject: str, verified: bool, client_backend: str
-) -> None:
-    browser, made = built(BetterAuthServer(), client_backend, **configured)
-
-    with browser:
-        assert statuses(browser, spellings(COOKIE_VALUE, 2)) == {401}
-
-    entries = made._cache  # pyright: ignore[reportPrivateUsage]
-    assert entries.holds(subject, verified=verified)
-    assert not entries.holds(subject, verified=not verified)
 
 
 # ---------------------------------------------------------------- the work it takes
