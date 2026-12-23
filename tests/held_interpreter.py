@@ -25,8 +25,9 @@ MEET_SECONDS = 0.2
 
 
 class Neighbour:
-    """A thread that never stops asking for the interpreter. Cued, it runs `act` once, the first
-    time it is handed the interpreter. Nothing in its loop or in `meet` keeps an allocation."""
+    """A thread that gives the interpreter up and asks for it again, over and over, so it is
+    waiting whenever another thread holds it. Cued, it runs `act` once, the first time it is
+    handed the interpreter. Nothing in its loop or in `meet` keeps an allocation."""
 
     def __init__(self, act: Callable[[], object]) -> None:
         self._act = act
@@ -62,6 +63,7 @@ class Neighbour:
                 self._cued[0] = False
                 self._act()
                 self._acted[0] = True
+            time.sleep(0)
 
 
 @contextmanager
