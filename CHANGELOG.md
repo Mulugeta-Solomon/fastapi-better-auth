@@ -10,7 +10,14 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
-Nothing yet.
+### Changed
+
+- **With `unavailable_status=503`, the exception is now named `AuthServiceUnavailable`.** Its class
+  was named `AuthServiceUnavailable503` from 0.8.0, the first version with the option, so
+  `type(exc).__name__`, a traceback and `repr` read differently once the option was on. A search or
+  an alert written for `AuthServiceUnavailable503` must drop the `503`. `exc.response_status` tells
+  the two apart. The class itself can no longer be pickled by name; an instance pickles and copies
+  as before.
 
 ## [0.9.4] - 2026-12-23
 

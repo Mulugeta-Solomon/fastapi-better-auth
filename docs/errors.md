@@ -113,7 +113,9 @@ not cover `startup()` either, which answers no client.
 **What your handler sees.** The exception is still an `AuthServiceUnavailable`, with the same
 `.reason`. It is not your application's own subclass of it, if a store or verifier raised one. Its
 `status_code`, `headers` and the three `response_*` constants all say `503`, so the envelope below
-needs no new branch. A `503` without freshness information is not stored by default, so no
+needs no new branch. The class name in a log is the same too, so `type(exc).__name__` and a traceback
+say `AuthServiceUnavailable` with and without the option, and `exc.response_status` is what tells
+the two apart. A `503` without freshness information is not stored by default, so no
 `Cache-Control` header is added.
 
 **What it costs.**
