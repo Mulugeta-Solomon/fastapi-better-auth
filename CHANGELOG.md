@@ -10,6 +10,37 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
+### Security
+
+- **After a short rush of requests, `SyncStoreAdapter` and `RemoteVerifier` could refuse every
+  request while no slot was in use.** This happened on asyncio with `anyio` 4.9 or older, which this
+  library accepted. A request waiting for a slot could reach its deadline just as a slot came back,
+  and the next in line was then never told that it was free. Every later request queued behind the
+  others and was refused at its own deadline, as if the store or the auth server were down. It
+  lasted as long as requests kept coming. In `RemoteVerifier` the deadline is `queue_timeout`, so it
+  could happen since 0.3.0. In `CookieVerifier` with `SyncStoreAdapter` it is `lookup_timeout`,
+  since 0.7.0; before that, only if your application cancelled requests itself. With `anyio` 4.14.1
+  or older, also since 0.3.0, more calls than `max_concurrency` or `concurrency` allows could run at
+  a time, up to twice as many when every slot came back at once. `anyio` 4.15 has neither fault, and
+  this library now requires it. If you cannot upgrade this library yet, install `anyio` 4.15 or later
+  beside the version you have.
+- **A record of one request could still lead to the session token or the user id of another, for a
+  moment, when a database driver raised the same exception object for both.** `SyncStoreAdapter`'s
+  worker thread and the caller waiting for it each kept a name for the lookup, parameters included,
+  while its error passed. An error reporter that reads the frame locals of a logged traceback could
+  find them there. Neither frame names the lookup any more. The answers and the refusals are
+  unchanged.
+- **`RemoteVerifier` could ask the auth server many times about one dead cookie.** It remembers for
+  30 seconds that a cookie names no session, so that repeating the cookie does not cost a
+  `get-session` call per request. In every version since 0.3.0 two things got past that. The answer
+  was kept for the cookie's bytes as they arrived, while the auth server reads the decoded value, so
+  each new percent-encoding of one cookie was one more call. And it was looked up only before a
+  request waited for a free slot, so requests that arrived together each made their call. Both
+  happened with `secret=` configured or without it. Those calls count against the rate limit that
+  all your users share, and once it is reached, signed-in users are refused until it clears. It gave
+  nobody a session. The answer is now kept for the decoded value, and looked up again once a request
+  has its slot.
+
 ### Added
 
 - **`SqlAlchemySessionStore` and `SyncStoreAdapter` publish `engine` and `statement_timeout`.**
@@ -23,12 +54,32 @@ notes". The full release notes for each version are on the
 
 ### Changed
 
+- `anyio` 4.15 is now the oldest supported version. It was 4.5.
 - **With `unavailable_status=503`, the exception is now named `AuthServiceUnavailable`.** Its class
   was named `AuthServiceUnavailable503` from 0.8.0, the first version with the option, so
   `type(exc).__name__`, a traceback and `repr` read differently once the option was on. A search or
   an alert written for `AuthServiceUnavailable503` must drop the `503`. `exc.response_status` tells
   the two apart. The class itself can no longer be pickled by name; an instance pickles and copies
   as before.
+
+### Fixed
+
+- **`SyncStoreAdapter` could lose one of its lookup slots for good when a request was cancelled.**
+  It could happen since 0.7.0, on asyncio with `anyio` older than 4.16, when `asyncio.timeout`,
+  `asyncio.wait_for` or an `asyncio.TaskGroup` cancelled a request just after its lookup had taken a
+  free slot. Through `CookieVerifier` the request was then refused as if the store had failed
+  (`AuthServiceUnavailable`, "session store lookup could not complete"). A direct call of the store
+  got a `RuntimeError` in place of its cancellation. The adapter ran one lookup fewer at a time
+  until it was built again. With every slot lost, each lookup waited until something cancelled it.
+  `CookieVerifier`'s own `lookup_timeout` did not cause it. The slot is now given back, and the
+  request gets its cancellation. More rarely, an error as a request took the answer of its finished
+  lookup, such as running out of memory, lost a slot too. That slot is now given back as well.
+- **A cookie value with a badly formed percent-escape, such as `%z`, is now read as it arrived.**
+  Better Auth decodes a value whole or not at all, while `CookieVerifier` and `RemoteVerifier`
+  decoded its good escapes and left the bad one. `CookieVerifier` accepted some signed cookies that
+  mix a bare `%` with escaped characters. It now refuses them, as Better Auth does: percent-encode
+  the whole value. The tokens Better Auth makes hold only letters and digits, so this concerns only
+  an application that makes its own.
 
 ## [0.9.4] - 2026-12-23
 

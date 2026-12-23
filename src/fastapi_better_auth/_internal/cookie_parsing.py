@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
 import urllib.parse
 from dataclasses import dataclass
 
@@ -43,6 +44,8 @@ SESSION_TOKEN_SUFFIX = ".session_token"
 SESSION_DATA_SUFFIX = ".session_data"
 DATA_COOKIE_FALLBACK = "better-auth.session_data"
 NAME_PADDING = " \t"
+BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
+"""A `%` that two hex digits do not follow, which `decodeURIComponent` throws on."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, repr=False)
@@ -158,9 +161,10 @@ def accepted_cookie(name: str, value: str) -> tuple[str, SecretStr]:
 def parse_signed_value(material: str) -> ParsedCookie:
     """A raw cookie value down to `(token, signature)`, or an `InvalidCredential` naming the flaw.
 
-    The pipeline is exact Better Auth (better-call) parity: `unquote(errors='strict')` once, split
-    at the *last* dot, a non-empty token, and a signature of exactly 44 standard-base64 characters
-    decoding to 32 bytes. One frame holds every credential local, and `finally` scrubs them.
+    The pipeline is exact Better Auth (better-call) parity: percent-decoded once, or read as it
+    arrived if an escape in it is badly formed (`unquoted_strictly`), split at the *last* dot, a
+    non-empty token, and a signature of exactly 44 standard-base64 characters decoding to 32 bytes.
+    One frame holds every credential local, and `finally` scrubs them.
     """
     marker = fingerprint(material)
     decoded = token = signature = ""
@@ -224,15 +228,23 @@ def parse_signed_value(material: str) -> ParsedCookie:
 
 
 def unquoted_strictly(material: str) -> str | None:
-    """`unquote(errors='strict')`, or `None` when the percent-encoded bytes are not UTF-8.
+    """The value as upstream decodes it, or `None` when the percent-encoded bytes are not UTF-8.
+
+    Upstream decodes a value whole or not at all, so one badly formed escape leaves all of it as it
+    arrived; `unquote` alone would decode the rest. Bytes that are not UTF-8 are refused also beside
+    such an escape, where upstream would read the value raw.
 
     Returns rather than raises: the decode error's `.object` is the whole cookie value, so the
     caller refuses with nothing chained to it.
     """
+    decoded = ""
     try:
-        return urllib.parse.unquote(material, errors="strict")
+        decoded = urllib.parse.unquote(material, errors="strict")
+        return material if BAD_ESCAPE.search(material) else decoded
     except UnicodeDecodeError:
         return None
+    finally:
+        material = decoded = ""
 
 
 def _standard_base64(signature: str) -> bytes | None:

@@ -1,16 +1,19 @@
-"""The negative cache (ruling 6): one remembered outcome, keyed by the whole cookie value.
+"""The negative cache (ruling 6): one remembered outcome, keyed by the whole decoded value.
 
 The cache is a pure, synchronous, bounded, expiring set. This suite pins the four invariants that
 make a remembered `200 + null` verdict safe to trust - a hit only for a remembered value, a bound
 that is never exceeded, a TTL boundary that expires lazily, and `0.0` disabling it - as hypothesis
 properties, and pins the two structural decisions the design turns on: every method is a plain
-function (no `anyio.Lock`), and the key is the whole value, not the token.
+function (no `anyio.Lock`), and the key is the whole value, not the token. What the verifier hands
+it is `test_remote_remembered_value.py`.
 """
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -22,6 +25,7 @@ from fastapi_better_auth._internal.negative_cache import (
     NEGATIVE_TTL,
     NegativeCache,
 )
+from tests.refusal_frames import holding
 
 
 class Clock:
@@ -122,6 +126,51 @@ def test_two_cookies_sharing_a_token_do_not_share_a_verdict() -> None:
     c.remember("live-token.forged-signature")
 
     assert not c.holds("live-token.correct-signature")
+
+
+def test_two_values_that_differ_only_in_case_are_two_entries() -> None:
+    """A token and a base64 signature are both case-sensitive."""
+    c = cache()
+    c.remember("Token.Sig")
+
+    assert not c.holds("token.sig")
+    assert not c.holds("TOKEN.SIG")
+
+
+def test_an_entry_is_kept_under_a_digest() -> None:
+    c = cache()
+    c.remember("token.sig")
+
+    [(key, _)] = c._entries.items()  # pyright: ignore[reportPrivateUsage]
+    assert isinstance(key, bytes)
+    assert len(key) == hashlib.sha256().digest_size
+    assert b"token" not in key
+
+
+@pytest.mark.parametrize("method", ["holds", "remember"])
+def test_a_clock_that_raises_leaves_the_value_in_no_frame(method: str) -> None:
+    """On a direct call, before the dispatcher that empties this library's frames has seen it."""
+    broken = False
+
+    def clock() -> float:
+        if broken:
+            raise RuntimeError("the clock broke")
+        return 0.0
+
+    value = "planted-token.planted-signature"
+    c = NegativeCache(ttl=NEGATIVE_TTL, max_remembered=8, clock=clock)
+    c.remember(value)
+    broken = True
+
+    raised: RuntimeError | None = None
+    try:
+        getattr(c, method)(value)
+    except RuntimeError as exc:
+        raised = exc
+
+    assert raised is not None
+    named = [each for each in holding(raised, value) if each.startswith("negative_cache.py")]
+    assert named == []
 
 
 # ---------------------------------------------------------------- structural pins

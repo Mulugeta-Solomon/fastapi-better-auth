@@ -105,12 +105,13 @@ of its clients through one context. `httpx2` asks only for `truststore>=0.10`, s
 ask for this itself.
 """
 
-ANYIO_FLOOR = (4, 5)
-"""The first anyio release every httpx2 the extra admits can work with.
+ANYIO_FLOOR = (4, 15)
+"""The oldest anyio whose `CapacityLimiter` keeps, on asyncio, the two promises this library makes
+with it: a slot that comes back goes to the next in line, and no more calls run than the limit.
 
-httpx2 2.3.0 to 2.6.0 pass `fast_acquire=` to `anyio.Lock`, which 4.5.0 added, and ask for that
-release only in httpcore2's own `asyncio` extra. With anyio 4.4.0 beside them every request on
-asyncio is a `TypeError`. Run on 2.3.0, 2.4.0, 2.5.0 and 2.6.0; 2.7.0 asks for a later anyio itself.
+4.9 and older can lose the first, 4.14.1 and older the second; `tests/test_limiter_queue.py` holds
+both, and was run on 4.5.0, 4.10.0, 4.14.1 and 4.15.0. It is also above 4.5, which httpx2 2.3.0 to
+2.6.0 need (`fast_acquire=` of `anyio.Lock`) and ask for only in httpcore2's own `asyncio` extra.
 """
 
 HTTPX2_FLOOR = (2, 3, 0)
@@ -143,13 +144,13 @@ def test_the_httpx2_extra_excludes_the_truststore_that_can_switch_verification_o
     )
 
 
-def test_the_anyio_floor_is_one_every_admitted_httpx2_works_with() -> None:
+def test_the_anyio_floor_is_one_whose_limiter_keeps_its_promises() -> None:
     declared = _declared_floors(PYPROJECT.read_text(encoding="utf-8"), "anyio")
 
     assert len(declared) == 1, f"anyio is declared {declared}"
     assert declared[0] >= ANYIO_FLOOR, (
-        f"anyio is declared >={'.'.join(map(str, declared[0]))}, which permits a release that fails"
-        " every request of some httpx2 the extra admits (see ANYIO_FLOOR); the floor is"
+        f"anyio is declared >={'.'.join(map(str, declared[0]))}, which permits a release whose"
+        " limiter can strand a queue or run one call too many (see ANYIO_FLOOR); the floor is"
         f" {'.'.join(map(str, ANYIO_FLOOR))}"
     )
 
