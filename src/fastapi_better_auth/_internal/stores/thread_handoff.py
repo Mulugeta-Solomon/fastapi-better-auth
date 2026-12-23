@@ -94,7 +94,6 @@ async def run_in_worker(limiter: anyio.CapacityLimiter, call: Callable[[], T]) -
         try:
             # A free token is taken here, not waited for: on asyncio, anyio before 4.16 gives back
             # the wrong borrower's when a task is cancelled just after its wait took a free one.
-            # Asked first, not tried: what a refused try raises on trio depends on the version.
             if limiter.available_tokens < 1 or limiter.statistics().tasks_waiting:
                 await limiter.acquire_on_behalf_of(slot)
             else:
