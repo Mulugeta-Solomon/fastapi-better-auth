@@ -37,9 +37,11 @@ PYTHON = ".venv-published-wheel/bin/python"
 DIST = "fastapi-better-auth-bridge"
 REQUIREMENTS = ("fastapi-better-auth-bridge[httpx,httpx2]", "pytest>=8", "trio>=0.27")
 INDEX = "https://pypi.org/simple/"
-OLD = "0.9.0"
-NEW = "0.9.1"
-NEWER = "0.9.2"
+OLD = "100.0.0"
+NEW = "100.0.1"
+NEWER = "100.0.2"
+"""Made-up versions, never this package's: the script only tests for equality, so a release
+moves none of them."""
 WORST_CASE_SECONDS = 13 * 60
 """The deadline plus one install's timeout: the longest the step may take."""
 REST_OF_THE_LEG_SECONDS = 25 * 60
