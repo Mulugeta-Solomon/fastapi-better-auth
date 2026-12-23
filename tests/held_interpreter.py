@@ -2,9 +2,9 @@
 
 `tracemalloc` counts the whole process, so what another thread allocates or frees while a reading
 is taken is in the reading: a difference of two readings can then come out too big, too small or
-below zero. `interpreter_held` keeps every other thread from running. A `Neighbour` proves it: it
-is always asking for the interpreter, and the call being measured cues it and keeps running until
-it has acted or a while has passed.
+below zero. `interpreter_held` keeps every other thread from being handed the interpreter. A
+`Neighbour` shows that it does: it is always asking for the interpreter, and the call being
+measured cues it and keeps running until it has acted or a while has passed.
 """
 
 from __future__ import annotations
@@ -43,7 +43,8 @@ def _set_back(interval: float) -> None:
 
 def _hand_over() -> None:
     """Make another thread hold the interpreter, then take it back: the new thread cannot release
-    the lock without it. This one gives it up once, so it waits for a busy thread once or twice."""
+    the lock without it. The caller gives the interpreter up only once, which keeps short its wait
+    to get it back from a thread that never lets go."""
     ran = _thread.allocate_lock()
     ran.acquire()
     _thread.start_new_thread(ran.release, ())
@@ -60,8 +61,10 @@ def interpreter_held() -> Generator[None]:
     and one begun after it lasts `HELD_SECONDS`. Raising the interval is not enough: a wait already
     under way ends after the old interval and asks.
 
-    The block must not block or suspend. Start `tracemalloc` inside it: then no other thread owns
-    a traced block, so even a free made without the interpreter moves no count.
+    The block must not block or suspend. Start `tracemalloc` inside it: where it was off, no other
+    thread then owns a traced block, so even a free made without the interpreter moves no count.
+    From CPython 3.15 a raw allocation made without the interpreter is traced, and nothing here
+    stops that one.
     """
     interval = sys.getswitchinterval()
     collecting = gc.isenabled()
