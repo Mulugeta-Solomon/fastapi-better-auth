@@ -14,7 +14,8 @@ notes". The full release notes for each version are on the
 
 - **`SqlAlchemySessionStore` and `SyncStoreAdapter` publish `engine` and `statement_timeout`.**
   `statement_timeout` is the value applied, in seconds, or `None`. Assigning to either name
-  changes nothing in the store, and a subclass that already uses one keeps its own value.
+  changes nothing in the store. A subclass that assigns one, or defines it as a property or a
+  class attribute, keeps its own value.
 - **A `WARNING` when a `CookieVerifier` is built with one of these stores whose
   `statement_timeout` is not below its `lookup_timeout`.** There the request deadline can refuse
   a slow lookup before the server ends its statement. It is a warning only: the application starts
