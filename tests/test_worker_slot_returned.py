@@ -1,9 +1,12 @@
-"""A worker thread's slot comes back when handing the answer over fails, and no frame names the call.
+"""A worker thread's slot comes back when a caller leaves as it takes one or as its answer is handed
+over, and no frame names the call.
 
 `run_in_worker` takes one of its limiter's tokens for each call, and the token is given back once
-the call has ended. These rows put an error where the answer is handed over: as the caller takes
-it, as the token is given back, and on the worker thread once the call has returned. The caller
-then gets that error, the token is back, given back once, and the next lookup is answered.
+the call has ended. These rows cancel the caller, or put an error, as the token is taken, as the
+caller takes the answer and as the token is given back. The caller gets that cancellation or that
+error, the token is back, given back once, and the next lookup is answered. A row for the worker
+thread puts an error in whatever function it enters once the call has returned: it enters none,
+and the caller gets the rows.
 
 The last rows read this package's frames while the call runs, and while its caller takes the
 answer. The call is a `partial` of the lookup's parameters, so a frame with a name for it shows
@@ -12,6 +15,7 @@ the session token to whatever reads the frame.
 
 from __future__ import annotations
 
+import asyncio
 import pathlib
 import sys
 import threading
@@ -20,16 +24,18 @@ from types import FunctionType
 from typing import Any
 
 import anyio
+import anyio.lowlevel
 import pytest
 
 from fastapi_better_auth import SyncStoreAdapter
 from fastapi_better_auth._internal.stores import thread_handoff
 from fastapi_better_auth._internal.stores.thread_handoff import run_in_worker
 from tests.deadlines import GUARD
-from tests.emit_frames import function_of, is_library
+from tests.emit_frames import function_of, is_library, library_locals
 from tests.planted import Planted
-from tests.refusal_frames import reaches
+from tests.refusal_frames import holding, reaches
 from tests.stores import SESSION_ID, TOKEN, StoreFixture
+from tests.test_handoff_outcome_frames import Walked, everywhere, raised_whatever
 
 SLOT = thread_handoff._Slot  # pyright: ignore[reportPrivateUsage]
 
@@ -108,6 +114,13 @@ async def raised_by(store: SyncStoreAdapter) -> BaseException | None:
     return None
 
 
+def in_our_frames(error: BaseException) -> list[str]:
+    """Every local of this package's frames on `error` that reaches the session token or the row."""
+    ours = library_locals(error)
+    found = [where for needle in (TOKEN, SESSION_ID) for where in holding(error, needle)]
+    return [where for where in found if where in ours]
+
+
 async def serves_again(store: SyncStoreAdapter) -> bool:
     with anyio.fail_after(GUARD):
         found = await store.fetch_session_by_token(TOKEN)
@@ -123,7 +136,8 @@ async def test_the_token_is_back_when_the_caller_s_side_fails_once(
     name: str,
     kind: type[BaseException],
 ) -> None:
-    """The call has returned its rows. Taking them out fails, or giving the token back does."""
+    """The call has returned its rows. Taking them out fails, or giving the token back does. No
+    frame of this package on the error has the rows, or the parameters they were read with."""
     limiter = limiter_of(store)
     releases = given_back(limiter, monkeypatch)
     error = kind()
@@ -136,14 +150,175 @@ async def test_the_token_is_back_when_the_caller_s_side_fails_once(
 
     assert raised is error
     assert (limiter.borrowed_tokens, len(releases)) == (0, 1)
+    assert in_our_frames(error) == []
     assert await serves_again(store)
+
+
+# ---------------------------------------------------------------- a caller that leaves early
+
+
+def leaves_as_it_takes_a_token(
+    limiter: anyio.CapacityLimiter, patch: pytest.MonkeyPatch, leave: Callable[[], object]
+) -> None:
+    """The caller is cancelled as it takes a free token of `limiter`'s, whose own `acquire` then
+    does what anyio's did on asyncio before 4.16: it gives back the token of the running task,
+    which holds none, and not the borrower's."""
+    owner = type(limiter)
+    take = owner.acquire_on_behalf_of_nowait
+
+    def acquire_on_behalf_of_nowait(self: anyio.CapacityLimiter, borrower: object) -> None:
+        take(self, borrower)
+        if self is limiter:
+            leave()
+
+    async def acquire_on_behalf_of(self: anyio.CapacityLimiter, borrower: object) -> None:
+        self.acquire_on_behalf_of_nowait(borrower)
+        try:
+            await anyio.lowlevel.checkpoint()
+        except BaseException:
+            self.release()
+            raise
+
+    patch.setattr(owner, "acquire_on_behalf_of_nowait", acquire_on_behalf_of_nowait)
+    patch.setattr(owner, "acquire_on_behalf_of", acquire_on_behalf_of)
+
+
+@pytest.mark.anyio
+async def test_a_caller_cancelled_as_it_takes_a_free_token_gives_it_back(
+    store: SyncStoreAdapter, anyio_backend_name: str
+) -> None:
+    """On asyncio by the task's own `cancel`, as `asyncio.timeout` and `wait_for` cancel. The
+    caller leaves with its cancellation, the thread runner is never asked, the token is back."""
+    limiter = limiter_of(store)
+    left: list[BaseException] = []
+    asked: list[bool] = []
+    run_sync = thread_handoff.run_sync
+
+    async def runner(*args: Any, **options: Any) -> Any:
+        asked.append(True)
+        return await run_sync(*args, **options)
+
+    async def caller() -> None:
+        with anyio.CancelScope() as scope:
+            task = asyncio.current_task() if anyio_backend_name == "asyncio" else None
+            leaves_as_it_takes_a_token(limiter, patch, task.cancel if task else scope.cancel)
+            try:
+                await store.fetch_session_by_token(TOKEN)
+            except BaseException as error:  # noqa: BLE001 - the row is about what leaves
+                left.append(error)
+
+    with pytest.MonkeyPatch.context() as patch, anyio.fail_after(GUARD):
+        patch.setattr(thread_handoff, "run_sync", runner)
+        releases = given_back(limiter, patch)
+        async with anyio.create_task_group() as group:
+            group.start_soon(caller)
+
+    assert [type(error) for error in left] == [anyio.get_cancelled_exc_class()]
+    assert (limiter.borrowed_tokens, len(releases), asked) == (0, 1, [])
+    assert in_our_frames(left[0]) == []
+    assert await serves_again(store)
+
+
+@pytest.mark.anyio
+async def test_a_wait_that_fails_once_it_has_the_token_gives_it_back(
+    store: SyncStoreAdapter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one token is taken, so the lookup waits for it; the wait gets it, and then raises."""
+    limiter = limiter_of(store)
+    owner = type(limiter)
+    acquire = owner.acquire_on_behalf_of
+    error = Planted()
+
+    async def acquire_on_behalf_of(self: anyio.CapacityLimiter, borrower: object) -> None:
+        await acquire(self, borrower)
+        if self is limiter:
+            raise error
+
+    raised: list[BaseException | None] = []
+
+    async def caller() -> None:
+        raised.append(await raised_by(store))
+
+    limiter.acquire_on_behalf_of_nowait(limiter)
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, "acquire_on_behalf_of", acquire_on_behalf_of)
+        async with anyio.create_task_group() as group:
+            group.start_soon(caller)
+            await anyio.wait_all_tasks_blocked()
+            assert limiter.statistics().tasks_waiting == 1, "the lookup is not waiting"
+            limiter.release_on_behalf_of(limiter)
+
+    assert raised == [error]
+    assert limiter.borrowed_tokens == 0
+    assert await serves_again(store)
+
+
+class HeldAsItIsTakenOut(list[Any]):
+    """The slot's held call, which the worker thread waits to take out until it is let go."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reached = threading.Event()
+        self.released = threading.Event()
+
+    def pop(self, *args: Any) -> Any:
+        self.reached.set()
+        assert self.released.wait(GUARD)
+        return super().pop(*args)
+
+
+@pytest.mark.anyio
+async def test_a_caller_that_leaves_before_the_thread_takes_the_call_out_leaves_it_nowhere(
+    store: SyncStoreAdapter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The thread has said it runs the call, and has not taken it out. The slot, which the thread
+    runner's frames on the cancellation reach, lets the call go; it never runs."""
+    limiter = limiter_of(store)
+    releases = given_back(limiter, monkeypatch)
+    calls = HeldAsItIsTakenOut()
+    hold = SLOT.hold
+    ran: list[bool] = []
+    held: list[bool] = []
+
+    def held_here(slot: Any, call: Any) -> None:
+        slot._calls = calls
+        hold(slot, call)
+        held.append(reaches(slot, TOKEN))
+
+    def queried(statement: Any, params: Any) -> Any:
+        del statement, params
+        ran.append(True)
+
+    monkeypatch.setattr(SLOT, "hold", held_here)
+    monkeypatch.setattr(store, "_queried", queried)
+    walked = Walked()
+
+    try:
+        with anyio.fail_after(GUARD):
+            async with anyio.create_task_group() as group:
+                group.start_soon(walked.around(lambda: store.fetch_session_by_token(TOKEN)))
+                while not calls.reached.is_set():
+                    await anyio.sleep(0.001)
+                group.cancel_scope.cancel()
+        while_held = limiter.borrowed_tokens
+    finally:
+        calls.released.set()
+    with anyio.fail_after(GUARD):
+        while limiter.borrowed_tokens:
+            await anyio.sleep(0.001)
+
+    assert (held, walked.found, everywhere(walked.caught)) == ([True], [], [])
+    assert (ran, while_held, len(releases)) == ([], 1, 1)
+
+
+# ---------------------------------------------------------------- the worker thread's side
 
 
 def fails_on_the_thread_once_the_call_ended(
     store: SyncStoreAdapter, patch: pytest.MonkeyPatch, error: BaseException
 ) -> threading.Event:
-    """Any method of the slot's that the worker thread enters after its call has returned raises
-    `error` before its first line. The event is set when the call returns."""
+    """Any function of the module, or method of the slot's, that the worker thread enters after its
+    call has returned raises `error` before its first line. The event is set when the call returns."""
     ended = threading.Event()
     worker: list[int] = []
     queried = store._queried  # pyright: ignore[reportPrivateUsage]
@@ -155,17 +330,18 @@ def fails_on_the_thread_once_the_call_ended(
         return rows
 
     def guarded(original: Callable[..., Any]) -> Callable[..., Any]:
-        def method(slot: Any, *args: Any) -> Any:
+        def function(*args: Any) -> Any:
             if threading.get_ident() in worker:
                 raise error
-            return original(slot, *args)
+            return original(*args)
 
-        return method
+        return function
 
     patch.setattr(store, "_queried", call)
-    for name, method in vars(SLOT).copy().items():
-        if isinstance(method, FunctionType) and name != "__init__":
-            patch.setattr(SLOT, name, guarded(method))
+    for owner in (SLOT, thread_handoff):
+        for name, each in vars(owner).copy().items():
+            if isinstance(each, FunctionType) and each.__module__ == thread_handoff.__name__:
+                patch.setattr(owner, name, guarded(each))
     return ended
 
 
@@ -267,7 +443,7 @@ async def test_the_answer_is_taken_out_of_the_slot_without_the_lock() -> None:
 
 @pytest.mark.anyio
 async def test_a_slot_started_again_runs_nothing_and_keeps_its_answer() -> None:
-    """Its call was taken out when it ran, so a second start is refused as a withdrawn one is."""
+    """A slot is started once: a second start is refused, as a withdrawn one is."""
     limiter = anyio.CapacityLimiter(1)
     slot = SLOT(limiter, lambda _callback: None)
     await limiter.acquire_on_behalf_of(slot)
@@ -311,7 +487,7 @@ async def test_the_thread_s_frame_has_no_name_for_the_call_while_it_runs(
 
     monkeypatch.setattr(store, "_queried", call)
 
-    assert await store.fetch_session_by_token(TOKEN) is not None
+    assert await serves_again(store)
     assert (ran, found) == ([True], [])
 
 
@@ -377,3 +553,29 @@ async def test_the_caller_s_frame_has_no_name_for_the_call_once_the_slot_holds_i
 
     assert found
     assert [each for each in found.values() if each] == []
+
+
+@pytest.mark.anyio
+async def test_the_caller_s_frame_lets_its_slot_go_when_settling_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The slot still holds the call then, so a frame that kept the slot would lead to it."""
+    error = MemoryError()
+    slots: list[object] = []
+
+    async def no_thread(*args: object, **options: object) -> None:
+        raise Planted
+
+    def settle(slot: object) -> None:
+        slots.append(slot)
+        raise error
+
+    monkeypatch.setattr(thread_handoff, "run_sync", no_thread)
+    monkeypatch.setattr(SLOT, "settle", settle)
+    limiter = anyio.CapacityLimiter(1)
+
+    raised = await raised_whatever(lambda: run_in_worker(limiter, Bearing("answers")))
+
+    assert (raised is error, [reaches(slot, TOKEN) for slot in slots]) == (True, [True])
+    assert "thread_handoff.py:run_in_worker.slot" in library_locals(raised)
+    assert in_our_frames(raised) == []
