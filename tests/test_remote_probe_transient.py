@@ -276,7 +276,7 @@ async def test_concurrent_requests_during_a_transient_failure_share_one_probe() 
         for _ in range(5):
             tg.start_soon(attempt)
         # All five have met: one inside the probe, the other four queued on its lock.
-        await until(lambda: v._probe_lock.statistics().tasks_waiting == 4)  # pyright: ignore[reportPrivateUsage]
+        await until(lambda: v._probe_lock.waiting == 4)  # pyright: ignore[reportPrivateUsage]
         gate.set()
 
     assert transport.bare == 1, "five requests during the outage triggered exactly one probe"
