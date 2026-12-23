@@ -128,7 +128,16 @@ def test_two_cookies_sharing_a_token_do_not_share_a_verdict() -> None:
     assert not c.holds("live-token.correct-signature")
 
 
-def test_an_entry_is_a_digest_and_the_time_it_was_made() -> None:
+def test_two_values_that_differ_only_in_case_are_two_entries() -> None:
+    """A token and a base64 signature are both case-sensitive."""
+    c = cache()
+    c.remember("Token.Sig")
+
+    assert not c.holds("token.sig")
+    assert not c.holds("TOKEN.SIG")
+
+
+def test_an_entry_is_kept_under_a_digest() -> None:
     c = cache()
     c.remember("token.sig")
 

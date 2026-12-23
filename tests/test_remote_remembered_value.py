@@ -4,18 +4,17 @@ Better Auth percent-decodes a cookie before it reads the token and the signature
 local signature check. A `RemoteVerifier` remembers a null answer the same way: the entry is the
 whole decoded value's, token and signature together, whether or not a secret is configured.
 
-All but one of these tests drive a real FastAPI application. `BetterAuthServer` answers the way
-Better Auth does: it decodes the forwarded cookie, checks the signature against its one secret, and
-answers a session document for a live token and `null` for anything else. The cache on its own is
+All but one of these tests drive a real FastAPI application. `BetterAuthServer` is a
+small stand-in for Better Auth: it decodes the forwarded cookie, compares the signature with the one
+its single secret makes, and answers a session document for a live token and `null` for anything
+else. It accepts one base64 text of a signature, where Better Auth accepts every text of its bytes. The cache on its own is
 `test_negative_cache.py`.
 """
 
 from __future__ import annotations
 
 import base64
-import itertools
 import urllib.parse
-from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -44,14 +43,14 @@ from tests.transports import Reply, json_reply
 
 NULL = Reply(b"null")
 OTHER_TOKEN = "Kq3TnV8yRb5XwZ1cLd7Gf0HsJm2PaE9u"
-SPELLINGS = 40
 
 CONFIGURED: dict[str, dict[str, Any]] = {"with a secret": {"secret": SECRET}, "without": {}}
 both_ways = pytest.mark.parametrize("configured", CONFIGURED.values(), ids=list(CONFIGURED))
 
 
 class BetterAuthServer(RecordingTransport):
-    """`get-session` for the tokens in `live`, reading the forwarded cookie as Better Auth does."""
+    """`get-session` for the tokens in `live`: the forwarded cookie decoded, then compared whole with
+    the one text this server would have signed."""
 
     def __init__(self, *live: str) -> None:
         super().__init__(NULL)
@@ -68,28 +67,31 @@ class BetterAuthServer(RecordingTransport):
         return await super().get(url, headers=headers, max_bytes=max_bytes)
 
 
-def spellings(value: str, count: int = SPELLINGS) -> list[str]:
-    """`count` different cookie values that all decode to `value`: each percent-encodes another
-    set of its characters, the separator and the signature's included, in either case of hex. None
-    is `value` itself, so the first one asked about is not yet in the form it is remembered in."""
+def spellings(value: str, count: int | None = None) -> list[str]:
+    """Different cookie values that all decode to `value`, or the first `count` of them.
 
-    def every() -> Iterator[str]:
-        for size in range(1, len(value)):
-            for chosen in itertools.combinations(range(len(value) - 1, -1, -1), size):
-                for form in ("%{:02X}", "%{:02x}"):
-                    yield "".join(
-                        form.format(ord(c)) if i in chosen else c for i, c in enumerate(value)
-                    )
-
-    found: list[str] = []
-    for each in every():
-        if each not in found:
-            found.append(each)
-        if len(found) == count:
-            break
-    assert len(found) == count
-    assert {urllib.parse.unquote(each) for each in found} == {value}
-    return found
+    First come sets of characters percent-encoded together: all of them, the separator alone, every
+    other one, the whole token, one from each part. Then every single character of the value in its
+    turn. Each is in either case of hex. None is `value` itself, so the first one asked about is not
+    yet in the form it is remembered in.
+    """
+    dot, every = value.rindex("."), range(len(value))
+    together = [{*every}, {dot}, {*every[::2]}, {*every[:dot]}, {0, dot // 2, dot, len(value) - 1}]
+    found: dict[str, set[int]] = {}
+    for chosen in (*together, *({each} for each in every)):
+        for form in ("%{:02X}", "%{:02x}"):
+            spelled = "".join(
+                form.format(ord(c)) if i in chosen else c for i, c in enumerate(value)
+            )
+            found.setdefault(spelled, chosen)
+    kept = list(found)[:count]
+    assert count is None or len(kept) == count
+    assert value not in kept
+    assert {urllib.parse.unquote(each) for each in kept} == {value}
+    assert {*every[: dot + 1]} <= set[int]().union(*(found[each] for each in kept)), (
+        "a character of the token or the separator is never encoded"
+    )
+    return kept
 
 
 def built(upstream: RecordingTransport, backend: str, **kwargs: Any) -> tuple[Any, RemoteVerifier]:
@@ -128,15 +130,17 @@ def test_a_live_value_is_never_remembered_and_is_one_entry_once_it_has_ended(
     upstream = BetterAuthServer(TOKEN)
     browser, made = built(upstream, client_backend, **configured)
 
+    values = spellings(COOKIE_VALUE)
+
     with browser:
-        assert statuses(browser, spellings(COOKIE_VALUE)) == {200}
-        assert upstream.calls == SPELLINGS, "a live session is asked about every time"
+        assert statuses(browser, values) == {200}
+        assert upstream.calls == len(values), "a live session is asked about every time"
         assert made.remembered == 0
 
         upstream.live.clear()
-        assert statuses(browser, spellings(COOKIE_VALUE)) == {401}
+        assert statuses(browser, values) == {401}
 
-    assert upstream.calls == SPELLINGS + 1
+    assert upstream.calls == len(values) + 1
     assert made.remembered == 1
 
 
@@ -199,6 +203,21 @@ def test_without_a_secret_a_token_under_another_signature_is_asked_about(
     assert upstream.calls == 2
 
 
+def test_without_a_secret_another_token_under_the_same_signature_is_asked_about(
+    client_backend: str,
+) -> None:
+    """The token is in the entry too: a null about one says nothing about another."""
+    upstream = BetterAuthServer()
+    browser, made = built(upstream, client_backend)
+    signature = COOKIE_VALUE.rpartition(".")[2]
+
+    with browser:
+        assert statuses(browser, [COOKIE_VALUE, f"{OTHER_TOKEN}.{signature}"]) == {401}
+
+    assert upstream.calls == 2
+    assert made.remembered == 2
+
+
 # ---------------------------------------------------------------- what the keyring settles first
 
 
@@ -244,10 +263,11 @@ def test_a_signature_that_only_decodes_to_the_same_bytes_is_refused_with_no_call
 
 
 @pytest.mark.parametrize("requests", [1, 2], ids=["asked", "remembered"])
-def test_the_structural_step_is_the_only_decoding_without_a_secret(
+def test_the_verifier_calls_its_decoder_once_a_request_without_a_secret(
     requests: int, client_backend: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The entry is made from what the structural step already decoded: no second decoding."""
+    """Counts the calls to `unquoted_strictly` from `remote_verifier.py`, and no other decoding: the
+    entry is made from what the structural step got from that one call."""
     decoded: list[None] = []
     real = remote_verifier.unquoted_strictly
 
