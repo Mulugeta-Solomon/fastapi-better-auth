@@ -293,7 +293,7 @@ lines run them on the lockfile's versions.
 | `starlette` | `>=1.3.1` |
 | `pydantic` | `>=2.7` |
 | `pyjwt[crypto]` | `>=2.15.0` (a deeply nested token is a `DecodeError`; see SECURITY.md) |
-| `anyio` | `>=4.5` (`httpx2` 2.3.0 to 2.6.0 fail every request on asyncio below it) |
+| `anyio` | `>=4.15` (a free slot goes to the next request in line, and no more calls run at once than the limit) |
 | `exceptiongroup` (Python 3.10 only) | `>=1.2` |
 | `httpx` (extra `[httpx]`) | `>=0.27` |
 | `httpx2` (extra `[httpx2]`) | `>=2.3.0` (checks certificates against the operating system's store; see SECURITY.md) |
@@ -320,6 +320,20 @@ It moved from `>=4.1` to `>=4.5` with `httpx2`'s floor. `httpx2` 2.3.0 to 2.6.0 
 anyio 4.5.0 added, and do not require that release on a plain install, so with an older anyio every
 request on asyncio failed. Measured on `httpx2` 2.3.0, 2.4.0, 2.5.0 and 2.6.0 with anyio 4.4.0, and
 on 2.3.0 and 2.6.0 with 4.5.0. From 2.7.0 `httpx2` asks for a later anyio itself.
+
+It moved from `>=4.5` to `>=4.15` for the limiter `SyncStoreAdapter` and `RemoteVerifier` queue on.
+On asyncio, two things could go wrong in it:
+
+- In 4.9 and older, a waiting request whose deadline ended just as a slot came back took the wake-up
+  with it. The slot was free, nobody was told, and every later request queued behind the others
+  until its own deadline.
+- In 4.14.1 and older, a request that asked for a slot just as a waiting one was given it got the
+  same slot, so more calls than `max_concurrency` or `concurrency` could run: up to twice as many
+  when every slot came back in one turn of the event loop.
+
+Measured on 4.5.0, 4.10.0, 4.14.1 and 4.15.0. `tests/test_limiter_queue.py` holds both. The test
+group's `trio` floor moved from `>=0.27` to `>=0.32` with it, which anyio 4.15's own `trio` extra
+asks for: its pytest plugin fails on 0.27.
 
 `httpx2`'s floor moved from `>=2.0` to `>=2.3.0`, the first release that checks certificates
 through `truststore`, against the operating system's store. 2.2.0 uses the `certifi` bundle, and

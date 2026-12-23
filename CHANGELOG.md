@@ -10,7 +10,43 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
-Nothing yet.
+### Security
+
+- **After a short rush of requests, `SyncStoreAdapter` and `RemoteVerifier` could refuse every
+  request while no slot was in use.** This happened on asyncio with `anyio` 4.9 or older, which this
+  library accepted. A request waiting for a slot could reach its deadline just as a slot came back,
+  and the next in line was then never told that it was free. Every later request queued behind the
+  others and was refused at its own deadline, as if the store or the auth server were down. It
+  lasted as long as requests kept coming. In `RemoteVerifier` the deadline is `queue_timeout`, so it
+  could happen since 0.3.0. In `CookieVerifier` with `SyncStoreAdapter` it is `lookup_timeout`,
+  since 0.7.0; before that, only if your application cancelled requests itself. With `anyio` 4.14.1
+  or older, also since 0.3.0, more calls than `max_concurrency` or `concurrency` allows could run at
+  a time, up to twice as many when every slot came back at once. `anyio` 4.15 has neither fault, and
+  this library now requires it. If you cannot upgrade this library yet, install `anyio` 4.15 or later
+  beside the version you have.
+- **A record of one request could still lead to the session token or the user id of another, for a
+  moment, when a database driver raised the same exception object for both.** `SyncStoreAdapter`'s
+  worker thread and the caller waiting for it each kept a name for the lookup, parameters included,
+  while its error passed. An error reporter that reads the frame locals of a logged traceback could
+  find them there. Neither frame names the lookup any more. The answers and the refusals are
+  unchanged.
+
+### Changed
+
+- `anyio` 4.15 is now the oldest supported version. It was 4.5.
+
+### Fixed
+
+- **`SyncStoreAdapter` could lose one of its lookup slots for good when a request was cancelled.**
+  It could happen since 0.7.0, on asyncio with `anyio` older than 4.16, when `asyncio.timeout`,
+  `asyncio.wait_for` or an `asyncio.TaskGroup` cancelled a request just after its lookup had taken a
+  free slot. Through `CookieVerifier` the request was then refused as if the store had failed
+  (`AuthServiceUnavailable`, "session store lookup could not complete"). A direct call of the store
+  got a `RuntimeError` in place of its cancellation. The adapter ran one lookup fewer at a time
+  until it was built again. With every slot lost, each lookup waited until something cancelled it.
+  `CookieVerifier`'s own `lookup_timeout` did not cause it. The slot is now given back, and the
+  request gets its cancellation. More rarely, an error as a request took the answer of its finished
+  lookup, such as running out of memory, lost a slot too. That slot is now given back as well.
 
 ## [0.9.4] - 2026-12-23
 
