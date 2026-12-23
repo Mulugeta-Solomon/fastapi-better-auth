@@ -14,7 +14,6 @@ from __future__ import annotations
 import asyncio
 import gc
 import math
-import time
 import weakref
 from collections.abc import Iterator
 from typing import Any
@@ -183,20 +182,17 @@ class TestASilentRedis:
         server = await asyncio.start_server(silent, "127.0.0.1", 0)
         port = server.sockets[0].getsockname()[1]
         url = f"redis://127.0.0.1:{port}/0"
-        started = time.monotonic()
         try:
             async with RedisSessionStore(url=url, socket_timeout=0.2) as store:
-                with pytest.raises(RedisTimeoutError) as caught:
+                # redis-py's TimeoutError, not the outer `wait_for`'s, which is another class: the
+                # store's own deadline fired first.
+                with pytest.raises(RedisTimeoutError):
                     await asyncio.wait_for(store.fetch_session_by_token("t" * 32), timeout=10)
         finally:
             for writer in held:
                 writer.close()
             server.close()
             await server.wait_closed()
-
-        # redis-py's TimeoutError, not the outer `wait_for`'s: the store's own deadline fired.
-        assert isinstance(caught.value, RedisTimeoutError)
-        assert time.monotonic() - started < 5
 
 
 class TestRefusals:

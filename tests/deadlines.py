@@ -2,7 +2,8 @@
 
 The peer of `tests/cookies.py`: the deadline suite and the cancellation suite drive the same
 scripted store through the same verifier and count the same outage lines, and two copies of any
-of that would be two chances to stop agreeing.
+of that would be two chances to stop agreeing. `until`, a wait on a state, is also what the
+suites outside the lookup deadline order two tasks by.
 """
 
 from __future__ import annotations
@@ -56,6 +57,14 @@ CREDENTIAL = f"{COOKIE}={sign(CAPTURED_TOKEN)}"
 OUTAGE_HEAD = "session store lookup could not complete"
 OVERRUN_KIND = "LookupDeadlineExceeded"
 OVERRUN_REASON = "session store lookup did not answer within"
+
+
+async def until(condition: Callable[[], bool], *, within: float = GUARD) -> None:
+    """Wait for a state the test can see, a counter in a fake or a lock's queue, where there is
+    no event to wait on. The state is what lets the test go on; `within` only ever fires red."""
+    with anyio.fail_after(within):
+        while not condition():
+            await anyio.sleep(0.001)
 
 
 class ScriptedStore:
@@ -163,7 +172,12 @@ class DriverGate:
                 return self._changed.wait_for(lambda: self.entries >= count, GUARD)
 
         if not await anyio.to_thread.run_sync(reached):
-            pytest.fail(f"only {self.entries} of {count} calls reached the driver in {GUARD}s")
+            # Not `pytest.fail`: callers await this inside a task group, and its `Failed` leaves
+            # one as a `BaseExceptionGroup`, which ends anyio's asyncio test runner before the
+            # fixtures are torn down.
+            raise AssertionError(
+                f"only {self.entries} of {count} calls reached the driver in {GUARD}s"
+            )
 
 
 async def every_slot_returned(store: SyncStoreAdapter) -> None:
