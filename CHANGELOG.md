@@ -10,7 +10,26 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
-Nothing yet.
+### Security
+
+- **A record of one request could still lead to the session token or the user id of another, for a
+  moment, when a database driver raised the same exception object for both.** `SyncStoreAdapter`'s
+  worker thread and the caller waiting for it each kept a name for the lookup, parameters included,
+  while its error passed. An error reporter that reads the frame locals of a logged traceback could
+  find them there. Neither frame names the lookup any more. The answers and the refusals are
+  unchanged.
+
+### Fixed
+
+- **`SyncStoreAdapter` could lose one of its lookup slots for good when a request was cancelled.**
+  It could happen since 0.7.0, on asyncio with `anyio` older than 4.16, when `asyncio.timeout`,
+  `asyncio.wait_for` or an `asyncio.TaskGroup` cancelled a request just after its lookup had taken a
+  free slot. The request got a `RuntimeError` in place of its cancellation, and the adapter ran one
+  lookup fewer at a time until it was built again. With every slot lost, each lookup waited until
+  something cancelled it. `CookieVerifier`'s own `lookup_timeout` did not cause it. The slot is now
+  given back, with every `anyio` this library supports, and the request gets its cancellation. More
+  rarely, an error as a request took the answer of its finished lookup, such as running out of
+  memory, lost a slot too. That slot is now given back as well.
 
 ## [0.9.4] - 2026-12-23
 
@@ -27,12 +46,6 @@ Nothing yet.
   It gave nobody the user's session. A name is now trimmed of spaces and tabs only. Any other
   character makes it another cookie's name: that cookie is not read, and does not affect the real one
   beside it.
-- **A record of one request could still lead to the session token or the user id of another, for a
-  moment, when a database driver raised the same exception object for both.** `SyncStoreAdapter`'s
-  worker thread and the caller waiting for it each kept a name for the lookup, parameters included,
-  while its error passed. An error reporter that reads the frame locals of a logged traceback could
-  find them there. Neither frame names the lookup any more. The answers and the refusals are
-  unchanged.
 
 ### Changed
 
@@ -51,15 +64,6 @@ Nothing yet.
   The newest usually has the most time left, and one that nothing cancels still gets its turn,
   however many arrive after it. What is refused, and how often the auth server is asked after a
   failure, are unchanged.
-- **`SyncStoreAdapter` could lose one of its lookup slots for good when a request was cancelled.**
-  It could happen since 0.7.0, on asyncio with `anyio` older than 4.16, when `asyncio.timeout`,
-  `asyncio.wait_for` or an `asyncio.TaskGroup` cancelled a request just after its lookup had taken a
-  free slot. The request got a `RuntimeError` in place of its cancellation, and the adapter ran one
-  lookup fewer at a time until it was built again. With every slot lost, each lookup waited until
-  something cancelled it. `CookieVerifier`'s own `lookup_timeout` did not cause it. The slot is now
-  given back, with every `anyio` this library supports, and the request gets its cancellation. More
-  rarely, an error as a request took the answer of its finished lookup, such as running out of
-  memory, lost a slot too. That slot is now given back as well.
 
 ### Project
 
