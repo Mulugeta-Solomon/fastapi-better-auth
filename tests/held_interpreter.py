@@ -105,14 +105,14 @@ class Neighbour:
         """With `cue`, cue the thread and keep the interpreter until it has acted or
         `MEET_SECONDS` pass; without, run the same lines and return at once. Never blocks."""
         self._cued[0] = cue
-        deadline = time.monotonic() + (MEET_SECONDS if cue else 0.0)
-        while not self._acted[0] and time.monotonic() < deadline:
+        until = time.monotonic() + (MEET_SECONDS if cue else 0.0)
+        while not self._acted[0] and time.monotonic() < until:
             pass
 
     def wait_until_it_acted(self) -> None:
-        deadline = time.monotonic() + 30
+        until = time.monotonic() + 30
         while not self._acted[0]:
-            assert time.monotonic() < deadline, "the neighbour was cued and never acted"
+            assert time.monotonic() < until, "the neighbour was cued and never acted"
             time.sleep(0.001)
 
     def _run(self) -> None:
