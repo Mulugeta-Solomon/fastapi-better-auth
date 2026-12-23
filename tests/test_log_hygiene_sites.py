@@ -1,8 +1,8 @@
 """Every log line this library emits, driven, and the record it produced read for a credential.
 
 One scenario per `COVERED_BY` entry: the contained-verifier traceback, the two JWKS warnings, the
-four store-side lines, the cookie verifier's session-data warning, the 429 latch, the advisory
-bearer probe and the probe's transient-status line. Each asserts that its own template fired - so the manifest is a record of what ran,
+four store-side lines, the cookie verifier's session-data and statement-bound warnings, the 429
+latch, the advisory bearer probe and the probe's transient-status line. Each asserts that its own template fired - so the manifest is a record of what ran,
 not a declaration - and then that nothing a client chose, and no credential, reached the line.
 `test_the_manifest_names_tests_that_exist` pins that every name in the manifest resolves to a
 test in this file, which is where a new site's scenario must be written.
@@ -81,6 +81,7 @@ from tests.stores import (
     ShiftingStateError,
     build_schema,
     sync_engine,
+    sync_postgres_engine,
 )
 from tests.tokens import Clock, claims
 from tests.transports import ScriptedTransport, json_reply
@@ -435,6 +436,24 @@ async def test_the_suppressed_kinds_notice_carries_no_token(
 def test_the_caller_manifest_names_tests_that_exist(test_name: str) -> None:
     """The same rule as `COVERED_BY`'s, for the scenarios that drive each caller of a shared site."""
     assert callable(getattr(sys.modules[__name__], test_name, None))
+
+
+def test_a_statement_bound_warning_carries_no_url_and_no_secret(
+    records: list[logging.LogRecord],
+) -> None:
+    """The verifier's construction-time line: two numbers, and nothing of the engine or keyring."""
+    password = "pw-Hunter2-sekrit"
+    engine = sync_postgres_engine("psycopg", f"postgresql://bridge:{password}@db-host.invalid/app")
+
+    CookieVerifier(
+        secret=SharedSecret(LEAKY_SECRET),
+        store=SyncStoreAdapter(engine=engine, statement_timeout=10),
+        csrf=CsrfDisabled(reason="log-hygiene scenario, no request is verified"),
+    )
+
+    said = next(site for site in COVERED_BY if site.template.startswith("CookieVerifier: "))
+    assert_template_fired(records, said)
+    assert_no_leak(records, LEAKY_SECRET, password)
 
 
 def test_a_session_data_observation_logs_no_cookie_value(

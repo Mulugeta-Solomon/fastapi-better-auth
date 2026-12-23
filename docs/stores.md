@@ -274,6 +274,20 @@ engines as `SqlAlchemySessionStore`:
   setting held (see below).
 - The role needs no grant for it beyond `SELECT` on the two tables.
 
+**Both values can be read, so a test can hold the pair.** `store.statement_timeout` is the value
+applied, in seconds, or `None`, and `store.engine` is the engine you passed. Assigning to either
+name changes what it answers and nothing in the store. `verifier.lookup_timeout` is the other
+side:
+
+```text
+assert store.statement_timeout is not None and verifier.lookup_timeout is not None
+assert store.statement_timeout < verifier.lookup_timeout
+```
+
+A `CookieVerifier` built with a `SqlAlchemySessionStore` or a `SyncStoreAdapter` whose
+`statement_timeout` is not below its `lookup_timeout` logs one `WARNING` with both numbers, and
+starts as before.
+
 When the server ends a lookup, the store raises `AuthServiceUnavailable`, whatever the setting,
 and route code that calls the store gets it as raised. The bridge answers it with the uniform
 `401`, or the `503` under

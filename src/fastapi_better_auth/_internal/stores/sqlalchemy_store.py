@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
-from functools import partial
+from functools import cached_property, partial
 from typing import TYPE_CHECKING, Any
 
 from ..errors import ConfigurationError
@@ -16,7 +16,7 @@ from ..frameless import frameless
 from ..newest_first import NewestFirstLock
 from .outage import OutageLatch, report_once
 from .records import StoredSession, StoredUser
-from .statement_timeout import validated_statement_timeout
+from .statement_timeout import MILLISECONDS_PER_SECOND, validated_statement_timeout
 from .task_handoff import TaskHandoff
 
 if TYPE_CHECKING:
@@ -58,6 +58,9 @@ class CoreStore(ABC):
     about what a row means live here and are proven once for both.
     """
 
+    _timeout: int | None
+    """The bound as applied, in whole milliseconds; each flavour sets it."""
+
     def __init__(
         self,
         *,
@@ -78,6 +81,18 @@ class CoreStore(ABC):
         self._turn = NewestFirstLock()
         self._plan: Plan | None = None
         self._outage = OutageLatch()
+
+    # Not a `property`, here or for `engine`: a subclass that already assigns the name must
+    # still be built, and a `property` without a setter would refuse it.
+    @cached_property
+    def statement_timeout(self) -> float | None:
+        """Seconds after which the server ends a statement of this store, or `None` for no bound
+        of the store's own. It is the value applied: what was passed as `statement_timeout=`,
+        rounded up to whole milliseconds. Assigning to it changes nothing in the store."""
+        # Not `statement_bound`: before the constructor has run this must raise, not remember
+        # a `None`.
+        applied = self._timeout
+        return None if applied is None else applied / MILLISECONDS_PER_SECOND
 
     async def connect(self) -> None:
         """Read the live schema now, rather than on whichever request arrives first.
@@ -217,6 +232,20 @@ class CoreStore(ABC):
         """Run one statement and materialize its rows before the connection closes."""
 
 
+def statement_bound(store: object) -> float | None:
+    """The bound in seconds that one of this library's SQL stores applies, or `None`.
+
+    Asks the type, then reads `vars(store)`, so no `statement_timeout` or `_timeout` of anybody
+    else's runs: a store of somebody else's may mean milliseconds by the name, and a subclass may
+    override either. `vars` itself asks the object for its `__dict__`, which a subclass can make
+    raise, so the caller guards this call.
+    """
+    if not issubclass(type(store), CoreStore):
+        return None
+    applied = vars(store).get("_timeout")
+    return applied / MILLISECONDS_PER_SECOND if type(applied) is int else None
+
+
 class SqlAlchemySessionStore(CoreStore):
     """Better Auth's `session` and `user` tables, read through an async SQLAlchemy engine.
 
@@ -346,7 +375,7 @@ class SqlAlchemySessionStore(CoreStore):
             only: a transaction-local `statement_timeout`, rounded up to whole milliseconds, set
             before any read in every transaction the store opens - each lookup and the schema
             read, where a probe is set just before it. Keep it below `CookieVerifier`'s
-            `lookup_timeout`.
+            `lookup_timeout`: a verifier built with a bound that is not logs a `WARNING`.
 
     Raises:
         ConfigurationError: If `sqlalchemy` is not installed, if `engine` is not an
@@ -383,6 +412,12 @@ class SqlAlchemySessionStore(CoreStore):
             self._engine, validated_statement_timeout(statement_timeout)
         )
         self._handoff = TaskHandoff()
+
+    @cached_property
+    def engine(self) -> AsyncEngine:
+        """The engine this store was given, the same object. Assigning to it changes nothing in
+        the store."""
+        return self._engine
 
     async def _columns(self) -> Discovered:
         return await self._handoff.run(self._inspected)

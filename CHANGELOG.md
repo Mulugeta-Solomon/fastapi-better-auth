@@ -41,9 +41,26 @@ notes". The full release notes for each version are on the
   nobody a session. The answer is now kept for the decoded value, and looked up again once a request
   has its slot.
 
+### Added
+
+- **`SqlAlchemySessionStore` and `SyncStoreAdapter` publish `engine` and `statement_timeout`.**
+  `statement_timeout` is the value applied, in seconds, or `None`. Assigning to either name
+  changes nothing in the store. A subclass that assigns one, or defines it as a property or a
+  class attribute, keeps its own value.
+- **A `WARNING` when a `CookieVerifier` is built with one of these stores whose
+  `statement_timeout` is not below its `lookup_timeout`.** There the request deadline can refuse
+  a slow lookup before the server ends its statement. It is a warning only: the application starts
+  as before.
+
 ### Changed
 
 - `anyio` 4.15 is now the oldest supported version. It was 4.5.
+- **With `unavailable_status=503`, the exception is now named `AuthServiceUnavailable`.** Its class
+  was named `AuthServiceUnavailable503` from 0.8.0, the first version with the option, so
+  `type(exc).__name__`, a traceback and `repr` read differently once the option was on. A search or
+  an alert written for `AuthServiceUnavailable503` must drop the `503`. `exc.response_status` tells
+  the two apart. The class itself can no longer be pickled by name; an instance pickles and copies
+  as before.
 
 ### Fixed
 

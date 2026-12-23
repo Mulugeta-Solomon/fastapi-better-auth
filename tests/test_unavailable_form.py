@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import gc
 import pickle
+import traceback
 from collections.abc import Callable, Mapping
 from typing import ClassVar
 
@@ -102,10 +103,33 @@ def test_the_401_form_is_untouched() -> None:
     assert type(pickle.loads(pickle.dumps(error))) is AuthServiceUnavailable
 
 
+def test_the_503_form_is_named_as_the_class_it_is_a_form_of() -> None:
+    """A log line and a saved search read the same with and without the opt-in (#205)."""
+    form, public = type(answer()), AuthServiceUnavailable
+
+    assert form is not public
+    assert (form.__name__, form.__qualname__, form.__module__) == (
+        public.__name__,
+        public.__qualname__,
+        public.__module__,
+    )
+
+
+def test_the_last_line_of_a_traceback_names_the_same_class_in_both_forms() -> None:
+    """What differs after the name is `str()`: the status and the detail, never the reason."""
+    default, opted = (
+        traceback.format_exception(error)[-1].partition(": ")
+        for error in (AuthServiceUnavailable(reason=REASON), answer())
+    )
+
+    assert opted[0] == default[0]
+    assert (default[2], opted[2]) == ("401: Not authenticated\n", "503: Service unavailable\n")
+
+
 def test_repr_carries_the_reason_and_the_retry_after_and_str_carries_neither() -> None:
     error = answer()
 
-    assert repr(error) == f"AuthServiceUnavailable503(reason={REASON!r}, retry_after={RETRY_AFTER})"
+    assert repr(error) == f"AuthServiceUnavailable(reason={REASON!r}, retry_after={RETRY_AFTER})"
     assert REASON not in str(error)
 
 
