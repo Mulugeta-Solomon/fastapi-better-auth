@@ -111,12 +111,13 @@ calls a store or a verifier itself: that code gets the exception as raised, the 
 not cover `startup()` either, which answers no client.
 
 **What your handler sees.** The exception is still an `AuthServiceUnavailable`, with the same
-`.reason`. It is not your application's own subclass of it, if a store or verifier raised one. Its
+`.reason`, and it goes by that class name: `type(exc).__name__` and a traceback say
+`AuthServiceUnavailable`. So what the library itself raises is logged under one name with and
+without the option. A subclass of your own, raised by a store or verifier, is replaced: without
+the option it is logged under its own name, and with it as `AuthServiceUnavailable`. The
 `status_code`, `headers` and the three `response_*` constants all say `503`, so the envelope below
-needs no new branch. The class name in a log is the same too, so `type(exc).__name__` and a
-traceback say `AuthServiceUnavailable` with and without the option, and `exc.response_status` is
-what tells the two apart. A `503` without freshness information is not stored by default, so no
-`Cache-Control` header is added.
+needs no new branch, and `exc.response_status` is what tells the `503` from the `401`. A `503`
+without freshness information is not stored by default, so no `Cache-Control` header is added.
 
 **What it costs.**
 

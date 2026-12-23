@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from functools import partial
+from functools import cached_property, partial
 from typing import TYPE_CHECKING, Any
 
 import anyio
@@ -144,9 +144,10 @@ class SyncStoreAdapter(CoreStore):
         )
         self._limiter: anyio.CapacityLimiter | None = None
 
-    @property
+    @cached_property
     def engine(self) -> Engine:
-        """The engine this adapter was given, the same object. Read-only."""
+        """The engine this adapter was given, the same object. Assigning to it changes nothing in
+        the adapter."""
         return self._engine
 
     async def _columns(self) -> Discovered:

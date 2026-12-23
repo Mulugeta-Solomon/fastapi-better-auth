@@ -603,14 +603,15 @@ def _session(
 def _warn_of_a_late_bound(store: object, lookup_timeout: float | None) -> None:
     """Say once that a SQL store's statement bound is not below the lookup deadline.
 
-    A warning and never a reason not to start, so a log filter of the application's that raises
-    is not allowed to make it one.
+    A warning and never a reason not to start: neither a store that will not be read nor a log
+    filter of the application's that raises is allowed to make it one.
     """
-    bound = statement_bound(store)
-    if bound is None or lookup_timeout is None or bound < lookup_timeout:
+    if lookup_timeout is None:
         return
     with contextlib.suppress(Exception):
-        bound_not_below_deadline(bound, lookup_timeout)
+        bound = statement_bound(store)
+        if bound is not None and bound >= lookup_timeout:
+            bound_not_below_deadline(bound, lookup_timeout)
 
 
 def _validated_keyring(
