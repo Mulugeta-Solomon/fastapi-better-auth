@@ -27,10 +27,10 @@ Every method is synchronous and holds no `await`, so under a single-threaded eve
 preemption point to protect and no `anyio.Lock` (a lock with no await inside it is decoration).
 Request coalescing is deliberately not done: the `CapacityLimiter` bounds concurrency, this bounds
 repetition, and a waiter map whose failure mode delivers one caller's exception to another is worse
-than the calls it would save. The verifier asks again once a request has its slot, so of
-the copies of one dead cookie that arrive together, only those in a slot before the first null is in
-make a call. `JwksClient` is deliberately not refactored onto this: its negative cache is entangled
-with a refetch-window rule this has no analogue for.
+than the calls it would save. The verifier asks again once a request has its slot, so of the copies
+of one dead cookie that arrive together, only those in a slot before the first null is in make a
+call. `JwksClient` is deliberately not refactored onto this: its negative cache is entangled with a
+refetch-window rule this has no analogue for.
 """
 
 from __future__ import annotations

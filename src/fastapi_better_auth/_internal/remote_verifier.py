@@ -25,13 +25,14 @@ upstream said we exhausted. Both are asked before the wait for a slot and again 
 was learned meanwhile counts: of the requests that arrive together with one dead cookie, only those
 in a slot before the first null is in make a call. **`_ready()`** runs the boot probe once and fails
 closed until it passes - it sits after CSRF and every zero-outbound gate because the probe is itself
-outbound. The **limiter** bounds how much of this process one stalled auth service can occupy. The outbound
-request is built once at construction and never from anything on an incoming request (D-010): the
-URI is `self._uri`, and the headers are a closed set of exactly `cookie` and `accept` - never the
-inbound `Authorization`, `Host`, `Origin`, `X-Forwarded-*` or any other header. The header dict
-holds a live credential and is scrubbed in `finally` (D-094), and every transport failure is raised
-OUTSIDE the `except` with `from None`, because the underlying exception's `.request` carries the
-forwarded cookie.
+outbound. The **limiter** bounds how much of this process one stalled auth service can occupy.
+
+The outbound request is built once at construction and never from anything on an incoming request
+(D-010): the URI is `self._uri`, and the headers are a closed set of exactly `cookie` and `accept` -
+never the inbound `Authorization`, `Host`, `Origin`, `X-Forwarded-*` or any other header. The
+header dict holds a live credential and is scrubbed in `finally` (D-094), and every transport failure
+is raised OUTSIDE the `except` with `from None`, because the underlying exception's `.request`
+carries the forwarded cookie.
 
 Internal module, public class: `RemoteVerifier` is exported from the package root (WP15), and
 `prepare()` makes it a `PreparedVerifier` an operator wires into startup.
@@ -206,8 +207,8 @@ class RemoteVerifier:
             the acquire only; the whole exchange is bounded by `queue_timeout` plus the transport's
             own deadline.
         negative_ttl: Seconds a `200 + null` verdict is remembered so that repeating a forged
-            cookie does not cost an upstream call per request, 30.0 by default. Of copies
-            that arrive together, only those in a slot before the first null is in make a call.
+            cookie does not cost an upstream call per request, 30.0 by default. Of copies that
+            arrive together, only those in a slot before the first null is in make a call.
             `0.0` disables the cache - safe, never a bypass.
         max_remembered: The most forged-cookie verdicts held at once, 1024 by default.
         max_bytes: The largest get-session body this verifier will read, 64 KiB by default.
