@@ -23,6 +23,14 @@ notes". The full release notes for each version are on the
   nobody a session. The answer is now kept for the decoded value, and looked up again once a request
   has its slot.
 
+### Fixed
+
+- **A cookie value with a badly formed percent-escape, such as `%z`, is now read as Better Auth reads
+  it.** Better Auth decodes a value whole or not at all. `CookieVerifier` and `RemoteVerifier`
+  decoded its good escapes and left the bad one. Such a value is now read as it arrived. The tokens
+  Better Auth makes hold only letters and digits, so this concerns only an application that makes its
+  own.
+
 ## [0.9.4] - 2026-12-23
 
 ### Security
