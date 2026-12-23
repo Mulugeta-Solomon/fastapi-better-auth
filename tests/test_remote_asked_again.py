@@ -31,6 +31,7 @@ from tests.remote_fixtures import (
     COOKIE_VALUE,
     SECRET_VALUE,
     TOKEN,
+    run,
     sign,
     verifier,
     with_cookie,
@@ -139,6 +140,29 @@ async def test_a_live_cookie_that_waited_among_dead_ones_is_asked_about(
     assert sorted(set(answers)) == sorted({(DEAD, 401), (COOKIE_VALUE, 200)})
     assert upstream.calls == 3
     assert queue(made) == (0, 0)
+
+
+@pytest.mark.anyio
+@both_ways
+async def test_a_remembered_cookie_is_refused_while_every_slot_is_taken(
+    configured: dict[str, Any],
+) -> None:
+    """The question before the wait: an answer that is already known needs no slot."""
+    upstream = HeldServer(TOKEN)
+    upstream.held.set()
+    made = verifier(upstream, concurrency=1, queue_timeout=LONG, **configured)
+    await refused(made, with_cookie(DEAD))
+    upstream.held = anyio.Event()
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(run, made, with_cookie(COOKIE_VALUE))
+        await until(lambda: upstream.calls == 2, within=LONG)
+        with anyio.fail_after(LONG / 2):
+            await refused(made, with_cookie(DEAD))
+        assert queue(made) == (1, 0)
+        upstream.held.set()
+
+    assert upstream.calls == 2
 
 
 # ---------------------------------------------------------------- the 429
