@@ -67,10 +67,11 @@ class BetterAuthServer(RecordingTransport):
 
 def spellings(value: str, count: int = SPELLINGS) -> list[str]:
     """`count` different cookie values that all decode to `value`: each percent-encodes another
-    set of its characters, the separator and the signature's included, in either case of hex."""
+    set of its characters, the separator and the signature's included, in either case of hex. None
+    is `value` itself, so the first one asked about is not yet in the form it is remembered in."""
 
     def every() -> Iterator[str]:
-        for size in range(len(value)):
+        for size in range(1, len(value)):
             for chosen in itertools.combinations(range(len(value) - 1, -1, -1), size):
                 for form in ("%{:02X}", "%{:02x}"):
                     yield "".join(
@@ -111,7 +112,7 @@ def test_every_encoding_of_one_dead_value_costs_one_call(
     browser, made = built(upstream, client_backend, **configured)
 
     with browser:
-        assert statuses(browser, spellings(COOKIE_VALUE)) == {401}
+        assert statuses(browser, [*spellings(COOKIE_VALUE), COOKIE_VALUE]) == {401}
 
     assert upstream.calls == 1
     assert made.remembered == 1
