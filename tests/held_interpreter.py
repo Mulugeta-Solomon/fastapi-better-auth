@@ -63,8 +63,10 @@ def interpreter_held() -> Generator[None]:
 
     The block must not block or suspend. Start `tracemalloc` inside it: where it was off, no other
     thread then owns a traced block, so even a free made without the interpreter moves no count.
-    From CPython 3.15 a raw allocation made without the interpreter is traced, and nothing here
-    stops that one.
+    Two things it does not stop. From CPython 3.15 a raw allocation made without the interpreter is
+    traced. And from 3.12, while any thread has a trace function, every thread runs with the events
+    on, and an event can build an integer in the call being measured: coverage gives one to each
+    thread a test starts, so there a traced thread that is only waiting can still be in a reading.
     """
     interval = sys.getswitchinterval()
     collecting = gc.isenabled()
@@ -85,7 +87,8 @@ def interpreter_held() -> Generator[None]:
 class Neighbour:
     """A thread that gives the interpreter up and asks for it again, over and over, so it is
     waiting whenever another thread holds it. Cued, it runs `act` once, the first time it is
-    handed the interpreter. Nothing in its loop or in `meet` keeps an allocation."""
+    handed the interpreter. Nothing in its loop or in `meet` keeps an allocation. It runs without
+    the trace function coverage gives a new thread (see `interpreter_held`)."""
 
     def __init__(self, act: Callable[[], object]) -> None:
         self._act = act
@@ -116,6 +119,7 @@ class Neighbour:
             time.sleep(0.001)
 
     def _run(self) -> None:
+        sys.settrace(None)
         while not self._stopped[0]:
             if self._cued[0]:
                 self._cued[0] = False
