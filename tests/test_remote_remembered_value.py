@@ -57,11 +57,14 @@ class BetterAuthServer(RecordingTransport):
         super().__init__(NULL)
         self.live = set(live)
 
+    def reading(self, cookie: str) -> Reply:
+        value = urllib.parse.unquote(cookie.partition("=")[2])
+        token, _, _ = value.rpartition(".")
+        known = token in self.live and value == sign(token)
+        return json_reply(document(token=token)) if known else NULL
+
     async def get(self, url: str, *, headers: Any = None, max_bytes: int) -> Any:
-        value = headers["cookie"].partition("=")[2]
-        token, _, _ = urllib.parse.unquote(value).rpartition(".")
-        known = token in self.live and urllib.parse.unquote(value) == sign(token)
-        self.answers = [json_reply(document(token=token)) if known else NULL]
+        self.answers = [self.reading(headers["cookie"])]
         return await super().get(url, headers=headers, max_bytes=max_bytes)
 
 
