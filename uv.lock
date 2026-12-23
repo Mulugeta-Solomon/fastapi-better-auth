@@ -687,7 +687,7 @@ wheels = [
 
 [[package]]
 name = "fastapi-better-auth-bridge"
-version = "0.9.3"
+version = "0.9.4"
 source = { editable = "." }
 dependencies = [
     { name = "anyio" },
