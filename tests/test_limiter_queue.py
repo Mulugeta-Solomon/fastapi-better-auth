@@ -8,7 +8,7 @@ own, so they run on asyncio alone.
 * Up to 4.9, a waiter whose deadline ended in the loop turn a slot came back took the wake-up with
   it. The slot was free, nobody was told, and everybody who came later queued behind the others.
 * Up to 4.14.1, a waiter that had been woken was not counted until it ran, so a caller that asked
-  in between got the same slot: one call more than the limit.
+  in between got the same slot: one call too many for every slot that came back.
 
 Every row uses one slot, and no timer decides one: what happens in one loop turn is put in asyncio's
 queue in one step of the test, and the queue is run in order.

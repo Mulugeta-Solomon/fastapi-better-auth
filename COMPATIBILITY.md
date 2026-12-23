@@ -328,7 +328,8 @@ On asyncio, two things could go wrong in it:
   with it. The slot was free, nobody was told, and every later request queued behind the others
   until its own deadline.
 - In 4.14.1 and older, a request that asked for a slot just as a waiting one was given it got the
-  same slot, so one call more than `max_concurrency` or `concurrency` could run.
+  same slot, so more calls than `max_concurrency` or `concurrency` could run: up to twice as many
+  when every slot came back in one turn of the event loop.
 
 Measured on 4.5.0, 4.10.0, 4.14.1 and 4.15.0. `tests/test_limiter_queue.py` holds both. The test
 group's `trio` floor moved from `>=0.27` to `>=0.32` with it, which anyio 4.15's own `trio` extra

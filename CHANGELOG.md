@@ -20,9 +20,10 @@ notes". The full release notes for each version are on the
   lasted as long as requests kept coming. In `RemoteVerifier` the deadline is `queue_timeout`, so it
   could happen since 0.3.0. In `CookieVerifier` with `SyncStoreAdapter` it is `lookup_timeout`,
   since 0.7.0; before that, only if your application cancelled requests itself. With `anyio` 4.14.1
-  or older, also since 0.3.0, one more call than `max_concurrency` or `concurrency` allows could run
-  at a time. `anyio` 4.15 has neither fault, and this library now requires it. If you cannot upgrade
-  this library yet, install `anyio` 4.15 or later beside the version you have.
+  or older, also since 0.3.0, more calls than `max_concurrency` or `concurrency` allows could run at
+  a time, up to twice as many when every slot came back at once. `anyio` 4.15 has neither fault, and
+  this library now requires it. If you cannot upgrade this library yet, install `anyio` 4.15 or later
+  beside the version you have.
 - **A record of one request could still lead to the session token or the user id of another, for a
   moment, when a database driver raised the same exception object for both.** `SyncStoreAdapter`'s
   worker thread and the caller waiting for it each kept a name for the lookup, parameters included,
