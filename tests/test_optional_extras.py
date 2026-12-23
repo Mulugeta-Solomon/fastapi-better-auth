@@ -26,13 +26,18 @@ BLOCKED = {"sqlalchemy", "redis", "greenlet", "aiosqlite", "asyncpg"}
 
 
 class Blocked:
+    def __init__(self):
+        self.asked = []
+
     def find_spec(self, name, path=None, target=None):
         if name.split(".")[0] in BLOCKED:
+            self.asked.append(name)
             raise ImportError(f"blocked for this probe: {name}")
         return None
 
 
-sys.meta_path.insert(0, Blocked())
+finder = Blocked()
+sys.meta_path.insert(0, finder)
 
 import fastapi_better_auth as package
 
@@ -65,13 +70,15 @@ class PlainStore:
         return None
 
 
-# A verifier looks at its store's type when it is built: that must import neither library.
+# A verifier looks at its store's type when it is built: that must not even ask for either
+# library. An import inside a `try` would be refused here and pass unseen.
+asked_before = len(finder.asked)
 package.CookieVerifier(
     secret=package.SharedSecret(secrets.token_urlsafe(48)),
     store=PlainStore(),
     csrf=package.CsrfDisabled(reason="import probe, no request is verified"),
 )
-assert not [name for name in sys.modules if name.split(".")[0] in BLOCKED], "building imported one"
+assert finder.asked[asked_before:] == [], f"building asked for {finder.asked[asked_before:]}"
 
 refused(lambda: package.SqlAlchemySessionStore(engine=object()), "sqlalchemy")
 refused(lambda: package.SyncStoreAdapter(engine=object()), "sqlalchemy")
