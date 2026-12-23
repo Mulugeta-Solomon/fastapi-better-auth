@@ -78,17 +78,23 @@ def fails_once(patch: pytest.MonkeyPatch, name: str, error: BaseException) -> No
 
 
 def limiter_fails_once(
-    limiter: anyio.CapacityLimiter, patch: pytest.MonkeyPatch, error: BaseException
+    limiter: anyio.CapacityLimiter,
+    patch: pytest.MonkeyPatch,
+    error: BaseException,
+    *,
+    taken: bool,
 ) -> None:
-    """The first token given back to `limiter` is refused with `error`, and stays taken."""
+    """The first release raises `error`: before the token is back (`taken`), or just after."""
     owner = type(limiter)
     original = owner.release_on_behalf_of
     left = [error]
 
     def release_on_behalf_of(self: anyio.CapacityLimiter, borrower: object) -> None:
-        if self is limiter and left:
+        fails = self is limiter and bool(left)
+        if not (fails and taken):
+            original(self, borrower)
+        if fails:
             raise left.pop()
-        original(self, borrower)
 
     patch.setattr(owner, "release_on_behalf_of", release_on_behalf_of)
 
@@ -110,7 +116,7 @@ async def serves_again(store: SyncStoreAdapter) -> bool:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", [Planted, MemoryError, RecursionError])
-@pytest.mark.parametrize("name", ["answer", "_release", "the limiter"])
+@pytest.mark.parametrize("name", ["answer", "_release", "the limiter", "the limiter, after"])
 async def test_the_token_is_back_when_the_caller_s_side_fails_once(
     store: SyncStoreAdapter,
     monkeypatch: pytest.MonkeyPatch,
@@ -121,8 +127,8 @@ async def test_the_token_is_back_when_the_caller_s_side_fails_once(
     limiter = limiter_of(store)
     releases = given_back(limiter, monkeypatch)
     error = kind()
-    if name == "the limiter":
-        limiter_fails_once(limiter, monkeypatch, error)
+    if name.startswith("the limiter"):
+        limiter_fails_once(limiter, monkeypatch, error, taken=name == "the limiter")
     else:
         fails_once(monkeypatch, name, error)
 
@@ -232,6 +238,29 @@ async def test_a_runner_that_returns_while_the_call_runs_leaves_the_token_with_t
     assert (while_it_ran, len(releases)) == (1, 1)
 
 
+class Untaken:
+    """A lock nobody may take."""
+
+    def __enter__(self) -> None:
+        raise AssertionError("the caller took the slot's lock to take its answer")
+
+    def __exit__(self, *exc_info: object) -> None:
+        raise AssertionError("never entered")
+
+
+@pytest.mark.anyio
+async def test_the_answer_is_taken_without_the_lock() -> None:
+    """An error there is followed by `settle`, on the event loop, which waits for the lock."""
+    limiter = anyio.CapacityLimiter(1)
+    slot = SLOT(limiter, lambda _callback: None)
+    await limiter.acquire_on_behalf_of(slot)
+    slot.hold(lambda: "the answer")
+    slot.start()
+    slot._lock = Untaken()  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
+
+    assert (slot.answer(), limiter.borrowed_tokens) == ("the answer", 0)
+
+
 @pytest.mark.anyio
 async def test_a_slot_started_again_runs_nothing_and_keeps_its_answer() -> None:
     """Its call was taken out when it ran, so a second start is refused as a withdrawn one is."""
@@ -338,6 +367,9 @@ async def test_the_caller_s_frame_has_no_name_for_the_call_once_the_slot_holds_i
                     group.cancel_scope.cancel()
     finally:
         call.released.set()
+    with anyio.fail_after(GUARD):
+        while limiter.borrowed_tokens:
+            await anyio.sleep(0.001)
 
     assert found
     assert [each for each in found.values() if each] == []

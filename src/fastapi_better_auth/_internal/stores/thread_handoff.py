@@ -11,8 +11,8 @@ So the slot is taken here, on the event loop and cancellably, and given back by 
 - by the caller, if the thread never started or has already finished;
 - by the thread itself, from its own `finally`, if the caller left first.
 
-A caller whose call has ended gives it back as it takes the answer, and settles if that fails: the
-slot remembers that its token is back (`_release`), so doing both gives it back once.
+A caller whose call has ended gives it back as it takes the answer, and settles if that fails. The
+limiter is asked whether the token is still taken (`_release`), so doing both gives it back once.
 
 The thread cannot touch an anyio limiter directly, because that belongs to the loop. It posts the
 release to the loop without blocking (`call_soon_threadsafe` on asyncio, `run_sync_soon` on trio).
@@ -131,7 +131,7 @@ class _Slot:
     __slots__ = ("_calls", "_limiter", "_lock", "_outcome", "_post", "_state")
 
     def __init__(self, limiter: anyio.CapacityLimiter, post: Post) -> None:
-        self._limiter: anyio.CapacityLimiter | None = limiter
+        self._limiter = limiter
         self._post = post
         self._lock = threading.Lock()
         self._state = _State.PENDING
@@ -181,9 +181,11 @@ class _Slot:
 
     def answer(self) -> Any:
         """The caller's side once the thread runner has returned: take the outcome out, give
-        the slot back, and return the call's value or raise its error, as the call did."""
-        with self._lock:
-            outcome, self._outcome = self._outcome, None
+        the slot back, and return the call's value or raise its error, as the call did.
+
+        No lock: the thread is done with the slot. An error here is followed by `settle`, which
+        would wait on the event loop for a lock that error had left taken."""
+        outcome, self._outcome = self._outcome, None
         if outcome is None:
             # The runner came back without the thread having kept an outcome: never an answer
             # of nothing, which is `_Returned(None)`. The caller settles, as for any error here.
@@ -222,8 +224,7 @@ class _Slot:
             return
 
     def _release(self) -> None:
-        """Give the token back, on the loop, and forget the limiter: done again, this does nothing.
-        Forgotten last, so an attempt that failed can be made again."""
-        if self._limiter is not None:
+        """Give the token back, on the loop, unless the limiter says it is back already: a second
+        release raises, in the caller or, posted to a trio loop, in the whole run."""
+        if self in self._limiter.statistics().borrowers:
             self._limiter.release_on_behalf_of(self)
-            self._limiter = None
