@@ -25,6 +25,7 @@ from fastapi_better_auth._internal.negative_cache import (
     NEGATIVE_TTL,
     NegativeCache,
 )
+from tests.refusal_frames import holding
 
 
 class Clock:
@@ -150,6 +151,34 @@ def test_an_entry_is_a_digest_and_the_time_it_was_made(verified: bool) -> None:
     assert isinstance(key, bytes)
     assert len(key) == hashlib.sha256().digest_size
     assert b"token" not in key
+
+
+@pytest.mark.parametrize("verified", [True, False], ids=["a token", "a decoded value"])
+@pytest.mark.parametrize("method", ["holds", "remember"])
+def test_a_clock_that_raises_leaves_the_subject_in_no_frame(method: str, verified: bool) -> None:
+    """On a direct call, before the dispatcher that empties this library's frames has seen it."""
+
+    broken = False
+
+    def clock() -> float:
+        if broken:
+            raise RuntimeError("the clock broke")
+        return 0.0
+
+    subject = "planted-token.planted-signature"
+    c = NegativeCache(ttl=NEGATIVE_TTL, max_remembered=8, clock=clock)
+    c.remember(subject, verified=verified)
+    broken = True
+
+    raised: RuntimeError | None = None
+    try:
+        getattr(c, method)(subject, verified=verified)
+    except RuntimeError as exc:
+        raised = exc
+
+    assert raised is not None
+    named = [each for each in holding(raised, subject) if each.startswith("negative_cache.py")]
+    assert named == []
 
 
 # ---------------------------------------------------------------- structural pins

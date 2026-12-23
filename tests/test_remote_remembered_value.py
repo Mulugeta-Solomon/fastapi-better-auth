@@ -235,6 +235,24 @@ def test_a_signature_that_only_decodes_to_the_same_bytes_is_refused_with_no_call
     assert made.remembered == 0
 
 
+@pytest.mark.parametrize(
+    ("configured", "subject", "verified"),
+    [({"secret": SECRET}, TOKEN, True), ({}, COOKIE_VALUE, False)],
+    ids=["with a secret", "without"],
+)
+def test_the_entry_is_of_the_kind_the_keyring_makes_it(
+    configured: dict[str, Any], subject: str, verified: bool, client_backend: str
+) -> None:
+    browser, made = built(BetterAuthServer(), client_backend, **configured)
+
+    with browser:
+        assert statuses(browser, spellings(COOKIE_VALUE, 2)) == {401}
+
+    entries = made._cache  # pyright: ignore[reportPrivateUsage]
+    assert entries.holds(subject, verified=verified)
+    assert not entries.holds(subject, verified=not verified)
+
+
 # ---------------------------------------------------------------- the work it takes
 
 
