@@ -44,6 +44,7 @@ from fastapi_better_auth._internal.httpx_transports import (
 from fastapi_better_auth._internal.transport import TransportFailure
 from tests.conftest import ANYIO_BACKENDS
 from tests.deadlines import GUARD, LONG, LeapingClock
+from tests.held_interpreter import Neighbour, allocating_beside
 from tests.scripted_server import (
     encoded,
     hangup,
@@ -331,15 +332,47 @@ async def test_capped_holds_the_buffer_to_the_cap_even_on_one_giant_chunk() -> N
     blows the bound before the check lands. Slicing each chunk to `cap - len + 1` keeps the
     buffer at cap+1 whatever the chunk size. The giant chunk is allocated OUTSIDE the traced
     region, so what tracemalloc sees is `_capped`'s own buffer, not the source."""
+    peak = await _peak_while_capping(_OneChunk(GIANT_CHUNK))
+
+    assert peak < len(GIANT_CHUNK) // 8, f"buffer grew to {peak} bytes — the chunk was not sliced"
+
+
+async def _peak_while_capping(response: _OneChunk) -> int:
+    """The traced peak while `_capped` refused `response`. It never suspends on such a one."""
     tracemalloc.start()
     try:
         with pytest.raises(ResponseTooLarge):
-            await _capped(_OneChunk(GIANT_CHUNK), CAP)
+            await _capped(response, CAP)
         _current, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
+    return peak
 
-    assert peak < len(GIANT_CHUNK) // 8, f"buffer grew to {peak} bytes — the chunk was not sliced"
+
+class _CueingChunk(_OneChunk):
+    """A `_OneChunk` that keeps the interpreter until a neighbour has had its chance."""
+
+    def __init__(self, chunk: bytes, neighbour: Neighbour) -> None:
+        super().__init__(chunk)
+        self._neighbour = neighbour
+
+    def aiter_raw(self) -> AsyncIterator[bytes]:
+        async def _one() -> AsyncIterator[bytes]:
+            self._neighbour.meet(cue=True)
+            yield self._chunk
+
+        return _one()
+
+
+@pytest.mark.anyio
+async def test_the_capped_buffer_s_reading_leaves_out_an_allocating_thread() -> None:
+    held: list[bytearray] = []
+
+    with allocating_beside(lambda: held.append(bytearray(len(GIANT_CHUNK) // 4))) as neighbour:
+        peak = await _peak_while_capping(_CueingChunk(GIANT_CHUNK, neighbour))
+        neighbour.wait_until_it_acted()
+
+    assert peak < len(GIANT_CHUNK) // 8, f"the reading is {peak} bytes; the thread's are in it"
 
 
 @pytest.mark.anyio

@@ -41,6 +41,7 @@ from exceptiongroup import ExceptionGroup
 import fastapi_better_auth._internal.frameless as helper_module
 from fastapi_better_auth._internal.containment import GROUP_TYPES
 from fastapi_better_auth._internal.frameless import frameless
+from tests.held_interpreter import Neighbour, allocating_beside
 from tests.memory_sites import (
     DROPPING_KINDS,
     REFUSING_KINDS,
@@ -922,6 +923,104 @@ def test_the_second_instrument_sees_a_kept_allocation() -> None:
 @pytest.mark.parametrize("shape", list(ALL_SHAPES))
 def test_frameless_keeps_nothing(shape: str) -> None:
     assert kept_by(frameless, ALL_SHAPES[shape]()) == 0
+
+
+# ---------------------------------------------------------------- beside another thread
+
+BLOCK = 1 << 20
+"""What the neighbour allocates: far more than any call here builds."""
+
+
+def holds_a_block() -> None:
+    KEPT.append(bytearray(BLOCK))
+
+
+def drops_a_block() -> None:
+    bytearray(BLOCK)
+
+
+def builds_and_drops_a_page(error: BaseException) -> None:
+    """A call the undrained instrument reads in thousands of bytes, past any small change."""
+    del error
+    bytearray(4096)
+
+
+def meeting(
+    neighbour: Neighbour, first: Callable[[BaseException], object] = _does_nothing
+) -> Callable[[BaseException], None]:
+    """A call that runs `first` and then keeps the interpreter until `neighbour` has acted or a
+    while has passed. Each instrument runs its call twice; only the second, measured, run cues."""
+    turns = iter((False, True))
+
+    def call(error: BaseException) -> None:
+        first(error)
+        neighbour.meet(cue=next(turns))
+
+    return call
+
+
+def alone_and_beside(
+    read: Callable[[Neighbour], int], act: Callable[[], object]
+) -> tuple[int, int]:
+    """`read`'s answer with no other thread running, and beside a neighbour that runs `act`."""
+    try:
+        read(Neighbour(act))  # what a first run builds once is not the reading
+        alone = read(Neighbour(act))
+        with allocating_beside(act) as neighbour:
+            beside = read(neighbour)
+            neighbour.wait_until_it_acted()
+    finally:
+        KEPT.clear()
+    return alone, beside
+
+
+@pytest.mark.parametrize(
+    "slowed", ["the measured call", "the call that does nothing"], ids=["too much", "too little"]
+)
+def test_the_drained_instrument_reads_the_same_beside_an_allocating_thread(
+    slowed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The drained reading is a difference of two: the thread's block in the first reads too
+    much, and in the second too little, below zero."""
+
+    def read(neighbour: Neighbour) -> int:
+        call = sets_the_cause_through_the_base_class
+        if slowed == "the measured call":
+            call = meeting(neighbour, call)
+        else:
+            monkeypatch.setattr(sys.modules[__name__], "_does_nothing", meeting(neighbour))
+        return peak_while(call, raised(MemoryError()), drained=True)
+
+    alone, beside = alone_and_beside(read, holds_a_block)
+
+    assert beside == alone
+
+
+@pytest.mark.parametrize("act", [drops_a_block, holds_a_block], ids=["too much", "too little"])
+def test_the_undrained_instrument_reads_the_same_beside_an_allocating_thread(
+    act: Callable[[], None],
+) -> None:
+    """A block the thread drops raises the peak; one it keeps raises the level the peak is
+    measured from, and hides what the call built and freed."""
+
+    def read(neighbour: Neighbour) -> int:
+        return peak_while(meeting(neighbour, builds_and_drops_a_page), raised(MemoryError()))
+
+    alone, beside = alone_and_beside(read, act)
+
+    assert alone >= 4096
+    assert beside == alone
+
+
+def test_the_second_instrument_reads_the_same_beside_an_allocating_thread() -> None:
+    """It counts by the file of the call, so this is a thread that runs a line of that file."""
+
+    def read(neighbour: Neighbour) -> int:
+        return kept_by(meeting(neighbour), tree(1))
+
+    alone, beside = alone_and_beside(read, holds_a_block)
+
+    assert beside == alone
 
 
 # ---------------------------------------------------------------- the first call
