@@ -122,8 +122,9 @@ class CookieVerifier:
 
     The pipeline order is pinned and is a security decision, not an optimization:
 
-    1. **Structural parse** of the cookie - unquote once, split at the last dot, a 44-character
-       standard-base64 signature over 32 bytes. Yields the parsed-but-unverified token.
+    1. **Structural parse** of the cookie - percent-decoded once, or as it arrived if an escape in it
+       is badly formed, split at the last dot, a 44-character standard-base64 signature over 32
+       bytes. Yields the parsed-but-unverified token.
     2. **CSRF**, before the signature is checked, so a cross-origin unsafe request is a uniform 403
        whether or not the token would have verified.
     3. **Signature**, one `compare_digest` per keyring entry with no early return, accepted iff any

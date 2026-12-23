@@ -25,11 +25,12 @@ notes". The full release notes for each version are on the
 
 ### Fixed
 
-- **A cookie value with a badly formed percent-escape, such as `%z`, is now read as Better Auth reads
-  it.** Better Auth decodes a value whole or not at all. `CookieVerifier` and `RemoteVerifier`
-  decoded its good escapes and left the bad one. Such a value is now read as it arrived. The tokens
-  Better Auth makes hold only letters and digits, so this concerns only an application that makes its
-  own.
+- **A cookie value with a badly formed percent-escape, such as `%z`, is now read as it arrived.**
+  Better Auth decodes a value whole or not at all, while `CookieVerifier` and `RemoteVerifier`
+  decoded its good escapes and left the bad one. `CookieVerifier` accepted some signed cookies that
+  mix a bare `%` with escaped characters. It now refuses them, as Better Auth does: percent-encode
+  the whole value. The tokens Better Auth makes hold only letters and digits, so this concerns only
+  an application that makes its own.
 
 ## [0.9.4] - 2026-12-23
 
