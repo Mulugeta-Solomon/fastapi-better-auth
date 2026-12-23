@@ -16,10 +16,10 @@ are read through `BaseException` (`slots_of`), never through the instance.
 "Nothing is built" is measured with `tracemalloc`: from the moment the peak is reset to the moment
 it is read, the only code that runs is the call, so any allocation it makes, freed or kept, raises
 the peak. `tracemalloc` counts every thread, so each reading is taken with the interpreter held
-(`tests/held_interpreter.py`). With `drained` the free lists the interpreter hands small tuples from are emptied first,
-so a call that needs a tuple has to build one. The instrument is proved first, on a twin that
-builds one tuple and on a call that needs one. A `MemoryError` itself builds nothing; an instance
-of any other class costs one base-setter call at a time.
+(`tests/held_interpreter.py`). With `drained` the free lists the interpreter hands small tuples
+from are emptied first, so a call that needs a tuple has to build one. The instrument is proved
+first, on a twin that builds one tuple and on a call that needs one. A `MemoryError` itself builds
+nothing; an instance of any other class costs one base-setter call at a time.
 """
 
 from __future__ import annotations
