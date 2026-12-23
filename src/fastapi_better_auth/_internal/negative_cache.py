@@ -8,14 +8,15 @@ cookie value, and a hit refuses locally with zero outbound.
 Three properties make the remembered verdict safe to trust:
 
 - **The key is the whole cookie value as upstream reads it, decoded: not the token, and not the
-  8-hex fingerprint.** Upstream percent-decodes the cookie before it reads it, so every encoding of
-  one value is one entry. A better-auth session token is minted once from a CSPRNG and never
-  revived, so a value upstream called dead does not later name a live session. The signature stays
-  in the key, also when a keyring verified it: the auth server checks with its current secret only,
-  so its `null` can be about the signature rather than the token, and the same token under another
-  signature is a different key and a miss. Keying on the 8-hex fingerprint would drive a denial off
-  a 32-bit key (a false 401 for a real user on a birthday collision). The key is a 32-byte sha256 of
-  the value, internal and never rendered.
+  8-hex fingerprint.** Upstream percent-decodes the cookie before it reads it, or reads it as it
+  arrived if an escape is badly formed, so every encoding of one value is one entry. A better-auth
+  session token is minted once from a CSPRNG and never revived, so a value upstream called dead
+  does not later name a live session. The signature stays in the key, also when a keyring verified
+  it: the auth server checks with its current secret only, so its `null` can be about the signature
+  rather than the token, and the same token under another signature is a different key and a miss.
+  Keying on the 8-hex fingerprint would drive a denial off a 32-bit key (a false 401 for a real
+  user on a birthday collision). The key is a 32-byte sha256 of the value, internal and never
+  rendered.
 - **Exactly one outcome is cached.** Never `AuthServiceUnavailable` (caching a blip would amplify
   an outage into `ttl` seconds of refusals), never a structural refusal (free to redo), never
   expired/banned/mismatch (those are real sessions whose state can change).

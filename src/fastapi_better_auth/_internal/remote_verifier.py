@@ -768,11 +768,12 @@ class RemoteVerifier:
 def _rung_one(material: str) -> tuple[str, str]:
     """The always-on structural rung: the loosest rule that still filters garbage, zero outbound.
 
-    Byte cap (cookie mode's `MAX_COOKIE_BYTES`), RFC 6265 cookie-octets, strict `unquote`, a
-    last-dot split into a non-empty token and a non-empty signature, and a token byte cap. The
-    32-alnum token rule is deliberately dropped: `advanced.database` makes token shape
-    operator-defined. One frame holds every credential local, scrubbed in `finally`. Returns the
-    token and the decoded value it was split from, both the caller's to scrub.
+    Byte cap (cookie mode's `MAX_COOKIE_BYTES`), RFC 6265 cookie-octets, one strict
+    percent-decoding (none if an escape is badly formed), a last-dot split into a non-empty token
+    and a non-empty signature, and a token byte cap. The 32-alnum token rule is deliberately
+    dropped: `advanced.database` makes token shape operator-defined. One frame holds every
+    credential local, scrubbed in `finally`. Returns the token and the decoded value it was split
+    from, both the caller's to scrub.
 
     The octet rule reads `material` as it arrived - still percent-encoded, which is exactly the
     form forwarded upstream - so it is a rule about what may enter the outbound `cookie:` header,

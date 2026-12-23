@@ -17,9 +17,11 @@ from typing import Any
 import pytest
 
 from fastapi_better_auth import BetterAuth, InvalidCredential
+from fastapi_better_auth._internal import cookie_parsing
 from fastapi_better_auth._internal.cookie_parsing import unquoted_strictly
 from tests import cookies
 from tests.fakes import client, session_app
+from tests.refusal_frames import holding
 from tests.remote_fixtures import SECRET, document, sign, verifier
 from tests.test_remote_remembered_value import BetterAuthServer, statuses
 from tests.transports import Reply, json_reply
@@ -214,3 +216,22 @@ def test_a_value_with_no_bad_escape_is_decoded_once(value: str, read: str) -> No
 @pytest.mark.parametrize("value", ["%FF", "a%C3", "%ED%A0%80", "%FF%z", "%z%FF", "%C3%"])
 def test_bytes_that_are_not_utf_8_are_refused_beside_a_bad_escape_too(value: str) -> None:
     assert unquoted_strictly(value) is None
+
+
+def test_an_error_while_looking_for_a_bad_escape_leaves_no_value_in_the_decoder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Broken:
+        def search(self, text: str) -> None:
+            del text
+            raise RuntimeError("the search broke")
+
+    monkeypatch.setattr(cookie_parsing, "BAD_ESCAPE", Broken())
+    escaped, plain = "%70lanted-session-value", "planted-session-value"
+
+    with pytest.raises(RuntimeError) as caught:
+        unquoted_strictly(escaped)
+
+    for needle in (escaped, plain):
+        left = holding(caught.value, needle)
+        assert [each for each in left if each.startswith("cookie_parsing.py")] == []
