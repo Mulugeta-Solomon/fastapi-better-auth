@@ -673,8 +673,8 @@ class RemoteVerifier:
             finally:
                 limiter.release()
         finally:
-            outbound.clear()
             decoded = ""
+            outbound.clear()
 
     async def _acquire(self, limiter: anyio.CapacityLimiter) -> None:
         """Wait for a slot, bounded by `queue_timeout`. Saturation is a refusal with a reason
