@@ -5,8 +5,9 @@ with an `anyio.CapacityLimiter`. Both promises are anyio's to keep on asyncio, a
 did not: these rows are red on a version below the floor in `pyproject.toml`. Trio's limiter is its
 own, so they run on asyncio alone.
 
-* Up to 4.9, a waiter whose deadline ended in the loop turn a slot came back took the wake-up with
-  it. The slot was free, nobody was told, and everybody who came later queued behind the others.
+* Up to 4.9, a waiter cancelled in the loop turn a slot came back, by a deadline for one, took the
+  wake-up with it. The slot was free, nobody was told, and everybody who came later queued behind
+  the others.
 * Up to 4.14.1, a waiter that had been woken was not counted until it ran, so a caller that asked
   in between got the same slot: one call too many for every slot that came back.
 
@@ -195,7 +196,7 @@ def waiting(held: OneSlot) -> int:
 
 
 @pytest.mark.anyio
-async def test_the_next_in_line_is_served_when_a_waiter_s_deadline_ends_as_the_slot_comes_back(
+async def test_the_next_in_line_is_served_when_a_waiter_is_cancelled_as_the_slot_comes_back(
     one_slot: OneSlot,
 ) -> None:
     leaving = anyio.CancelScope()
@@ -216,7 +217,7 @@ async def test_the_next_in_line_is_served_when_a_waiter_s_deadline_ends_as_the_s
         await until(lambda: waiting(one_slot) == 2)
 
         one_slot.slot_comes_back()
-        leaving.deadline = anyio.current_time()
+        leaving.cancel()
 
         with anyio.move_on_after(GUARD):
             while not one_slot.arrived:
