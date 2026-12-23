@@ -208,8 +208,8 @@ class RemoteVerifier:
             own deadline.
         negative_ttl: Seconds a `200 + null` verdict is remembered so that repeating a forged
             cookie does not cost an upstream call per request, 30.0 by default. Of copies that
-            arrive together, only those in a slot before the first null is in make a call.
-            `0.0` disables the cache - safe, never a bypass.
+            reach one worker process together, only those in a slot before the first null is in
+            make a call. `0.0` disables the cache - safe, never a bypass.
         max_remembered: The most forged-cookie verdicts held at once, 1024 by default.
         max_bytes: The largest get-session body this verifier will read, 64 KiB by default.
         refuse_unsigned_bearer: Whether the boot probe's bearer rung *refuses* a Better Auth server

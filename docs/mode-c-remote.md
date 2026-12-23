@@ -169,7 +169,8 @@ outbound calls by construction:
 7. Only then the call, through a concurrency limiter (8 in flight by default) so one stalled auth
    service cannot park every worker task. A request that has its slot goes through steps 4 and 5
    once more before it calls. So of the copies of one forged cookie that arrive together, only those
-   in a slot before the first `null` comes back make a call.
+   in a slot before the first `null` comes back make a call. Each worker process has a cache and
+   slots of its own.
 
 Then the answer is checked rather than trusted: the returned `session.token` must match the token
 that was forwarded, expiry is enforced here, and bans are enforced here. Anything else — a non-200,
