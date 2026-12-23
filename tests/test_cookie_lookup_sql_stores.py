@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.util import await_only
 
 from fastapi_better_auth import AuthServiceUnavailable, SqlAlchemySessionStore, SyncStoreAdapter
+from tests import deadlines
 from tests.cookies import COOKIE, http, run, sign
 from tests.deadlines import (
     DEADLINE,
@@ -127,6 +128,21 @@ async def drained(store: SyncStoreAdapter, gate: DriverGate) -> None:
     explains why that is what the slots mean), or fail the test."""
     gate.release.set()
     await every_slot_returned(store)
+
+
+@pytest.mark.anyio
+async def test_a_gate_nothing_reaches_fails_with_an_error_a_task_group_can_carry(
+    sync_fixture: StoreFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`DriverGate.entered` is awaited inside a task group. `pytest.fail` leaves one as a
+    `BaseExceptionGroup`, which ends anyio's asyncio test runner: the async fixtures are then not
+    torn down, and the one failure is followed by a `ClosedResourceError` at teardown and an
+    unraisable warning from the connection nobody closed."""
+    _, _, gate = await gated(sync_fixture, monkeypatch, connect=False)
+    monkeypatch.setattr(deadlines, "GUARD", 0.01)
+
+    with pytest.raises(AssertionError, match="only 0 of 1 calls"):
+        await gate.entered(1)
 
 
 @pytest.mark.anyio

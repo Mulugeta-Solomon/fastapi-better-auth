@@ -18,12 +18,13 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import anyio
 import pytest
 from fastapi import Depends, FastAPI
+from trio.testing import MockClock
 
 from fastapi_better_auth import (
     AuthServiceUnavailable,
@@ -42,8 +43,10 @@ from tests.deadlines import (
     CREDENTIAL,
     DEADLINE,
     GUARD,
+    LONG,
     OVERRUN_KIND,
     OVERRUN_REASON,
+    LeapingClock,
     ScriptedStore,
     hung_store,
     kinds,
@@ -195,26 +198,59 @@ async def test_a_hung_store_is_reported_once_however_many_requests_it_hangs(
     assert store.session_calls == REQUESTS
 
 
-@pytest.mark.anyio
-async def test_a_lookup_that_completes_re_arms_the_report(
-    records: list[logging.LogRecord],
-) -> None:
-    """The store recovering ends the outage: requests are served again, and a second hang is news."""
-    store = hung_store()
-    built = verifier(store, lookup_timeout=DEADLINE)
+class LeapingStore(ScriptedStore):
+    """A hung lookup moves the loop's clock past the request's budget once it has been asked."""
 
-    for hang in (True, True, False, True, True):
-        store.hang_session = hang
-        with anyio.fail_after(GUARD):
+    def __init__(self, leap: Callable[[float], None]) -> None:
+        super().__init__()
+        self._leap = leap
+
+    async def fetch_session_by_token(self, token: str) -> StoredSession | None:
+        if self.hang_session:
+            self._leap(LONG)
+        return await super().fetch_session_by_token(token)
+
+
+class TestTheReportReArms:
+    """Backends of its own: the deadline lands by moving the loop's clock, so trio is given one
+    that can be moved."""
+
+    @pytest.fixture
+    def trio_clock(self) -> MockClock:
+        return MockClock(rate=1.0)  # real speed, so `GUARD` still bounds a wait
+
+    @pytest.fixture(params=("asyncio", "trio"))
+    def anyio_backend(self, request: pytest.FixtureRequest, trio_clock: MockClock) -> object:
+        return ("trio", {"clock": trio_clock}) if request.param == "trio" else "asyncio"
+
+    @pytest.mark.anyio
+    async def test_a_lookup_that_completes_re_arms_the_report(
+        self,
+        records: list[logging.LogRecord],
+        anyio_backend_name: str,
+        trio_clock: MockClock,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The store recovering ends the outage: requests are served again, and a second hang is
+        news. No lookup here is bounded by real time: the budget is `LONG`, and a hung lookup
+        overruns because the store moves the clock past it."""
+        leap = trio_clock.jump if anyio_backend_name == "trio" else LeapingClock(monkeypatch).leap
+        store = LeapingStore(leap)
+        built = verifier(store, lookup_timeout=LONG)
+
+        for hang in (True, True, False, True, True):
+            store.hang_session = hang
             if hang:
-                with pytest.raises(AuthServiceUnavailable):
+                # Set past the leap: it fires only if the lookup's own deadline did not.
+                with anyio.fail_after(LONG + GUARD), pytest.raises(AuthServiceUnavailable):
                     await run(built, http(cookie=CREDENTIAL))
             else:
-                session = await run(built, http(cookie=CREDENTIAL))
+                with anyio.fail_after(GUARD):
+                    session = await run(built, http(cookie=CREDENTIAL))
                 assert session is not None
                 assert session.user.id == USER_ID
 
-    assert kinds(records) == [OVERRUN_KIND, OVERRUN_KIND]
+        assert kinds(records) == [OVERRUN_KIND, OVERRUN_KIND]
 
 
 @pytest.mark.anyio
