@@ -12,19 +12,20 @@ than on its version, and a posture asserted in only one direction is not asserte
 
 | better-auth | Lane | When | Last green on the published wheel |
 |---|---|---|---|
-| 1.7.29 | conformance, gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.29 with `secondaryStorage` (Redis) | conformance, gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.29 with `bearer({ requireSignature: true })` | conformance (strict posture), gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.29 with `rateLimit: { enabled: true, customRules: { "/get-session": { window: 10, max: 3 } } }` | conformance (throttled posture), gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.29 with `advanced: { useSecureCookies: true, cookiePrefix: "harness", crossSubDomainCookies: { enabled: true, domain: "harness.test" } }` | conformance (cookie posture), gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.29 with `advanced: { database: { generateId: "serial" } }` | conformance (serial ids), gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.29 with `advanced: { database: { generateId: "uuid" } }` | conformance (uuid ids), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.31 | conformance, gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.31 with `secondaryStorage` (Redis) | conformance, gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.31 with `bearer({ requireSignature: true })` | conformance (strict posture), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.31 with `rateLimit: { enabled: true, customRules: { "/get-session": { window: 10, max: 3 } } }` | conformance (throttled posture), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.31 with `advanced: { useSecureCookies: true, cookiePrefix: "harness", crossSubDomainCookies: { enabled: true, domain: "harness.test" } }` | conformance (cookie posture), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.31 with `advanced: { database: { generateId: "serial" } }` | conformance (serial ids), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.31 with `advanced: { database: { generateId: "uuid" } }` | conformance (uuid ids), gating | every pull request, and every push to `main` | — (HEAD only) |
 | 1.6.30 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.3 on 2026-12-22 (run 51025986125) |
 | 1.7.1 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.3 on 2026-12-22 (run 51025986125) |
 | 1.7.5 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.3 on 2026-12-22 (run 51025986125) |
 | 1.7.6 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.3 on 2026-12-22 (run 51025986125) |
 | 1.7.28 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.3 on 2026-12-22 (run 51025986125) |
 | 1.7.29 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.3 on 2026-12-22 (run 51025986125) |
+| 1.7.31 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.3 on 2026-12-22 (run 51025986125), as `latest` |
 | `latest` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.3 on 2026-12-22 (run 51025986125), `latest` = 1.7.31 that day |
 | `release-1.6` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.3 on 2026-12-22 (run 51025986125), `release-1.6` = 1.6.35 that day |
 | `beta` | conformance, canary (HEAD + published wheel), information only | weekly, and when better-auth publishes | 0.9.3 on 2026-12-22 (run 51025986125), `beta` = 1.8.0-beta.13 that day |
@@ -33,9 +34,10 @@ That list is readable from a running application as `fastapi_better_auth.VERIFIE
 is the canary matrix without its three npm dist-tags, `latest`, `release-1.6` and `beta`, which name
 whatever npm points them at rather than a version. `tests/test_verified_better_auth.py` fails if
 this table, the canary workflow, the harness pin and the constant are ever edited out of sync. Its
-newest entry is the version `latest` resolved to when the release was cut: the canary sweeps it as a
-pinned entry beside `latest`, so it stays tested after the tag moves on, and each release pins
-whatever `latest` names that day.
+newest entry is the version the gating lane runs on every pull request, and is what `latest` named
+when the pin was last moved: the canary sweeps it as a pinned entry beside `latest`, so it stays
+tested after the tag moves on. A release can be cut after `latest` has moved again: the canary runs
+that version too, under the tag, and the `latest` row above records which version the tag named.
 
 The strict posture is what makes "`bearer({ requireSignature: true })` is the fix" a tested claim
 rather than a reading of the source: the default-permissive server and the strict one are driven
@@ -51,7 +53,7 @@ SQL stores (on `asyncpg`, `psycopg` and `psycopg2`) and both cookie modes run ag
 Postgres `integer` and `uuid` id columns; secondary storage with those ids is not covered. Every
 canary lane runs all seven.
 
-The gating lane pins `better-auth@1.7.29`, so no change lands without passing against it. The canary
+The gating lane pins `better-auth@1.7.31`, so no change lands without passing against it. The canary
 runs the same suite twice against the matrix above — once from the repository HEAD, and once against
 the wheel currently published on PyPI, with a guard that refuses to run unless the library under
 test really is that installed wheel. Three of its entries are npm dist-tags, resolved when a leg's
@@ -350,11 +352,11 @@ with SQLAlchemy 2.0.24 and 2.1.9). See
   hole, which is a patch release with an advisory.
 - **Mode A (cookie + shared session store)** reads Better Auth's *internal* formats: the signed
   cookie's HMAC construction and the session store's own layout. It is **tested against
-  better-auth 1.7.29**, the version the conformance lane pins, which canary run 46204074780 ran
-  green on **2026-11-28** as `latest`. An upstream change to either the cookie signing or the
-  store layout may force a change here inside a minor release. That coupling is stated rather than
-  hidden: Mode C (remote `get-session`) is the path with less of it, because it asks the server
-  instead of reading its internals. The stores read
+  better-auth 1.7.29**, the version the conformance lane pinned when this was written, which canary
+  run 46204074780 ran green on **2026-11-28** as `latest`. An upstream change to either the cookie
+  signing or the store layout may force a change here inside a minor release. That coupling is
+  stated rather than hidden: Mode C (remote `get-session`) is the path with less of it, because it
+  asks the server instead of reading its internals. The stores read
   four internal shapes: the `session` and `user` tables' column names, the secondary-storage key
   (the raw session token, with no namespace), the JSON that key holds (`{session, user}`), and,
   from better-auth 1.7.16, the key `revoked-sessions-before-<userId>` (a time in milliseconds,
@@ -364,10 +366,10 @@ with SQLAlchemy 2.0.24 and 2.1.9). See
   by Better Auth and by this library alike. Which servers can write it was read from each
   release's built `dist/db/internal-adapter.mjs` on 2026-12-02, not tested: the key's prefix
   `revoked-sessions-before-` is in that file at 1.7.28, 1.7.29 and 1.8.0-beta.12, and not in it at
-  1.6.30, 1.6.35, 1.7.1, 1.7.5 and 1.7.6. So of the canary's nine legs, the server can write it on
-  1.7.28, 1.7.29, `latest` (1.7.29) and `beta` (1.8.0-beta.12), as on the gating lane's 1.7.29,
-  and cannot on 1.6.30, 1.7.1, 1.7.5, 1.7.6 or `release-1.6` (1.6.35), the tags as they resolve
-  today.
+  1.6.30, 1.6.35, 1.7.1, 1.7.5 and 1.7.6. So of the canary's nine legs on that day, the server
+  could write it on 1.7.28, 1.7.29, `latest` (1.7.29) and `beta` (1.8.0-beta.12), as on the gating
+  lane's 1.7.29, and could not on 1.6.30, 1.7.1, 1.7.5, 1.7.6 or `release-1.6` (1.6.35), the tags
+  as they resolved then.
 - **Mode C (remote get-session)** couples to *less*, and the honest word for it is "less", never
   "format-independent". It is **tested against better-auth 1.7.29**, which canary run 46204074780
   ran green on **2026-11-28** as `latest`, across all four harness postures. Its dependencies are

@@ -24,6 +24,10 @@ notes". The full release notes for each version are on the
   character makes it another cookie's name: that cookie is not read, and does not affect the real one
   beside it.
 
+### Changed
+
+- `VERIFIED_BETTER_AUTH` now ends with 1.7.31. The canary tests it as a pinned version.
+
 ### Fixed
 
 - **`JwtVerifier` and `RemoteVerifier` could go on failing after the auth server answered again, if
@@ -37,6 +41,11 @@ notes". The full release notes for each version are on the
   The newest usually has the most time left, and one that nothing cancels still gets its turn,
   however many arrive after it. What is refused, and how often the auth server is asked after a
   failure, are unchanged.
+
+### Project
+
+- The conformance lane that gates every pull request now runs against Better Auth 1.7.31. It ran
+  against 1.7.29 before. 1.7.29 stays in the canary as a pinned version.
 
 ## [0.9.3] - 2026-12-22
 

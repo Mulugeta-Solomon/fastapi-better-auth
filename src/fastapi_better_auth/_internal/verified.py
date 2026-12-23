@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-VERIFIED_BETTER_AUTH: tuple[str, ...] = ("1.6.30", "1.7.1", "1.7.5", "1.7.6", "1.7.28", "1.7.29")
+VERIFIED_BETTER_AUTH: tuple[str, ...] = (
+    "1.6.30",
+    "1.7.1",
+    "1.7.5",
+    "1.7.6",
+    "1.7.28",
+    "1.7.29",
+    "1.7.31",
+)
 """The Better Auth versions this release was **tested against**, oldest first, newest last.
 
 Not a support matrix and not a promise: Better Auth publishes no wire-format stability
@@ -12,11 +20,11 @@ run against - the same list the weekly canary sweeps, minus its npm dist-tags (`
 `release-1.6` and `beta`), which are not versions and so name something different every week. A version
 absent from this tuple is untested here, which is not the same as broken.
 
-**The newest entry is the version `latest` resolved to when this release was cut.** The canary
-sweeps it as a pinned entry beside the `latest` tag itself, so it stays tested after the tag
-moves on, and each release pins whatever `latest` names on the day it is cut. A deployment that
-pins the Better Auth release current at that moment therefore finds its version here rather
-than a gap.
+**The newest entry is the version the gating lane runs on every pull request.** It is what
+`latest` named when the pin was last moved. The canary sweeps it as a pinned entry beside the
+`latest` tag itself, so it stays tested after the tag moves on. A release can be cut after `latest`
+has moved again: the canary runs that version too, under the tag, and COMPATIBILITY.md records
+which version the tag named.
 
 **Advisory, and it can only ever be advisory.** Nothing in Modes A or B has a path to the
 version the Node process is really running: Mode A reads a database or a Redis key, Mode B

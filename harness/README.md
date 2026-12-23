@@ -1,6 +1,6 @@
 # Conformance harness
 
-A real, version-pinned Better Auth server (`better-auth@1.7.29` on Hono/Node) with Postgres and
+A real, version-pinned Better Auth server (`better-auth@1.7.31` on Hono/Node) with Postgres and
 Redis. The e2e lane runs against it to prove the wire-format invariants this library depends on —
 compatibility is tested, never assumed. `auth-server/` is also the reference implementation of the
 "tiny Node sidecar" topology described in
