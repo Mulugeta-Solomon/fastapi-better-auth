@@ -43,6 +43,7 @@ from fastapi_better_auth import (
 from fastapi_better_auth._internal.cookie_parsing import parse_signed_value
 from fastapi_better_auth._internal.transport import TransportFailure
 from fastapi_better_auth._internal.urls import ip_literal
+from tests.deadlines import GUARD, until
 from tests.jwks_fixtures import client as jwks_client
 from tests.remote_fixtures import ORIGIN, RecordingTransport, run, verifier, with_cookie
 from tests.transports import Reply, ScriptedTransport
@@ -88,9 +89,8 @@ async def test_a_remote_cookie_that_does_not_percent_decode_is_refused_with_no_c
 @pytest.mark.anyio
 async def test_a_saturated_outbound_queue_is_refused_with_no_chain() -> None:
     gate = anyio.Event()
-    built = verifier(
-        RecordingTransport(Reply(b"null"), gate=gate), concurrency=1, queue_timeout=0.1
-    )
+    held = RecordingTransport(Reply(b"null"), gate=gate)
+    built = verifier(held, concurrency=1, queue_timeout=0.1)
     refusals: list[AuthServiceUnavailable] = []
 
     async def hold_the_only_slot() -> None:
@@ -99,8 +99,8 @@ async def test_a_saturated_outbound_queue_is_refused_with_no_chain() -> None:
 
     async with anyio.create_task_group() as group:
         group.start_soon(hold_the_only_slot)
-        await anyio.sleep(0.01)
-        with pytest.raises(AuthServiceUnavailable) as caught:
+        await until(lambda: held.calls == 1)  # inside the transport, so the slot is taken
+        with anyio.fail_after(GUARD), pytest.raises(AuthServiceUnavailable) as caught:
             await run(built, with_cookie())
         refusals.append(caught.value)
         gate.set()

@@ -12,6 +12,36 @@ notes". The full release notes for each version are on the
 
 ### Security
 
+- **A cookie whose name only resembles the session cookie's is no longer read as it.** Every version
+  since 0.2.0 trimmed a cookie's name of every character Python counts as whitespace, such as a
+  non-breaking space, in `CookieVerifier` and in `RemoteVerifier`. A browser trims only spaces and
+  tabs, so it stores a cookie with such a character in front of `__Host-` or `__Secure-` without
+  applying that prefix's rules. Under `secure_prefix="__Host-"`, a sibling subdomain could set such a
+  cookie and have it read as the protected one. Under the default `__Secure-`, so could anyone able to
+  answer a plain-http request for the domain. That could sign a signed-out visitor in to the
+  attacker's own session, or have a signed-in user's requests refused for carrying the cookie twice.
+  It gave nobody the user's session. A name is now trimmed of spaces and tabs only. Any other
+  character makes it another cookie's name: that cookie is not read, and does not affect the real one
+  beside it.
+
+### Fixed
+
+- **`JwtVerifier` and `RemoteVerifier` could go on failing after the auth server answered again, if
+  your application cancels requests after a fixed time.** It could happen while `JwtVerifier` had no
+  key set it could use (none yet, or one past `max_stale`) or was fetching one for a rotated key id,
+  and while `RemoteVerifier` had not passed its readiness probe. At those times one request goes to
+  the auth server and the others wait for it. When the auth server hung and that request was
+  cancelled, the next one was sent for the request that had waited longest and had the least time
+  left. While requests arrived faster than the auth server answered, each was cancelled in turn and
+  none was answered. Now the turn goes to the newest waiting request and to the oldest alternately.
+  The newest usually has the most time left, and one that nothing cancels still gets its turn,
+  however many arrive after it. What is refused, and how often the auth server is asked after a
+  failure, are unchanged.
+
+## [0.9.3] - 2026-12-22
+
+### Security
+
 - **A `MemoryError` that reached the dispatcher or an authorization gate as the only error in an
   exception group was logged with its stack.** Since 0.9.1 a contained `MemoryError` is logged
   without a stack and without a linked error. An `anyio` task group delivers an error inside an
@@ -699,7 +729,8 @@ it.
 
 Name reservation on PyPI. Not usable.
 
-[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.9.2...main
+[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.9.3...main
+[0.9.3]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.3
 [0.9.2]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.2
 [0.9.1]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.1
 [0.9.0]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.0

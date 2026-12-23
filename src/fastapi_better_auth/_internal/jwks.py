@@ -14,6 +14,7 @@ import anyio
 from jwt.algorithms import Algorithm, ECAlgorithm, OKPAlgorithm, RSAAlgorithm
 
 from .errors import AuthServiceUnavailable, BetterAuthError, ConfigurationError, SessionError
+from .newest_first import NewestThenOldestLock
 from .reasons import safe_label
 from .transport import Transport, TransportResponse
 
@@ -138,7 +139,7 @@ class JwksClient:
         self._max_bytes = max_bytes
         self._max_keys = max_keys
         self._clock = clock
-        self._lock = anyio.Lock()
+        self._lock = NewestThenOldestLock()
         self._keys: Mapping[str, Jwk] | None = None
         self._fetched_at: float | None = None
         self._attempted_at: float | None = None
@@ -152,7 +153,7 @@ class JwksClient:
     @property
     def waiting(self) -> int:
         """How many callers are queued behind the in-flight fetch. Observability for tests."""
-        return self._lock.statistics().tasks_waiting
+        return self._lock.waiting
 
     @property
     def remembered(self) -> int:
@@ -164,7 +165,10 @@ class JwksClient:
 
         A `kid` the honoured-but-stale set carries never waits for the network: one such lookup
         refreshes and the rest are answered from the set on hand (`_stale_hit`). Every other
-        miss queues behind the lock, where concurrent misses collapse into one fetch.
+        miss queues behind the lock, where concurrent misses collapse into one fetch. A fetch whose
+        caller is cancelled is started again by the next holder, so the turn goes to the newest
+        waiter and the oldest by turns, not always to the one with the least time left
+        (`newest_first`).
 
         Raises:
             AuthServiceUnavailable: When there is no key set to answer from - the first fetch

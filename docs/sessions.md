@@ -27,7 +27,8 @@ one is set:
   accepted: still percent-encoded, and reassembled if the browser sent it in chunks. Take it from
   here rather than from `request.cookies`, which is a second decision over the same bytes and a
   different one — Starlette lets the last of two same-named cookies win where the verifier refuses
-  the request, and keeps a planted blank one where the verifier drops it.
+  the request, keeps a planted blank one where the verifier drops it, and can hold under this name a
+  cookie that the verifier did not read.
 - **`origin` is your configuration, not the request's header.** It is the configured string the
   CSRF check's comparison matched: byte-identical to the request's `Origin` today, because the
   match is exact, but owned by your `allowed_origins`. It is set only where that comparison ran and

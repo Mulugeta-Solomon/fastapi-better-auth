@@ -36,6 +36,7 @@ from fastapi_better_auth import (
 from fastapi_better_auth._internal import remote_probe
 from fastapi_better_auth._internal.once import Once
 from fastapi_better_auth._internal.remote_verifier import PROBE_RETRY_INTERVAL
+from tests.deadlines import until
 from tests.transports import json_reply
 
 pytestmark = pytest.mark.anyio
@@ -274,7 +275,8 @@ async def test_concurrent_requests_during_a_transient_failure_share_one_probe() 
     async with anyio.create_task_group() as tg:
         for _ in range(5):
             tg.start_soon(attempt)
-        await anyio.sleep(0.05)
+        # All five have met: one inside the probe, the other four queued on its lock.
+        await until(lambda: v._probe_lock.waiting == 4)  # pyright: ignore[reportPrivateUsage]
         gate.set()
 
     assert transport.bare == 1, "five requests during the outage triggered exactly one probe"
