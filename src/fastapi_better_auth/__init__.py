@@ -106,4 +106,4 @@ __all__ = [
     "parse_user",
 ]
 
-__version__ = "0.9.3"
+__version__ = "0.9.4"
