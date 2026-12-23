@@ -16,6 +16,7 @@ the session token to whatever reads the frame.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import pathlib
 import sys
 import threading
@@ -285,6 +286,32 @@ async def test_a_lookup_waits_for_a_full_limiter_whatever_a_refused_try_would_ra
         limiter.release_on_behalf_of(limiter)
 
     assert (served, limiter.borrowed_tokens) == ([True], 0)
+
+
+@pytest.mark.anyio
+async def test_a_lookup_queues_behind_one_that_waits_though_a_token_is_free(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A waiter already told of a token has not taken it on every version of anyio, so a free token
+    is not proof that nobody comes first: with anybody waiting, the lookup waits its turn."""
+    limiter = anyio.CapacityLimiter(1)
+    owner = type(limiter)
+    statistics, acquire = owner.statistics, owner.acquire_on_behalf_of
+    waited: list[object] = []
+
+    def one_waiting(self: anyio.CapacityLimiter) -> anyio.CapacityLimiterStatistics:
+        return dataclasses.replace(statistics(self), tasks_waiting=1)
+
+    async def acquire_on_behalf_of(self: anyio.CapacityLimiter, borrower: object) -> None:
+        if self is limiter:
+            waited.append(borrower)
+        await acquire(self, borrower)
+
+    monkeypatch.setattr(owner, "statistics", one_waiting)
+    monkeypatch.setattr(owner, "acquire_on_behalf_of", acquire_on_behalf_of)
+
+    assert await run_in_worker(limiter, lambda: "the answer") == "the answer"
+    assert (len(waited), limiter.borrowed_tokens) == (1, 0)
 
 
 class HeldAsItIsTakenOut(list[Any]):
