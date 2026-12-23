@@ -103,6 +103,23 @@ def observing(auth: BetterAuth) -> tuple[FastAPI, list[SessionError]]:
     return app, seen
 
 
+def recipe_line(**settings: Any) -> tuple[str, int]:
+    """The line the envelope recipe in `docs/errors.md` logs, and the status beside it."""
+    app, seen = observing(bridge(RaisingVerifier(HEADER, unavailable), **settings))
+    get(app, **{HEADER: GOOD_CREDENTIAL})
+    (refusal,) = seen
+
+    return f"{type(refusal).__name__}: {refusal.reason}", refusal.response_status
+
+
+def test_the_envelope_recipes_log_line_is_the_same_with_and_without_the_opt_in() -> None:
+    """#205: only `response_status` tells the two apart."""
+    line = f"AuthServiceUnavailable: {REASON}"
+
+    assert recipe_line() == (line, 401)
+    assert recipe_line(**OPT_IN) == (line, 503)
+
+
 # --- the default is main, byte for byte ---------------------------------------------------
 
 
