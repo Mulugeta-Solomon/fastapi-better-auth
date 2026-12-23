@@ -10,6 +10,20 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
+### Security
+
+- **A cookie whose name only resembles the session cookie's is no longer read as it.** Every version
+  since 0.2.0 trimmed a cookie's name of every character Python counts as whitespace, such as a
+  non-breaking space, in `CookieVerifier` and in `RemoteVerifier`. A browser trims only spaces and
+  tabs, so it stores a cookie with such a character in front of `__Host-` or `__Secure-` without
+  applying that prefix's rules. Under `secure_prefix="__Host-"`, a sibling subdomain could set such a
+  cookie and have it read as the protected one. Under the default `__Secure-`, so could anyone able to
+  answer a plain-http request for the domain. That could sign a signed-out visitor in to the
+  attacker's own session, or have a signed-in user's requests refused for carrying the cookie twice.
+  It gave nobody the user's session. A name is now trimmed of spaces and tabs only. Any other
+  character makes it another cookie's name: that cookie is not read, and does not affect the real one
+  beside it.
+
 ### Fixed
 
 - **`JwtVerifier` and `RemoteVerifier` could go on failing after the auth server answered again, if

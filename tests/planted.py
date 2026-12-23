@@ -17,7 +17,7 @@ import json
 import pathlib
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, cast
@@ -165,7 +165,11 @@ def on_a_loop_of_its_own(ask: Asked) -> Any:
 
     backend = "asyncio" if asyncio_loop_is_running() else "trio"
     with ThreadPoolExecutor(max_workers=1) as threads:
-        return threads.submit(anyio.run, asked, backend=backend).result()
+        running = threads.submit(anyio.run, asked, backend=backend)
+        # `result()` leaves by one line if the answer is there and by another if it had to wait, and
+        # a rendered traceback names the line: waiting here first leaves one way out.
+        wait([running])
+        return running.result()
 
 
 def asyncio_loop_is_running() -> bool:

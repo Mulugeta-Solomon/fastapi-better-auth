@@ -670,6 +670,30 @@ def test_a_session_data_cookie_is_observed_once_and_never_parsed(
     assert "secret-value" not in warnings[0].getMessage(), "the session_data value was rendered"
 
 
+def test_an_odd_named_session_data_cookie_is_another_cookie_and_logs_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A byte that is part of the name makes it another cookie, as for the session cookie itself.
+    It does not use up the one warning either: the exact name still logs, once."""
+    name = b"better-auth.session_data"
+    built = verifier()
+
+    def extract(cookie: bytes) -> None:
+        headers = [(b"cookie", cookie)]
+        built.extract(HTTPConnection({"type": "http", "method": "GET", "headers": headers}))
+
+    with caplog.at_level(logging.WARNING, logger="fastapi_better_auth"):
+        for odd in (b"\xa0", b"\x85", b"\x1f"):
+            extract(odd + name + b"=planted")
+            extract(name + odd + b"=planted")
+        assert caplog.records == []
+
+        extract(name + b"=real")
+        extract(name + b"=real")
+
+    assert len(caplog.records) == 1
+
+
 def test_two_verifiers_each_warn_on_their_own_first_session_data_cookie(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
