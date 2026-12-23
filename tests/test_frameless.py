@@ -1044,6 +1044,22 @@ def test_the_hold_puts_the_interval_and_the_collector_back(seconds: float, leave
         sys.setswitchinterval(interval)
 
 
+def test_the_hold_leaves_a_collector_that_was_off_as_it_was() -> None:
+    gc.disable()
+    try:
+        with interpreter_held():
+            pass
+
+        assert not gc.isenabled()
+    finally:
+        gc.enable()
+
+
+def test_the_longest_reading_ends_before_a_waiting_thread_asks() -> None:
+    """At or past the interval, a reading with a neighbour in it would pass the clock."""
+    assert held_interpreter.LONGEST_READING_SECONDS < held_interpreter.HELD_SECONDS
+
+
 def test_the_hold_fails_a_reading_that_outlasts_it(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(held_interpreter, "LONGEST_READING_SECONDS", 0.0)
 
