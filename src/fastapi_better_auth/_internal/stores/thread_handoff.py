@@ -11,6 +11,9 @@ So the slot is taken here, on the event loop and cancellably, and given back by 
 - by the caller, if the thread never started or has already finished;
 - by the thread itself, from its own `finally`, if the caller left first.
 
+A caller whose call has ended gives it back as it takes the answer, and settles if that fails: the
+slot remembers that its token is back (`_release`), so doing both gives it back once.
+
 The thread cannot touch an anyio limiter directly, because that belongs to the loop. It posts the
 release to the loop without blocking (`call_soon_threadsafe` on asyncio, `run_sync_soon` on trio).
 If the loop has already gone, there is no limiter left to give back to.
@@ -83,6 +86,8 @@ async def run_in_worker(limiter: anyio.CapacityLimiter, call: Callable[[], T]) -
     runs frees the caller at once (`abandon_on_cancel`); the token stays with the thread.
     """
     slot: _Slot | None = None
+    held: Callable[[], T] | None = call
+    del call
     try:
         slot = _Slot(limiter, _post_to_this_loop())
         await limiter.acquire_on_behalf_of(slot)
@@ -92,19 +97,22 @@ async def run_in_worker(limiter: anyio.CapacityLimiter, call: Callable[[], T]) -
             # `partial` whose `repr` shows the session token, and its rows repeat it. So the
             # runner is handed `slot.start` alone, and is given back nothing: the slot holds the
             # call (`hold`) and then its outcome (`answer`).
-            slot.hold(call)
+            slot.hold(held)
+            held = None  # before the call can raise: its error then finds no name for it here
             # A one-token limiter of its own, so this call is not also counted against (and
             # queued behind) the process-wide default thread limiter: `limiter` is the bound.
             await run_sync(slot.start, abandon_on_cancel=True, limiter=anyio.CapacityLimiter(1))
+            return slot.answer()
         except BaseException:
+            # Cancelled, or the answer could not be taken. The call's own error passes here too,
+            # raised by `answer` once the slot is back: there is then nothing left to give.
             slot.settle()
             raise
-        return slot.answer()
     finally:
         # As above, for this frame: a cancellation - queued for the slot or waiting on the
         # thread - leaves here. The slot holds the outcome, and the limiter the slot.
-        del call, limiter
-        slot = None
+        held = slot = None
+        del limiter
 
 
 def _post_to_this_loop() -> Post:
@@ -120,50 +128,54 @@ def _post_to_this_loop() -> Post:
 class _Slot:
     """One token's ownership, handed between the caller and its worker thread under a lock."""
 
-    __slots__ = ("_call", "_limiter", "_lock", "_outcome", "_post", "_state")
+    __slots__ = ("_calls", "_limiter", "_lock", "_outcome", "_post", "_state")
 
     def __init__(self, limiter: anyio.CapacityLimiter, post: Post) -> None:
-        self._limiter = limiter
+        self._limiter: anyio.CapacityLimiter | None = limiter
         self._post = post
         self._lock = threading.Lock()
         self._state = _State.PENDING
-        self._call: Callable[[], Any] | None = None
+        # The held call, or nothing. A list, for `pop()()` runs the call with no name for it.
+        self._calls: list[Callable[[], Any]] = []
         self._outcome: _Outcome | None = None
 
     def hold(self, call: Callable[[], Any]) -> None:
         """Keep `call` for the worker thread, which takes it out when it starts (`start`)."""
         with self._lock:
-            self._call = call
+            self._calls.append(call)
 
     def start(self) -> None:
         """The worker thread's side: take the held call out and run it, unless it was withdrawn
-        before it began, and keep what it ended with for a caller still waiting. Taken under the
-        lock, so once it has ended, raised or been withdrawn, nothing the thread runner was
+        before it began, and keep what it ended with for a caller still waiting. Taken out as it
+        is run, so once it has ended, raised or been withdrawn, nothing the thread runner was
         handed (this bound method) still reaches it; and it returns nothing, on every path, so
         nothing the runner is given back reaches the outcome."""
         with self._lock:
-            call, self._call = self._call, None
-            if self._state is _State.WITHDRAWN or call is None:
+            if self._state is _State.WITHDRAWN or not self._calls:
                 raise AbandonedBeforeStartError
             self._state = _State.RUNNING
         outcome: _Outcome | None = None
         try:
-            # A `_Returned` that cannot be built is caught below and kept as the error.
-            outcome = _Returned(call())
+            # This frame is on the call's error too, which another request may be logging as it
+            # passes: the call has no name here. A `_Returned` that cannot be built is caught
+            # below and kept as the error.
+            outcome = _Returned(self._calls.pop()())
         except BaseException as exc:  # noqa: BLE001 - kept for the caller, which raises it
             outcome = exc
         finally:
-            del call  # this frame is on the call's exception too
             # In the `finally`, so the thread leaves `RUNNING` on every path: a caller that left
             # hands the slot to this thread, which must then give it back. One acquisition reads
             # the caller's state and keeps the outcome. Read in one and kept in a second, a caller
             # that left in between (`settle` while running) would find nothing to clear, and the
-            # outcome would stay behind with nobody to take it.
+            # outcome would stay behind with nobody to take it. No function is entered here: one
+            # that could not be would leave the slot `RUNNING` with no thread to give it back.
             with self._lock:
-                abandoned = self._swap(_State.DONE) is _State.ABANDONED
+                # The type checker still reads `RUNNING` here: it cannot see `settle`, on the loop.
+                abandoned = self._state is _State.ABANDONED  # pyright: ignore[reportUnnecessaryComparison]
+                self._state = _State.DONE
                 if not abandoned:
                     self._outcome = outcome
-            del outcome  # as `call`
+            del outcome  # this frame is on the call's error
             if abandoned:
                 self._post_release()
 
@@ -174,8 +186,7 @@ class _Slot:
             outcome, self._outcome = self._outcome, None
         if outcome is None:
             # The runner came back without the thread having kept an outcome: never an answer
-            # of nothing, which is `_Returned(None)`.
-            self.settle()
+            # of nothing, which is `_Returned(None)`. The caller settles, as for any error here.
             raise RuntimeError("the worker thread's runner returned without the call's outcome")
         self._release()  # an outcome is kept only once the call is done: the slot is ours
         if isinstance(outcome, _Returned):
@@ -189,23 +200,18 @@ class _Slot:
 
     def settle(self) -> None:
         """The caller's side, on the loop, when it leaves without an answer. A thread still in
-        the call is handed the slot; otherwise the slot is given back, and an outcome kept for
-        this caller, which ended in the turn it was cancelled in, is dropped unread."""
+        the call is handed the slot; otherwise the slot is given back, unless `answer` already
+        did, and an outcome kept for this caller, which ended in the turn it was cancelled in, is
+        dropped unread."""
         with self._lock:
             if self._state is _State.RUNNING:
                 self._state = _State.ABANDONED
                 return
             if self._state is _State.PENDING:
                 self._state = _State.WITHDRAWN
-                self._call = None  # never to run: nothing keeps it
+                self._calls.clear()  # never to run: nothing keeps it
             self._outcome = None
         self._release()
-
-    def _swap(self, state: _State) -> _State:
-        """Move to `state` and return the one it replaced; call with the lock held."""
-        previous = self._state
-        self._state = state
-        return previous
 
     def _post_release(self) -> None:
         try:
@@ -216,4 +222,8 @@ class _Slot:
             return
 
     def _release(self) -> None:
-        self._limiter.release_on_behalf_of(self)
+        """Give the token back, on the loop, and forget the limiter: done again, this does nothing.
+        Forgotten last, so an attempt that failed can be made again."""
+        if self._limiter is not None:
+            self._limiter.release_on_behalf_of(self)
+            self._limiter = None
