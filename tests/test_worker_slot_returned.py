@@ -253,6 +253,40 @@ async def test_a_wait_that_fails_once_it_has_the_token_gives_it_back(
     assert await serves_again(store)
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["trio"])
+async def test_a_lookup_waits_for_a_full_limiter_whatever_a_refused_try_would_raise(
+    store: SyncStoreAdapter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On trio, older versions of anyio let trio's own `WouldBlock` out of the call that takes a
+    token without waiting, and it is no `anyio.WouldBlock`."""
+    import trio
+
+    limiter = limiter_of(store)
+    take = type(limiter).acquire_on_behalf_of_nowait
+
+    def acquire_on_behalf_of_nowait(self: anyio.CapacityLimiter, borrower: object) -> None:
+        try:
+            take(self, borrower)
+        except anyio.WouldBlock:
+            raise trio.WouldBlock from None
+
+    limiter.acquire_on_behalf_of_nowait(limiter)
+    monkeypatch.setattr(type(limiter), "acquire_on_behalf_of_nowait", acquire_on_behalf_of_nowait)
+    served: list[bool] = []
+
+    async def caller() -> None:
+        served.append(await serves_again(store))
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(caller)
+        await anyio.wait_all_tasks_blocked()
+        assert limiter.statistics().tasks_waiting == 1, "the lookup is not waiting"
+        limiter.release_on_behalf_of(limiter)
+
+    assert (served, limiter.borrowed_tokens) == ([True], 0)
+
+
 class HeldAsItIsTakenOut(list[Any]):
     """The slot's held call, which the worker thread waits to take out until it is let go."""
 
