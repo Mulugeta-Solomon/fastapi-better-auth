@@ -28,6 +28,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 CANARY = ROOT / ".github" / "workflows" / "canary.yml"
 COMPATIBILITY = ROOT / "COMPATIBILITY.md"
 HARNESS_PACKAGE = ROOT / "harness" / "auth-server" / "package.json"
+HARNESS_LOCK = ROOT / "harness" / "auth-server" / "package-lock.json"
 CAPTURE_VECTORS = ROOT / "harness" / "capture_vectors.py"
 
 MATRIX_LINE = re.compile(r"^\s*version:\s*\[(?P<entries>[^]]*)\]\s*$", re.MULTILINE)
@@ -108,6 +109,13 @@ def harness_pin() -> str:
     return harness_pins()[BETTER_AUTH_COLUMN]
 
 
+def harness_locked_version() -> str:
+    """The better-auth version `npm ci` installs: what the harness's lockfile resolved."""
+    lock = json.loads(HARNESS_LOCK.read_text(encoding="utf-8"))
+    version: str = lock["packages"]["node_modules/better-auth"]["version"]
+    return version
+
+
 def gating_rows() -> tuple[str, ...]:
     """The first cell of every gating row in that table, in file order."""
     header, _rule, *body = better_auth_rows()
@@ -185,6 +193,23 @@ def test_the_harness_pins_the_server_and_its_cli_to_one_exact_version() -> None:
 
     assert len(set(pins.values())) == 1, pins
     assert VERSION.fullmatch(harness_pin()), pins
+
+
+def test_the_harness_installs_the_newest_verified_version() -> None:
+    """The constant and COMPATIBILITY.md say the newest entry is what the gating lane runs.
+
+    The newest entry is a plain version, so a pin equal to it is exact: a range fails too.
+    """
+    pinned = harness_pin()
+    locked = harness_locked_version()
+    newest = VERIFIED_BETTER_AUTH[-1]
+
+    assert pinned == locked == newest, (
+        f"harness/auth-server/package.json pins better-auth {pinned!r}, package-lock.json "
+        f"resolves {locked!r} and VERIFIED_BETTER_AUTH ends with {newest!r}. Move all three "
+        "together: the exact pin (no range), the lockfile made from it, and the last entry "
+        "of the constant in src/fastapi_better_auth/_internal/verified.py."
+    )
 
 
 def test_every_gating_row_names_the_harness_pin() -> None:
