@@ -15,7 +15,8 @@ are read through `BaseException` (`slots_of`), never through the instance.
 
 "Nothing is built" is measured with `tracemalloc`: from the moment the peak is reset to the moment
 it is read, the only code that runs is the call, so any allocation it makes, freed or kept, raises
-the peak. With `drained` the free lists the interpreter hands small tuples from are emptied first,
+the peak. `tracemalloc` counts every thread, so each reading is taken with the interpreter held
+(`tests/held_interpreter.py`). With `drained` the free lists the interpreter hands small tuples from are emptied first,
 so a call that needs a tuple has to build one. The instrument is proved first, on a twin that
 builds one tuple and on a call that needs one. A `MemoryError` itself builds nothing; an instance
 of any other class costs one base-setter call at a time.
@@ -24,7 +25,6 @@ of any other class costs one base-setter call at a time.
 from __future__ import annotations
 
 import ast
-import gc
 import inspect
 import math
 import os
@@ -41,7 +41,7 @@ from exceptiongroup import ExceptionGroup
 import fastapi_better_auth._internal.frameless as helper_module
 from fastapi_better_auth._internal.containment import GROUP_TYPES
 from fastapi_better_auth._internal.frameless import frameless
-from tests.held_interpreter import Neighbour, allocating_beside
+from tests.held_interpreter import Neighbour, allocating_beside, interpreter_held
 from tests.memory_sites import (
     DROPPING_KINDS,
     REFUSING_KINDS,
@@ -562,18 +562,19 @@ def peak_while(
         return _drained_peak(call, argument) - _drained_peak(_does_nothing, argument)
     tracing = tracemalloc.is_tracing()
     tracer = sys.gettrace()
-    if not tracing:
-        tracemalloc.start()
-    try:
-        call(argument)
-        sys.settrace(None)  # a coverage tracer records each line run, and that is not the call's
-        tracemalloc.reset_peak()
-        call(argument)
-        current, peak = tracemalloc.get_traced_memory()
-    finally:
-        sys.settrace(tracer)
+    with interpreter_held():
         if not tracing:
-            tracemalloc.stop()
+            tracemalloc.start()
+        try:
+            call(argument)
+            sys.settrace(None)  # a coverage tracer records each line run: not the call's
+            tracemalloc.reset_peak()
+            call(argument)
+            current, peak = tracemalloc.get_traced_memory()
+        finally:
+            sys.settrace(tracer)
+            if not tracing:
+                tracemalloc.stop()
     return peak - current
 
 
@@ -584,28 +585,26 @@ def _does_nothing(error: BaseException) -> None:
 def _drained_peak(call: Callable[[BaseException], object], argument: BaseException) -> int:
     """The peak above the level at the start while `call(argument)` ran, free lists drained.
 
-    The garbage collector is off from before the drain until after the reading.
+    The interpreter is held, and the garbage collector off, from before the drain until after the
+    reading: another thread could also hand a tuple back to a drained free list.
     """
     tracing = tracemalloc.is_tracing()
     tracer = sys.gettrace()
-    collecting = gc.isenabled()
-    gc.disable()
-    if not tracing:
-        tracemalloc.start()
-    try:
-        call(argument)
-        sys.settrace(None)
-        kept = [[tuple([i] * size) for i in range(6000)] for size in (1, 2, 3, 4)]
-        before = tracemalloc.get_traced_memory()  # kept alive: freed, it would feed the call
-        tracemalloc.reset_peak()
-        call(argument)
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        sys.settrace(tracer)
+    with interpreter_held():
         if not tracing:
-            tracemalloc.stop()
-        if collecting:
-            gc.enable()
+            tracemalloc.start()
+        try:
+            call(argument)
+            sys.settrace(None)
+            kept = [[tuple([i] * size) for i in range(6000)] for size in (1, 2, 3, 4)]
+            before = tracemalloc.get_traced_memory()  # kept alive: freed, it would feed the call
+            tracemalloc.reset_peak()
+            call(argument)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            sys.settrace(tracer)
+            if not tracing:
+                tracemalloc.stop()
     del kept
     return peak - before[0]
 
@@ -899,16 +898,17 @@ def kept_by(call: Callable[[BaseException], object], argument: BaseException) ->
     file = inspect.getsourcefile(call)
     assert file is not None
     tracer = sys.gettrace()
-    tracemalloc.start()
-    try:
-        call(argument)
-        sys.settrace(None)
-        call(argument)
-        sys.settrace(tracer)
-        snapshot = tracemalloc.take_snapshot()
-    finally:
-        sys.settrace(tracer)
-        tracemalloc.stop()
+    with interpreter_held():
+        tracemalloc.start()
+        try:
+            call(argument)
+            sys.settrace(None)
+            call(argument)
+            sys.settrace(tracer)
+            snapshot = tracemalloc.take_snapshot()
+        finally:
+            sys.settrace(tracer)
+            tracemalloc.stop()
     traces = snapshot.filter_traces([tracemalloc.Filter(True, file)]).traces
     return len(traces)
 

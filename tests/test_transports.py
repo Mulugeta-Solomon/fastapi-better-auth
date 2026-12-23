@@ -44,7 +44,7 @@ from fastapi_better_auth._internal.httpx_transports import (
 from fastapi_better_auth._internal.transport import TransportFailure
 from tests.conftest import ANYIO_BACKENDS
 from tests.deadlines import GUARD, LONG, LeapingClock
-from tests.held_interpreter import Neighbour, allocating_beside
+from tests.held_interpreter import Neighbour, allocating_beside, interpreter_held
 from tests.scripted_server import (
     encoded,
     hangup,
@@ -338,14 +338,16 @@ async def test_capped_holds_the_buffer_to_the_cap_even_on_one_giant_chunk() -> N
 
 
 async def _peak_while_capping(response: _OneChunk) -> int:
-    """The traced peak while `_capped` refused `response`. It never suspends on such a one."""
-    tracemalloc.start()
-    try:
-        with pytest.raises(ResponseTooLarge):
-            await _capped(response, CAP)
-        _current, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
+    """The traced peak while `_capped` refused `response`. It never suspends on such a one, so
+    the interpreter can be held: a reading around a socket, as the gzip bomb's, cannot be."""
+    with interpreter_held():
+        tracemalloc.start()
+        try:
+            with pytest.raises(ResponseTooLarge):
+                await _capped(response, CAP)
+            _current, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
     return peak
 
 

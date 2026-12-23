@@ -1,17 +1,28 @@
-"""A thread that allocates beside a memory reading, on the reading's own cue.
+"""Memory readings no other thread is in, and a thread that shows what one would do to them.
 
-`tracemalloc` counts the whole process, so what another thread allocates while a reading is taken
-is in the reading. A `Neighbour` makes that certain: it is always asking for the interpreter, and
-the call being measured cues it and keeps running until it has acted or a while has passed.
+`tracemalloc` counts the whole process, so what another thread allocates or frees while a reading
+is taken is in the reading: a difference of two readings can then come out too big, too small or
+below zero. `interpreter_held` keeps every other thread from running. A `Neighbour` proves it: it
+is always asking for the interpreter, and the call being measured cues it and keeps running until
+it has acted or a while has passed.
 """
 
 from __future__ import annotations
 
+import _thread
+import gc
 import sys
 import threading
 import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+
+HELD_SECONDS = 1.0
+"""The switch interval while a reading is taken: how long this thread keeps the interpreter."""
+
+LONGEST_READING_SECONDS = 0.9
+"""A reading that took longer may have had a neighbour in it. Short of `HELD_SECONDS`, because a
+timed wait can end a timer tick early."""
 
 WAITING_SECONDS = 0.1
 """The switch interval while a neighbour runs: its wait for the interpreter is under way, with
@@ -22,6 +33,44 @@ SETTLE_SECONDS = 0.02
 
 MEET_SECONDS = 0.2
 """How long a cueing call keeps running: twice the neighbour's wait."""
+
+
+def _hand_over() -> None:
+    """Make another thread hold the interpreter, then take it back: the new thread cannot release
+    the lock without it. This one gives it up once, so it waits for a busy thread once or twice."""
+    ran = _thread.allocate_lock()
+    ran.acquire()
+    _thread.start_new_thread(ran.release, ())
+    ran.acquire()
+
+
+@contextmanager
+def interpreter_held() -> Generator[None]:
+    """No other thread is handed the interpreter in this block, and no collection runs in it.
+
+    A thread waiting for the interpreter asks for it only when a whole wait passes with no change
+    of holder (`take_gil`, CPython's `Python/ceval_gil`). So the switch interval is raised and the
+    interpreter then changes hands: a wait begun before that sees the change and asks for nothing,
+    and one begun after it lasts `HELD_SECONDS`. Raising the interval is not enough: a wait already
+    under way ends after the old interval and asks.
+
+    The block must not block or suspend. Start `tracemalloc` inside it: then no other thread owns
+    a traced block, so even a free made without the interpreter moves no count.
+    """
+    interval = sys.getswitchinterval()
+    collecting = gc.isenabled()
+    gc.disable()  # a finalizer may block, and blocking gives the interpreter away
+    sys.setswitchinterval(HELD_SECONDS)
+    try:
+        _hand_over()
+        started = time.monotonic()
+        yield
+        took = time.monotonic() - started
+        assert took < LONGEST_READING_SECONDS, f"the reading took {took:.2f} s: it proves nothing"
+    finally:
+        sys.setswitchinterval(interval)
+        if collecting:
+            gc.enable()
 
 
 class Neighbour:
