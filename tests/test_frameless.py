@@ -25,6 +25,8 @@ of any other class costs one base-setter call at a time.
 from __future__ import annotations
 
 import ast
+import contextlib
+import gc
 import inspect
 import math
 import os
@@ -41,6 +43,7 @@ from exceptiongroup import ExceptionGroup
 import fastapi_better_auth._internal.frameless as helper_module
 from fastapi_better_auth._internal.containment import GROUP_TYPES
 from fastapi_better_auth._internal.frameless import frameless
+from tests import held_interpreter
 from tests.held_interpreter import Neighbour, allocating_beside, interpreter_held
 from tests.memory_sites import (
     DROPPING_KINDS,
@@ -1021,6 +1024,31 @@ def test_the_second_instrument_reads_the_same_beside_an_allocating_thread() -> N
     alone, beside = alone_and_beside(read, holds_a_block)
 
     assert beside == alone
+
+
+@pytest.mark.parametrize("leaves", ["returns", "raises"])
+@pytest.mark.parametrize("seconds", [0.005, 0.1, 0.000057])
+def test_the_hold_puts_the_interval_and_the_collector_back(seconds: float, leaves: str) -> None:
+    """To the microsecond: CPython truncates, so the number read and set again can lose one."""
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(seconds)
+    before = sys.getswitchinterval()
+    try:
+        with contextlib.suppress(Interrupted), interpreter_held():
+            assert not gc.isenabled()
+            if leaves == "raises":
+                raise Interrupted("out of the block")
+
+        assert (sys.getswitchinterval(), gc.isenabled()) == (before, True)
+    finally:
+        sys.setswitchinterval(interval)
+
+
+def test_the_hold_fails_a_reading_that_outlasts_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(held_interpreter, "LONGEST_READING_SECONDS", 0.0)
+
+    with pytest.raises(AssertionError, match="proves nothing"), interpreter_held():
+        pass
 
 
 # ---------------------------------------------------------------- the first call

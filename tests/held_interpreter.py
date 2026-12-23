@@ -35,6 +35,12 @@ MEET_SECONDS = 0.2
 """How long a cueing call keeps running: twice the neighbour's wait."""
 
 
+def _set_back(interval: float) -> None:
+    """Restore what `sys.getswitchinterval` read. CPython truncates to whole microseconds, so the
+    number as read can come back one short: half a microsecond more lands on it."""
+    sys.setswitchinterval(interval + 5e-7)
+
+
 def _hand_over() -> None:
     """Make another thread hold the interpreter, then take it back: the new thread cannot release
     the lock without it. This one gives it up once, so it waits for a busy thread once or twice."""
@@ -68,7 +74,7 @@ def interpreter_held() -> Generator[None]:
         took = time.monotonic() - started
         assert took < LONGEST_READING_SECONDS, f"the reading took {took:.2f} s: it proves nothing"
     finally:
-        sys.setswitchinterval(interval)
+        _set_back(interval)
         if collecting:
             gc.enable()
 
@@ -130,4 +136,4 @@ def allocating_beside(act: Callable[[], object]) -> Generator[Neighbour]:
         yield neighbour
     finally:
         neighbour.stop()
-        sys.setswitchinterval(interval)
+        _set_back(interval)
