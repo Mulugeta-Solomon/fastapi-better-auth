@@ -197,10 +197,18 @@ class TestRefusalFramesNewGates:
         assert holding(error, COOKIE_VALUE, ignore=[connection, transport]) == []
 
     @pytest.mark.anyio
-    @pytest.mark.parametrize("keys_made", [0, 1], ids=["asking the cache", "remembering"])
+    @pytest.mark.parametrize(
+        ("keys_made", "calls"),
+        [(0, 0), (1, 0), (2, 1)],
+        ids=["asking the cache", "asking it again", "remembering"],
+    )
     @pytest.mark.parametrize("configured", [{"secret": SECRET}, {}], ids=["a secret", "none"])
     async def test_a_failed_allocation_for_the_cache_key_holds_no_credential(
-        self, configured: dict[str, Any], keys_made: int, monkeypatch: pytest.MonkeyPatch
+        self,
+        configured: dict[str, Any],
+        keys_made: int,
+        calls: int,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         made: list[bytes] = []
         real = negative_cache._key  # pyright: ignore[reportPrivateUsage]
@@ -219,7 +227,7 @@ class TestRefusalFramesNewGates:
         with pytest.raises(MemoryError) as caught:  # a direct caller, not the dispatcher
             await built.verify(credential, User)
 
-        assert (transport.calls, built.remembered) == (keys_made, 0)
+        assert (transport.calls, built.remembered) == (calls, 0)
         assert holding(caught.value, TOKEN, ignore=[credential, transport]) == []
         assert holding(caught.value, COOKIE_VALUE, ignore=[credential, transport]) == []
 

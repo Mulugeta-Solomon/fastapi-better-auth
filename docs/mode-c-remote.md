@@ -161,13 +161,15 @@ outbound calls by construction:
 3. If you configured a secret, the signature is verified locally against the keyring. A forgery
    stops here and never becomes traffic.
 4. A `200`-with-`null` verdict is remembered for 30 seconds by default, keyed on the whole cookie
-   value after percent-decoding, so repeating one forged cookie costs one upstream call per window
-   rather than one per request. A new value each time is not in the cache; step 3 is what stops that.
+   value after percent-decoding, so repeating one forged cookie does not cost one upstream call per
+   request. A new value each time is not in the cache; step 3 is what stops that.
 5. If upstream has recently answered `429`, the backoff latch refuses without calling it again.
 6. If the readiness probe has not passed yet, it runs now (at most once per ten seconds), and the
    request is refused until it passes.
 7. Only then the call, through a concurrency limiter (8 in flight by default) so one stalled auth
-   service cannot park every worker task.
+   service cannot park every worker task. A request that has its slot goes through steps 4 and 5
+   once more before it calls. So of the copies of one forged cookie that arrive together, only those
+   in a slot before the first `null` comes back make a call.
 
 Then the answer is checked rather than trusted: the returned `session.token` must match the token
 that was forwarded, expiry is enforced here, and bans are enforced here. Anything else — a non-200,
