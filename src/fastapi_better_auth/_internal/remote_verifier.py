@@ -288,9 +288,8 @@ class RemoteVerifier:
             clock=self._clock,
         )
         self._backoff = BackoffLatch(clock=self._clock)
-        # anyio.CapacityLimiter binds to the running backend at construction and raises
-        # AsyncLibraryNotFoundError if built outside a loop (D-198), so it is built lazily on
-        # first use; the count is stored here.
+        # Built on first use (D-198), though anyio would allow it here too. Either way it stays
+        # on the first backend that uses it.
         self._limiter_instance: anyio.CapacityLimiter | None = None
         self._probe_lock = NewestThenOldestLock()
         self._probed_ok = False
