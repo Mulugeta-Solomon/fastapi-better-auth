@@ -249,16 +249,20 @@ class Untaken:
 
 
 @pytest.mark.anyio
-async def test_the_answer_is_taken_without_the_lock() -> None:
-    """An error there is followed by `settle`, on the event loop, which waits for the lock."""
+async def test_the_answer_is_taken_out_of_the_slot_without_the_lock() -> None:
+    """An error there is followed by `settle`, on the event loop, which waits for the lock. The
+    slot keeps nothing of what it answered."""
     limiter = anyio.CapacityLimiter(1)
     slot = SLOT(limiter, lambda _callback: None)
     await limiter.acquire_on_behalf_of(slot)
-    slot.hold(lambda: "the answer")
+    slot.hold(lambda: TOKEN)
     slot.start()
     slot._lock = Untaken()  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
 
-    assert (slot.answer(), limiter.borrowed_tokens) == ("the answer", 0)
+    assert reaches(slot, TOKEN)
+    answered = slot.answer() == TOKEN
+
+    assert (answered, limiter.borrowed_tokens, reaches(slot, TOKEN)) == (True, 0, False)
 
 
 @pytest.mark.anyio
