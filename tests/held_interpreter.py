@@ -74,6 +74,7 @@ def interpreter_held() -> Generator[None]:
     sys.setswitchinterval(HELD_SECONDS)
     try:
         _hand_over()
+        # After the hand-over: beside a thread that never lets go, that alone can take a second.
         started = time.monotonic()
         yield
         took = time.monotonic() - started
@@ -132,9 +133,9 @@ class Neighbour:
 def allocating_beside(act: Callable[[], object]) -> Generator[Neighbour]:
     """A started `Neighbour`, already waiting for the interpreter this thread holds."""
     interval = sys.getswitchinterval()
-    sys.setswitchinterval(WAITING_SECONDS)
     neighbour = Neighbour(act)
     neighbour.start()
+    sys.setswitchinterval(WAITING_SECONDS)
     try:
         time.sleep(0.001)  # it runs; getting the interpreter back sends it into a new wait
         settled = time.monotonic() + SETTLE_SECONDS
