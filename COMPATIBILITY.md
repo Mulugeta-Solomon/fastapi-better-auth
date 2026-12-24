@@ -247,8 +247,10 @@ Two watched files changed, and nothing this library depends on moved. The lines 
 
 ### Between 1.7.31 and 1.7.32
 
-Three watched files changed, and the keys, stored documents and answers this library reads are as
-they were. The lines are those of `better-auth@1.7.32`; `better-call` is still `1.4.6`.
+Three watched files changed. The keys, stored documents and answers this library reads have the form
+they had. One thing a user could meet differs: with Redis, a session can be gone up to a second before
+it expires, as the second point says. The lines are those of `better-auth@1.7.32`; `better-call` is
+still `1.4.6`.
 
 - **`dist/api/rate-limiter/index.mjs`: the warning that no client address was found now comes after
   the custom rules** (`:276-279`, after `:258-275`). A request on a path whose rule is `false` returns
