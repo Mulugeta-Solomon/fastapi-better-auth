@@ -22,6 +22,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import venv
 from collections.abc import Callable, Sequence
 from typing import Protocol, cast
 
@@ -521,6 +522,34 @@ def test_the_default_reader_answers_none_for_a_distribution_that_is_not_installe
     script: InstallScript,
 ) -> None:
     assert script.installed_version(sys.executable, "no-such-distribution-wp92") is None
+
+
+def interpreter_holding(folder: pathlib.Path, dist: str, version_header: str) -> str:
+    """An interpreter of a fresh environment with `dist` installed as metadata alone."""
+    venv.EnvBuilder(symlinks=sys.platform != "win32").create(folder)
+    python = folder / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    ask = "import sysconfig; print(sysconfig.get_path('purelib'))"
+    purelib = subprocess.check_output([str(python), "-I", "-c", ask], text=True).strip()
+    info = pathlib.Path(purelib) / f"{dist.replace('-', '_')}-1.2.3.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(
+        f"Metadata-Version: 2.1\nName: {dist}\nVersion: {version_header}\n", encoding="utf-8"
+    )
+    return str(python)
+
+
+def test_the_default_reader_hands_back_every_line_of_a_version_that_spans_two(
+    script: InstallScript, tmp_path: pathlib.Path
+) -> None:
+    """A folded `Version` header reads as two lines. A reader that kept only the first would
+    hand back `1.2.3`, which settles a wait for it."""
+    python = interpreter_holding(tmp_path / "env", "folded-version", "1.2.3\n version=9.9.9")
+
+    found = script.installed_version(python, "folded-version")
+
+    assert found is not None
+    assert [line.strip() for line in found.splitlines()] == ["1.2.3", "version=9.9.9"]
+    assert script.VERSION.fullmatch(found) is None
 
 
 def test_the_default_reader_answers_none_when_its_command_outlives_the_timeout(
