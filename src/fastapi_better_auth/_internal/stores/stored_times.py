@@ -4,7 +4,7 @@ A column with no time zone holds digits, and `upstream.as_moment` reads them as 
 can write its server's local time there, and a time is then wrong by that server's offset. Nothing
 in a row says which was meant, so nobody is refused; but a session created in the future was not
 written in UTC, and that much a store can say, once. It sees only a server ahead of UTC, and only
-until the offset has passed since the sign-in: silence proves nothing.
+until the offset, less `AHEAD_MINUTES`, has passed since the sign-in: silence proves nothing.
 """
 
 from __future__ import annotations
