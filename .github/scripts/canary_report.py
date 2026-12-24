@@ -35,8 +35,9 @@ expected matrix, lists the open `canary` issues with their last-update times, an
   Updates" workflow, where a failure otherwise tells nobody. It files one issue when it could not
   check (it failed, or it was cancelled, which here means its time limit ran out or its runner was
   lost), closed when it checked again; and one issue per failed key, an ecosystem and directory
-  whose latest scheduled run failed, filed once when none is open under exactly its title and
-  never commented on. A passed key closes the open issues under its title. Every close needs an
+  whose latest scheduled run failed or which had no completed scheduled run (`none` for its run
+  id), filed once when none is open under exactly its title and never commented on. A passed key
+  closes the open issues under its title. Every close needs an
   issue last updated before the job answered (`--dependabot-at`), a skipped job plans and closes
   nothing, a key in neither list closes nothing, and a refused time or a malformed `failed` or
   `passed` (read, strictly, only on a success) plans nothing for this job and fails the report
@@ -104,6 +105,7 @@ from canary_results import (
     ATTEMPT,
     CLOCK_SKEW,
     LANES,
+    NO_RUN,
     TIMESTAMP_FORMAT,
     UNRESOLVED,
     VERSION,
@@ -152,7 +154,7 @@ DEPENDABOT_DIRECTORY = r"(?P<directory>/[A-Za-z0-9._/-]{0,149})"
 """At most 150 characters with the slash: GitHub caps an issue title at 256, and the longest title
 these patterns admit must fit."""
 DEPENDABOT_FAILED_ENTRY = re.compile(
-    rf"{DEPENDABOT_ECOSYSTEM}:{DEPENDABOT_DIRECTORY}=(?P<run>[1-9][0-9]{{0,19}})"
+    rf"{DEPENDABOT_ECOSYSTEM}:{DEPENDABOT_DIRECTORY}=(?P<run>[1-9][0-9]{{0,19}}|{NO_RUN})"
 )
 DEPENDABOT_PASSED_ENTRY = re.compile(rf"{DEPENDABOT_ECOSYSTEM}:{DEPENDABOT_DIRECTORY}")
 DEPENDABOT_MAX_ENTRIES = 100
@@ -295,8 +297,8 @@ def close_matching(
 
 @dataclass(frozen=True)
 class DependabotKeys:
-    """What the Dependabot job's success answered: the keys whose latest scheduled run failed,
-    each with that run's id, and the keys whose latest scheduled run passed."""
+    """What the Dependabot job's success answered: the failed keys, each with its latest scheduled
+    run's id or `NO_RUN` when none completed, and the keys whose latest scheduled run passed."""
 
     failed: tuple[tuple[Key, str], ...] = ()
     passed: tuple[Key, ...] = ()
@@ -524,7 +526,11 @@ def plan_dependabot(context: Context) -> list[Action]:
     for (ecosystem, directory), run_id in keys.failed:
         title = DEPENDABOT_FAILED.format(ecosystem=ecosystem, directory=directory)
         if not any(issue.title == title for issue in context.open_issues):
-            body = dependabot_failed_body(ecosystem, directory, run_id, context.run_url)
+            body = (
+                dependabot_quiet_body(ecosystem, directory)
+                if run_id == NO_RUN
+                else dependabot_failed_body(ecosystem, directory, run_id, context.run_url)
+            )
             actions.append(Create(title, body))
     for ecosystem, directory in keys.passed:
         title = DEPENDABOT_FAILED.format(ecosystem=ecosystem, directory=directory)
@@ -545,6 +551,18 @@ def dependabot_failed_body(ecosystem: str, directory: str, run_id: str, run_url:
         "that run's log, then fix the cause. This issue closes by itself when a later scheduled "
         f"run of {ecosystem} in {directory} passes; if it is closed by hand before that, it is "
         "filed again by the next canary run. It is not commented on again."
+    )
+
+
+def dependabot_quiet_body(ecosystem: str, directory: str) -> str:
+    """For a key with no run to link. The days are `dependabot_runs.WINDOW`; a test holds them."""
+    return (
+        f"No scheduled Dependabot run for {ecosystem} in {directory} completed in the last 21 "
+        "days, so updates there may have stopped. Nothing else reports this. Look at the "
+        "repository's Dependabot page and at the block for it in .github/dependabot.yml. This "
+        f"issue closes by itself when a later scheduled run of {ecosystem} in {directory} passes; "
+        "if it is closed by hand before that, it is filed again by the next canary run. It is not "
+        "commented on again."
     )
 
 
@@ -1077,7 +1095,8 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     summary.add_argument(
         "--dependabot-failed",
         default="",
-        help="needs.dependabot-runs.outputs.failed: `ecosystem:directory=run_id` entries, or empty",
+        help="needs.dependabot-runs.outputs.failed: `ecosystem:directory=run_id` entries "
+        "(`none` for a key with no run), or empty",
     )
     summary.add_argument(
         "--dependabot-passed",

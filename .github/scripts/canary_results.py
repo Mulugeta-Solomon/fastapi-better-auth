@@ -35,6 +35,8 @@ TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
 CLOCK_SKEW = dt.timedelta(seconds=60)
 """How far a leg's clock may run ahead of the report job's before its result is refused."""
 UNRESOLVED = "unresolved"
+NO_RUN = "none"
+"""In the Dependabot job's `failed`, where the run id goes, for a key with no run to name."""
 
 
 class Rejected(ValueError):

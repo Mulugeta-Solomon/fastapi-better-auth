@@ -73,6 +73,10 @@ HARNESS = key_title("docker_compose", "/harness")
 NEWEST = key_title("docker_compose", "/harness/backends/newest")
 
 
+def load_dependabot_runs_window() -> dt.timedelta:
+    return load_script_module("dependabot_runs").WINDOW
+
+
 def stamp(moment: dt.datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -324,6 +328,7 @@ def test_the_title_names_the_key_and_never_the_run(script: Report, tmp_path: pat
         ("uv:/=1", UV),
         ("docker:/harness/auth-server=2", DOCKER),
         ("docker_compose:/harness=3", HARNESS),
+        ("docker:/harness/auth-server=none", DOCKER),
     ],
 )
 def test_a_failed_key_whose_issue_is_open_plans_nothing_not_even_a_comment(
@@ -847,6 +852,75 @@ def test_this_job_alone_is_something_to_report(
     assert code == 0
     assert "nothing to report" not in capsys.readouterr().out
     assert created_titles(gh) == ([CANNOT] if result != "success" else [UV])
+
+
+# --- a quiet key: configured, with no completed scheduled run -------------------------------------
+
+QUIET = "docker:/harness/auth-server=none"
+
+
+def test_a_quiet_key_and_a_failed_key_each_file_an_issue_with_its_own_body(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    gh = Gh({})
+
+    code = answered(script, tmp_path, gh, failed=f"{QUIET} uv:/={FAILED_RUN}")
+
+    assert code == 0
+    assert sorted(created_titles(gh)) == sorted([DOCKER, UV])
+    quiet, failed = body_of(gh, DOCKER), body_of(gh, UV)
+    assert f"actions/runs/{FAILED_RUN}" in failed
+    days = load_dependabot_runs_window().days
+    assert f"completed in the last {days} days" in quiet
+    assert "docker in /harness/auth-server" in quiet
+    assert "Dependabot page" in quiet
+    assert ".github/dependabot.yml" in quiet
+    assert "closes by itself when a later scheduled run" in quiet
+    assert "closed by hand" in quiet
+    assert "/actions/runs/" not in quiet, "there is no run to link"
+    assert "failed" not in quiet, "no run of it failed"
+
+
+def test_a_quiet_keys_issue_closes_when_a_scheduled_run_of_it_passes(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    gh = Gh({44: DOCKER}, updated={44: stamp(ANSWER - MINUTE)})
+
+    code = answered(script, tmp_path, gh, passed="docker:/harness/auth-server")
+
+    assert code == 0
+    assert numbers(gh.of("close")) == ["44"]
+
+
+@pytest.mark.parametrize(
+    ("failed", "passed"),
+    [
+        ("uv:/=None", ""),
+        ("uv:/=NONE", ""),
+        ("uv:/=null", ""),
+        ("uv:/=never", ""),
+        ("uv:/=nonex", ""),
+        ("uv:/=none=1", ""),
+        ("uv:/=", ""),
+        ("none", ""),
+        ("", "uv:/=none"),
+        ("uv:/=none", "uv:/"),
+    ],
+)
+def test_none_is_read_only_as_a_failed_keys_run_id(
+    script: Report,
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    failed: str,
+    passed: str,
+) -> None:
+    gh = Gh({41: CANNOT}, updated={41: stamp(ANSWER - MINUTE)})
+
+    code = answered(script, tmp_path, gh, failed=failed, passed=passed)
+
+    assert code == 1
+    assert len(errors(capsys)) == 1
+    assert gh.calls == []
 
 
 # --- the argument and the job result -----------------------------------------------------------------
