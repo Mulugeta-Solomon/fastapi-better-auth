@@ -78,7 +78,7 @@ def parse_session_document(document: Mapping[str, Any], subject: str) -> StoredS
                 expires_at=expires_at,
                 payload=payload,
                 user=user,
-                # A number is an id too, where the database generates them.
+                # Better Auth writes text; an application's own writer may store a number.
                 impersonated_by=as_text(payload.get("impersonatedBy"))
                 or as_integer_text(payload.get("impersonatedBy")),
                 id=as_text(payload.get("id")),

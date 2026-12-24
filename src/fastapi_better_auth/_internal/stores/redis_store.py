@@ -252,7 +252,7 @@ class RedisSessionStore:
 
     **One session is one user.** The revocation time is read by `session.userId` and the user
     handed on is the embedded one, so a document where `session.userId` and `user.id` differ is
-    refused. Better Auth does not write one; an application's own code can.
+    refused. Better Auth writes one id into both; an application's own code can make them differ.
 
     The token is compared as UTF-8 bytes. A `str` carrying an unpaired surrogate cannot be
     encoded and raises rather than returning a miss - but it is unreachable through the real entry

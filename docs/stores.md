@@ -183,11 +183,6 @@ changes there. Revoking one session, or every session but the current one, write
 Better Auth deletes only those sessions' keys, and the user's other sessions stay valid, for
 Better Auth and for this store alike.
 
-**The stored session and its user must be one.** If `session.userId` and `user.id` differ, the
-lookup is a miss and a `WARNING` is logged, because the first names the revocation time and the
-second is who the request would be. Better Auth's own sessions are not affected; code of your own
-that gives a session another `userId` is.
-
 **A Redis ACL must let the store read that key too.** Its full name is
 `<key_prefix>revoked-sessions-before-<userId>`, so an ACL that allows `GET` on the whole prefix
 already covers it. The second `GET` is sent only when the first found a session the store could
@@ -202,6 +197,13 @@ whole number of milliseconds, or the session has no readable `createdAt` while t
 the lookup is a miss and a `WARNING` is logged. Better Auth's own comparison lets such a session
 through. This store does not, so a wrong value in that key refuses every session of that user
 until the key is corrected or expires.
+
+**The stored session and the user beside it must be the same person.** If `session.userId` and
+`user.id` differ, the lookup is a miss and a `WARNING` is logged, because the first names the
+revocation time and the second is who the request would be. Better Auth writes one id into both.
+Code of your own can make them differ: a hook that gives a session another `userId`, or an id handed
+to Better Auth in another spelling, such as an upper-case uuid from the passkey plugin's
+`resolveUser`.
 
 **The two deadlines apply to a client built from `url`.** An option of the same name in the URL's
 query string, such as `?socket_timeout=5`, wins over the argument. Either way the value must be a

@@ -12,9 +12,11 @@ notes". The full release notes for each version are on the
 
 ### Upgrade notes
 
-- **`RedisSessionStore` refuses a stored session whose `session.userId` and `user.id` differ.** An
-  application whose own code gives a session another `userId` than the user stored beside it is now
-  answered as signed out, with a `WARNING`. Better Auth's own sessions are not affected.
+- **`RedisSessionStore` refuses a stored session whose `session.userId` and `user.id` differ.** Better
+  Auth writes one id into both. Code of your own can make them differ: a hook that gives a session
+  another `userId`, or an id handed to Better Auth in another spelling, such as an upper-case uuid
+  from the passkey plugin's `resolveUser`. Such a session is now answered as signed out, with a
+  `WARNING`.
 
 ### Changed
 
