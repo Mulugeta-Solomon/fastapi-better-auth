@@ -27,7 +27,7 @@ import re
 import uuid
 from enum import Enum
 
-from .upstream import as_text
+from .upstream import as_integer_text, as_text
 
 
 class IdKind(Enum):
@@ -69,7 +69,7 @@ forms, so they are not read as one."""
 def read_id(kind: IdKind, value: object) -> str | None:
     """The canonical text of an id read from a column of this kind, or `None` if it is not one."""
     if kind is IdKind.INTEGER:
-        return _integer_text(value)
+        return as_integer_text(value)
     if kind is IdKind.UUID:
         return _uuid_text(value)
     return as_text(value)
@@ -90,13 +90,6 @@ def bind_id(
     if kind is IdKind.UUID:
         return _uuid_value(candidate)
     return candidate
-
-
-def _integer_text(value: object) -> str | None:
-    # `bool` is an `int` subclass; a `True` read from an id column is not the id 1.
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return str(value)
 
 
 def _uuid_text(value: object) -> str | None:

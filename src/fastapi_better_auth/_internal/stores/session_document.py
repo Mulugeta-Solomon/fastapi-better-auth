@@ -28,7 +28,7 @@ from typing import Any, cast
 
 from .diagnostics import unusable
 from .records import StoredSession, StoredUser
-from .upstream import as_flag, as_moment, as_text
+from .upstream import as_flag, as_integer_text, as_moment, as_text
 
 SESSION_KEY = "session"
 USER_KEY = "user"
@@ -78,7 +78,9 @@ def parse_session_document(document: Mapping[str, Any], subject: str) -> StoredS
                 expires_at=expires_at,
                 payload=payload,
                 user=user,
-                impersonated_by=as_text(payload.get("impersonatedBy")),
+                # A number is an id too, where the database generates them.
+                impersonated_by=as_text(payload.get("impersonatedBy"))
+                or as_integer_text(payload.get("impersonatedBy")),
                 id=as_text(payload.get("id")),
             )
         except BaseException as exc:  # noqa: BLE001 - the same object is raised below
