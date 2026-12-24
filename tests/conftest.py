@@ -14,6 +14,7 @@ from collections.abc import Generator
 import pytest
 
 from tests.recursion_limit import REACHES_RECURSION_LIMIT, collector_paused
+from tests.windows_loop import drop_aborted_self_pipe_reads
 
 ANYIO_BACKENDS = ("asyncio", "trio")
 
@@ -38,6 +39,7 @@ def _load_the_speed_independent_profile() -> None:
 
 
 _load_the_speed_independent_profile()
+drop_aborted_self_pipe_reads()
 
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 NO_PROXY_SPELLINGS = ("NO_PROXY", "no_proxy")
