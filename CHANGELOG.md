@@ -10,7 +10,9 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
-Nothing yet.
+### Changed
+
+- `VERIFIED_BETTER_AUTH` now ends with 1.7.32. The canary tests it as a pinned version.
 
 ## [0.9.5] - 2026-12-24
 

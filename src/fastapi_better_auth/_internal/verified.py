@@ -10,6 +10,7 @@ VERIFIED_BETTER_AUTH: tuple[str, ...] = (
     "1.7.28",
     "1.7.29",
     "1.7.31",
+    "1.7.32",
 )
 """The Better Auth versions this release was **tested against**, oldest first, newest last.
 
