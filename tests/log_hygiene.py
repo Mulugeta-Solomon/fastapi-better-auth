@@ -415,6 +415,24 @@ def broken_log_filter() -> Generator[None, None, None]:
         library.removeFilter(broken)
 
 
+class _BrokenHandler(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        raise RuntimeError("a deployment's log handler is broken")
+
+
+@contextlib.contextmanager
+def broken_log_handler() -> Generator[None, None, None]:
+    """A handler on this library's logger whose `emit` raises, with nothing of its own to
+    contain it: the raise leaves through `logger.warning` too."""
+    library = logging.getLogger(LIBRARY_LOGGER)
+    broken = _BrokenHandler()
+    library.addHandler(broken)
+    try:
+        yield
+    finally:
+        library.removeHandler(broken)
+
+
 @contextlib.contextmanager
 def capturing() -> Generator[list[logging.LogRecord], None, None]:
     """Every record on the root logger at DEBUG - this library's and a consumer's alike.
