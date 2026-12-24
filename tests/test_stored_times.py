@@ -43,7 +43,7 @@ from tests.log_hygiene import (
     manifest_site,
     rendered,
 )
-from tests.stores import SESSION_ID, SESSION_ROW, TOKEN, USER_ID, USER_ROW, StoreFixture
+from tests.stores import EXPIRES_AT, SESSION_ID, SESSION_ROW, TOKEN, USER_ID, USER_ROW, StoreFixture
 from tests.user_half import USER_FIELDS, library_holders, outside_holders
 
 Store = SqlAlchemySessionStore | SyncStoreAdapter
@@ -52,6 +52,7 @@ SITE = manifest_site("a stored session's createdAt has no time zone")
 CLOCK = "fastapi_better_auth._internal.stores.stored_times.wall_clock"
 INSTANT = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
 """The frozen instant, and when the seeded session was created. The seed never expires."""
+OTHER_TOKEN = "another-session-token-0123456789"
 NINE_HOURS = timedelta(hours=9)
 HALF_AN_HOUR = timedelta(minutes=30)
 
@@ -119,9 +120,19 @@ def application(store: Store) -> FastAPI:
 
     @app.get("/me")
     async def me(session: Session[User] = Depends(current)) -> dict[str, str]:
-        return {"user": session.user.id}
+        return {
+            "user": session.user.id,
+            "session": str(session.id),
+            "expires": str(session.expires_at),
+        }
 
     return app
+
+
+async def asked(app: FastAPI) -> httpx.Response:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="https://api.example.com") as http:
+        return await http.get("/me", headers={"cookie": f"{COOKIE}={sign(TOKEN)}"})
 
 
 @pytest.mark.anyio
@@ -142,12 +153,11 @@ async def test_a_session_that_expired_an_hour_ago_is_still_accepted_and_now_it_i
             },
         )
     )
-    transport = httpx.ASGITransport(app=application(store))
 
-    async with httpx.AsyncClient(transport=transport, base_url="https://api.example.com") as http:
-        answer = await http.get("/me", headers={"cookie": f"{COOKIE}={sign(TOKEN)}"})
+    answer = await asked(application(store))
 
-    assert (answer.status_code, answer.json()) == (200, {"user": USER_ID})
+    assert answer.status_code == 200
+    assert answer.json()["user"] == USER_ID
     assert len(said(records)) == 1
 
 
@@ -166,13 +176,48 @@ async def test_the_same_session_written_in_utc_is_refused_and_nothing_is_said(
             },
         )
     )
-    transport = httpx.ASGITransport(app=application(store))
 
-    async with httpx.AsyncClient(transport=transport, base_url="https://api.example.com") as http:
-        answer = await http.get("/me", headers={"cookie": f"{COOKIE}={sign(TOKEN)}"})
+    answer = await asked(application(store))
 
     assert answer.status_code == 401
     assert said(records) == []
+
+
+class Raising(logging.Filter):
+    """A deployment's broken log filter, keeping the template of each line it raised on."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.met: list[str] = []
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        self.met.append(str(record.msg))
+        raise RuntimeError("a deployment's log filter is broken")
+
+
+@pytest.mark.anyio
+async def test_a_log_filter_that_raises_on_the_line_changes_no_answer(
+    build: StoreFixture, frozen: datetime
+) -> None:
+    """Reporting may not change the answer: the first user a store reads is let in as the next
+    one is, with the session a working filter gives. The line is not tried again."""
+    expected = await asked(application(build(**created(NINE_HOURS))[0]))
+    app = application(build(**created(NINE_HOURS))[0])
+    broken = Raising()
+    library = logging.getLogger(LIBRARY_LOGGER)
+
+    library.addFilter(broken)
+    try:
+        answers = [await asked(app) for _ in range(2)]
+    finally:
+        library.removeFilter(broken)
+
+    assert expected.status_code == 200
+    assert [(answer.status_code, answer.json()) for answer in answers] == [
+        (200, expected.json()),
+        (200, expected.json()),
+    ]
+    assert broken.met == [SITE.template]
 
 
 # ---------------------------------------------------------------- when it is said
@@ -257,6 +302,49 @@ async def test_a_row_the_store_refuses_says_only_why(
 
     ours = [record.msg for record in records if record.name == LIBRARY_LOGGER]
     assert ours == [manifest_site("stored %s is unusable").template]
+
+
+FOLDED = TOKEN.swapcase()
+"""Another token, which a case-insensitive token column finds the seeded row under."""
+
+
+@pytest.mark.anyio
+async def test_a_row_found_under_another_token_says_only_that(
+    build: StoreFixture, frozen: datetime, records: list[logging.LogRecord]
+) -> None:
+    store, _ = build(**created(NINE_HOURS), token_collation="NOCASE")
+
+    assert await store.fetch_session_by_token(FOLDED) is None
+
+    ours = [record.msg for record in records if record.name == LIBRARY_LOGGER]
+    assert ours == [manifest_site("stored %s is unusable").template]
+
+
+@pytest.mark.anyio
+async def test_that_refusal_raising_leaves_nothing_of_the_row_in_a_library_frame(
+    build: StoreFixture, frozen: datetime
+) -> None:
+    """The refusal made after every field was read: a broken log filter raises out of the lookup,
+    and no library frame holds either token, an id, the user, or a time as the row or the record
+    has it."""
+    store, _ = build(
+        **created(NINE_HOURS),
+        users=({**USER_ROW, **USER_FIELDS},),
+        token_collation="NOCASE",
+    )
+    await store.connect()
+
+    with broken_log_filter(), pytest.raises(RuntimeError) as caught:
+        await store.fetch_session_by_token(FOLDED)
+
+    moments = (EXPIRES_AT, written(INSTANT, NINE_HOURS))
+    times = [repr(shape) for m in moments for shape in (m, m.replace(tzinfo=None))]
+    seen = walked(caught.value, Looking((TOKEN, FOLDED, SESSION_ID, USER_ID, *times)))
+    assert str(caught.value) == "a deployment's log filter is broken"
+    assert "sqlalchemy_core.py:session_from" in seen.library_frames
+    assert "diagnostics.py:unusable" in seen.library_frames
+    assert (seen.held_in_library, seen.shown.in_library) == ((), ())
+    assert (library_holders(caught.value), outside_holders(caught.value)) == ([], [])
 
 
 # ---------------------------------------------------------------- what the driver hands over
@@ -345,6 +433,26 @@ async def test_it_is_said_once_by_a_store_and_the_answer_is_the_same_after(
 
 
 @pytest.mark.anyio
+async def test_an_ordinary_session_first_does_not_use_the_line_up(
+    build: StoreFixture, frozen: datetime, records: list[logging.LogRecord]
+) -> None:
+    """A deployment's older sessions are not in the future: they come first, and say nothing."""
+    later = {
+        **SESSION_ROW,
+        "id": "second-session",
+        "token": OTHER_TOKEN,
+        "createdAt": written(INSTANT, NINE_HOURS),
+    }
+    store, _ = build(sessions=({**SESSION_ROW, "createdAt": INSTANT}, later))
+
+    assert await store.fetch_session_by_token(TOKEN) is not None
+    before = len(said(records))
+    assert await store.fetch_session_by_token(OTHER_TOKEN) is not None
+
+    assert (before, len(said(records))) == (0, 1)
+
+
+@pytest.mark.anyio
 async def test_each_store_says_it_for_itself(
     build: StoreFixture, frozen: datetime, records: list[logging.LogRecord]
 ) -> None:
@@ -391,28 +499,3 @@ def test_the_section_the_line_names_is_on_the_page_it_names() -> None:
 
     assert SITE.template.endswith('See "Stored times" in docs/stores.md.')
     assert "### Stored times" in page.read_text(encoding="utf-8").splitlines()
-
-
-@pytest.mark.anyio
-async def test_a_raising_filter_costs_one_lookup_and_leaves_nothing_in_a_store_frame(
-    build: StoreFixture, frozen: datetime, records: list[logging.LogRecord]
-) -> None:
-    """As `tests/test_store_report_frames.py` holds the refusals to: a deployment's broken log
-    filter raises out of the lookup, and no library frame holds the token, an id, the user or the
-    time. The store's latch fires before the line is logged, so the next lookup is answered."""
-    store, _ = build(**created(NINE_HOURS), users=({**USER_ROW, **USER_FIELDS},))
-    await store.connect()
-
-    with broken_log_filter(), pytest.raises(RuntimeError) as caught:
-        await store.fetch_session_by_token(TOKEN)
-    with broken_log_filter():
-        answered = await store.fetch_session_by_token(TOKEN) is not None
-
-    stamp = repr(written(INSTANT, NINE_HOURS).replace(tzinfo=None))
-    seen = walked(caught.value, Looking((TOKEN, SESSION_ID, USER_ID, stamp)))
-    assert str(caught.value) == "a deployment's log filter is broken"
-    assert "sqlalchemy_core.py:session_from" in seen.library_frames
-    assert "diagnostics.py:created_ahead" in seen.library_frames
-    assert (seen.held_in_library, seen.shown.in_library) == ((), ())
-    assert (library_holders(caught.value), outside_holders(caught.value)) == ([], [])
-    assert answered
