@@ -555,13 +555,14 @@ def session_from(
         raise failure
     finally:
         # A warning a broken log filter raised propagates through here (`diagnostics.unusable`):
-        # the token, the rows and the session read from them all carry it, and `user` is the
-        # user's personal data.
+        # the token, the rows and the session read from them all carry it, and `user` and the ids
+        # are the user's personal data.
         rows = ()
         row = None
         payload = {}
         token = ""
         stored_token = user = None
+        session_id = user_id = expires_at = None
         failure = None
 
 
@@ -634,6 +635,7 @@ def user_from(
         row = None
         subject = ""
         payload = {}
+        identifier = None
         recorded = None
         failure = None
 
