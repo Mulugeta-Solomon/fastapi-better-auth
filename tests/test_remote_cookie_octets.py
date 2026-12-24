@@ -134,21 +134,6 @@ async def test_a_quoted_cookie_value_is_refused() -> None:
 
 
 @pytest.mark.anyio
-async def test_a_non_octet_byte_in_one_chunk_refuses_the_reassembled_cookie() -> None:
-    head, tail = COOKIE_VALUE[:16], COOKIE_VALUE[16:]
-    transport = RecordingTransport(Reply(b"null"))
-    connection = raw_cookie_connection(
-        (f"{COOKIE_NAME}.0", head), (f"{COOKIE_NAME}.1", f"x\r\ny{tail}")
-    )
-
-    with pytest.raises(InvalidCredential) as caught:
-        await run(cold(transport), connection)
-
-    assert "cookie-octet" in caught.value.reason
-    assert transport.calls == 0
-
-
-@pytest.mark.anyio
 async def test_the_refusal_reason_carries_no_cookie_byte() -> None:
     value = poisoned("\r\n")
     with pytest.raises(InvalidCredential) as caught:

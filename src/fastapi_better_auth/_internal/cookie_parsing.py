@@ -1,10 +1,10 @@
 """The structural half of cookie mode: a raw cookie header down to a token and its signature.
 
 No cryptography lives here, on purpose. This module reads the request's own bytes and proves
-their *shape* - which name is present, how chunks reassemble, that the signature is 44 standard
-base64 characters over 32 bytes - and never recomputes an HMAC or touches a secret. That is the
-verifier's job, and keeping the two apart is what lets the keyring's one `compare_digest` be the
-only comparison the "bad signature" invariant has to watch.
+their *shape* - which name is present and how often, that the signature is 44 standard base64
+characters over 32 bytes - and never recomputes an HMAC or touches a secret. That is the verifier's
+job, and keeping the two apart is what lets the keyring's one `compare_digest` be the only
+comparison the "bad signature" invariant has to watch.
 
 Every rejection is `InvalidCredential`, and every one carries a distinct reason: a mutation that
 drops one guard changes the reason a test pins rather than only the accept/reject a later guard
@@ -29,7 +29,6 @@ from .reasons import fingerprint
 SIGNATURE_LENGTH = 44
 HMAC_BYTES = 32
 MAX_COOKIE_BYTES = 8192
-MAX_CHUNKS = 100
 MAX_COOKIE_HEADER_BYTES = 16384
 """The largest joined Cookie header this library will parse - 16 KiB, above any real browser's.
 
@@ -86,21 +85,6 @@ def cookie_pairs(header: str) -> tuple[tuple[str, str], ...]:
     return tuple(pairs)
 
 
-def acceptable_names(base: str) -> frozenset[str]:
-    """Every cookie name this verifier will treat as its own: the base and its chunk names.
-
-    The single configured base - `secure_cookies` decides whether that is the `__Secure-`-prefixed
-    name or the plain one, never both - joined by every chunk index Better Auth may split a long
-    cookie across. A name outside this set is another cookie's and is never read. Accepting only
-    the one configured name is what closes the cross-name session fixation: a sibling subdomain
-    that plants the *other* name is not read at all (D-189).
-    """
-    names: set[str] = {base}
-    for index in range(MAX_CHUNKS):
-        names.add(f"{base}.{index}")
-    return frozenset(names)
-
-
 def session_data_names(
     cookie_name: str, secure_prefix: str, secure_cookies: bool
 ) -> frozenset[str]:
@@ -109,7 +93,7 @@ def session_data_names(
     Derived from the token cookie by swapping the `session_token` suffix for `session_data`, so a
     renamed token cookie keeps them aligned; falls back to Better Auth's default when the name does
     not carry that suffix. One base, matching the `secure_cookies` choice the token cookie uses, so
-    it emits the same single name the acceptable set does. The verifier warns once if it sees one
+    both names carry the prefix or neither does. The verifier warns once if it sees one
     (CVE-2026-67337) and reads it for nothing else.
     """
     if cookie_name.endswith(SESSION_TOKEN_SUFFIX):
@@ -120,30 +104,36 @@ def session_data_names(
 
 
 def resolve_named_cookie(pairs: tuple[tuple[str, str], ...], base: str) -> tuple[str, str]:
-    """The single configured base's `(name, value)`, reassembled if it arrived chunked.
+    """The `(name, value)` of the one cookie called exactly `base`; any other name is not read.
 
-    The name is always the `base` - the one name the audit's D-189 fix accepts, never a second
-    accept-both name - and the value is a single whole cookie or a contiguous run of chunks
-    joined in index order. A base carrying both a whole cookie and chunks, a duplicated name, or
-    a chunk run with a gap, a repeat or a missing index 0 is refused: a server emits none of
-    those shapes.
+    `secure_cookies` decides whether the base is the prefixed name or the plain one, never both:
+    accepting both let a sibling subdomain plant the *other* name (D-189). `<base>.0` is another
+    cookie too: Better Auth splits its data cookies over numbered names, never the session token's.
+    The base twice on one request is refused: a server sets it once.
 
     Both verifiers resolve through here, once per request. Mode C forwards exactly this pair as
     its outbound `cookie:` header, under the base name the browser sent (`__Secure-` preserved
     verbatim), value still percent-encoded; both hand it on as `Session.cookie`.
 
     Raises:
-        InvalidCredential: For any malformed set, and (defensively) if the base has no material.
+        InvalidCredential: For the base more than once, and (defensively) if it is not there.
     """
+    values: list[str] = []
     try:
-        value = _value_for_base(pairs, base)
-        if value is not None:
-            return base, value
-        # extract only dispatches when an acceptable name was present, so this is unreachable
-        # through the real entry point; refused rather than returned so no direct caller gets ""
+        values = [value for name, value in pairs if name == base]
+        count = len(values)
+        if count > 1:
+            raise InvalidCredential(
+                reason=f"the {base!r} cookie name appears more than once on one request"
+            )
+        if count == 1:
+            return base, values[0]
+        # extract only dispatches when the base was present, so this is unreachable through the
+        # real entry point; refused rather than returned so no direct caller gets ""
         raise InvalidCredential(reason="no session cookie material after resolution")
     finally:
         pairs = ()
+        values.clear()
 
 
 def accepted_cookie(name: str, value: str) -> tuple[str, SecretStr]:
@@ -253,70 +243,3 @@ def _standard_base64(signature: str) -> bytes | None:
         return base64.b64decode(signature, validate=True)
     except (binascii.Error, ValueError):
         return None
-
-
-def _value_for_base(pairs: tuple[tuple[str, str], ...], base: str) -> str | None:
-    """The value one base carries: a single whole cookie, its reassembled chunks, or None.
-
-    Holds cookie material in the `pairs` argument and in `whole`/`chunks`, so it scrubs all three
-    in `finally` before any raise can put them on a traceback (D-094).
-    """
-    whole = [value for name, value in pairs if name == base]
-    chunks = [(int(name[len(base) + 1 :]), value) for name, value in pairs if _is_chunk(name, base)]
-    try:
-        if not whole and not chunks:
-            return None
-        if whole and chunks:
-            raise InvalidCredential(
-                reason=f"the {base!r} cookie arrived both whole and chunked; a server sends one or"
-                " the other"
-            )
-        if whole:
-            if len(whole) > 1:
-                raise InvalidCredential(
-                    reason=f"the {base!r} cookie name appears more than once on one request"
-                )
-            return whole[0]
-        return _reassembled(chunks, base)
-    finally:
-        pairs = ()
-        whole.clear()
-        chunks.clear()
-
-
-def _is_chunk(name: str, base: str) -> bool:
-    prefix = f"{base}."
-    if not name.startswith(prefix):
-        return False
-    suffix = name[len(prefix) :]
-    # `.isascii()` guards `int()`: `'²'.isdigit()` is True but `int('²')` raises.
-    # Unreachable via extract (acceptable_names is ASCII), but this stays safe on a direct caller.
-    return suffix.isascii() and suffix.isdigit() and int(suffix) < MAX_CHUNKS
-
-
-def _reassembled(chunks: list[tuple[int, str]], base: str) -> str:
-    """Concatenate a contiguous chunk run from 0, or refuse a gap, a repeat or a missing first.
-
-    Holds the raw chunk values in `ordered`/`value`, so the contiguity check runs INSIDE the
-    scrubbed region and both are cleared in `finally` (D-094). The `chunks` argument is the same
-    list `_value_for_base` clears in its own finally, so it is not re-cleared here.
-    """
-    ordered = sorted(chunks, key=lambda item: item[0])
-    value = ""
-    try:
-        indices = [index for index, _ in ordered]
-        if indices != list(range(len(indices))):
-            raise InvalidCredential(
-                reason=f"the {base!r} cookie chunks are not a contiguous run from 0; a gap, a"
-                " repeat or a missing first chunk is refused"
-            )
-        value = "".join([chunk_value for _, chunk_value in ordered])
-        length = len(value)
-        if length > MAX_COOKIE_BYTES:
-            raise InvalidCredential(
-                reason=f"the reassembled {base!r} cookie is {length} bytes, over the cap"
-            )
-        return value
-    finally:
-        value = ""
-        ordered.clear()

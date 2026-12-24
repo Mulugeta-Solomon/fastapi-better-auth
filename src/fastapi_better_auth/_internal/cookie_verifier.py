@@ -30,7 +30,6 @@ from .cookie_parsing import (
     MAX_COOKIE_HEADER_BYTES,
     MAX_COOKIE_PAIRS,
     ParsedCookie,
-    acceptable_names,
     accepted_cookie,
     cookie_pairs,
     parse_signed_value,
@@ -155,8 +154,9 @@ class CookieVerifier:
         csrf: The cross-site request forgery policy. Required, keyword-only, no default.
         cookie_name: The unprefixed cookie name Better Auth sets, `better-auth.session_token` by
             default. Exactly one name is read - the `__Secure-`-prefixed form or this plain one,
-            per `secure_cookies` - together with its `${name}.${index}` chunk names, and that one
-            name is the cookie `/docs` shows an Authorize field for.
+            per `secure_cookies` - and that one name is the cookie `/docs` shows an Authorize
+            field for. Better Auth never splits this cookie, so `${name}.0` is another cookie
+            and is not read.
         secure_prefix: The prefix on the hardened cookie name, `__Secure-` by default, used only
             when `secure_cookies` is `True`. **`__Host-` is the only prefix that stops a sibling
             subdomain from planting a cookie your app will read; `__Secure-` does not** - a sibling
@@ -235,7 +235,6 @@ class CookieVerifier:
             if self._secure_cookies
             else self._cookie_name
         )
-        self._acceptable = acceptable_names(self._base)
         self._data_names = session_data_names(
             self._cookie_name, self._secure_prefix, self._secure_cookies
         )
@@ -286,9 +285,9 @@ class CookieVerifier:
         """Return this verifier's cookie material and CSRF snapshot, or `None` if it is absent.
 
         Reads the raw Cookie header (never `request.cookies`, which collapses duplicates) - and all
-        of them, joined, because HTTP/2 may split cookies across header lines. Presence is an
-        acceptable name carrying a NON-BLANK value; a blank or whitespace-only value reads as absent
-        (the Verifier Protocol contract), or a planted empty cookie from a sibling subdomain would
+        of them, joined, because HTTP/2 may split cookies across header lines. Presence is the
+        one accepted name carrying a NON-BLANK value; a blank or whitespace-only value reads as
+        absent (the Verifier Protocol contract), or a planted empty cookie from a sibling subdomain would
         make every composed request `AmbiguousCredentials` before any verify runs - dispatch counts
         presence, and a blank carries no credential. Dropping blanks is safe for the duplicate
         defence: a real cookie beside a planted blank of the same name resolves to the real one,
@@ -315,11 +314,7 @@ class CookieVerifier:
                     return None
                 self._observe_session_data(tuple([name for name, _value in pairs]))
                 matched = tuple(
-                    [
-                        (name, value)
-                        for name, value in pairs
-                        if name in self._acceptable and value.strip()
-                    ]
+                    [(name, value) for name, value in pairs if name == self._base and value.strip()]
                 )
                 if not matched:
                     return None

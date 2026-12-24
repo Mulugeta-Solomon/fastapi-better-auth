@@ -67,6 +67,7 @@ from tests.planted import (
     Arrange,
     Asked,
     Asks,
+    Breaks,
     Deployment,
     PairThatBreaks,
     Planted,
@@ -115,13 +116,9 @@ def broken_pairs(owner: Any, times: int) -> Arrange:
     return arrange
 
 
-def broken_chunks(patch: pytest.MonkeyPatch) -> None:
-    """The walk that joins the chunks breaks on the one after the last, its index read once."""
-
-    def ordered(chunks: list[Any], key: Callable[[Any], Any]) -> list[Any]:
-        return [*sorted(chunks, key=key), PairThatBreaks(len(chunks), 1)]
-
-    patch.setattr(cookie_parsing, "sorted", ordered, raising=False)
+def broken_count(patch: pytest.MonkeyPatch) -> None:
+    """Counting how often the session cookie's name is on the request breaks."""
+    patch.setattr(cookie_parsing, "len", Breaks(len, "resolve_named_cookie"), raising=False)
 
 
 def broken_report(patch: pytest.MonkeyPatch) -> None:
@@ -160,12 +157,7 @@ ROWS: dict[str, Row] = {
         "jwt_verifier.py:extract",
         message="JwtVerifier.extract raised",
     ),
-    "cookie: the chunks": Row("cookie in chunks", broken_chunks, "cookie_parsing.py:_reassembled"),
-    "cookie: which are chunks": Row(
-        "cookie in chunks",
-        plant(cookie_parsing, "_is_chunk"),
-        "cookie_parsing.py:_value_for_base",
-    ),
+    "cookie: its one name": Row("cookie", broken_count, "cookie_parsing.py:resolve_named_cookie"),
     "cookie: its marker": Row(
         "cookie",
         plant(cookie_parsing, "fingerprint", "parse_signed_value"),
@@ -542,6 +534,7 @@ ENTERED: dict[str, tuple[str, Callable[..., Any]]] = {
     "CookieVerifier.verify": ("cookie", cookie_verifier.CookieVerifier.verify),
     "CookieVerifier._resolved": ("cookie", vars(cookie_verifier.CookieVerifier)["_resolved"]),
     "CookieVerifier._looked_up": ("cookie", vars(cookie_verifier.CookieVerifier)["_looked_up"]),
+    "resolve_named_cookie": ("cookie", cookie_parsing.resolve_named_cookie),
     "parse_signed_value": ("cookie", cookie_parsing.parse_signed_value),
     "verify_signature": ("cookie", signing.verify_signature),
     "JwtVerifier.verify": ("bearer", jwt_verifier.JwtVerifier.verify),
