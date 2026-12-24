@@ -116,9 +116,7 @@ async def refusal_for(value: str) -> Exception:
         csrf=CsrfDisabled(reason="this row is about the stored document, not CSRF"),
         secure_cookies=False,
     )
-    connection = remote_fixtures.with_cookie(
-        remote_fixtures.sign(TOKEN, SECRET.get_secret_value())
-    )
+    connection = remote_fixtures.with_cookie(remote_fixtures.sign(TOKEN, SECRET.get_secret_value()))
     credential = verifier.extract(connection)
     assert credential is not None
     try:
@@ -192,9 +190,7 @@ class TestWhatCountsAsTheSameUser:
 class TestARaisingLogFilter:
     @pytest.mark.anyio
     async def test_no_library_frame_holds_an_id_the_token_or_the_document(self) -> None:
-        value = stored(
-            session=wire_session(userId=OTHER_USER_ID), user=wire_user(**USER_FIELDS)
-        )
+        value = stored(session=wire_session(userId=OTHER_USER_ID), user=wire_user(**USER_FIELDS))
         client = RecordingRedis({TOKEN: value})
         store = RedisSessionStore(client=client)
 
