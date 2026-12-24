@@ -7,8 +7,8 @@ The stores cannot tell what was meant, so they refuse nobody. What they can see 
 created in the future, and each store says so once.
 
 `written` is what such a server stores: the true instant moved by its offset, with no zone. No
-case here depends on this machine's own time zone. The first case runs on the real clock, through
-an application; every other one freezes the store's own (`stored_times.wall_clock`).
+case here depends on this machine's own time zone. The two cases that go through an application run
+on the real clock; every other one freezes the store's own (`stored_times.wall_clock`).
 """
 
 from __future__ import annotations

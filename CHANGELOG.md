@@ -13,9 +13,9 @@ notes". The full release notes for each version are on the
 ### Added
 
 - **`SqlAlchemySessionStore` and `SyncStoreAdapter` log one `WARNING` when a session seems to have
-  been created in the future.** The session's `createdAt` then has no time zone and was written in
-  the auth server's local time, so expiry and bans are wrong by that server's offset. Once per store
-  object, and a warning only: every lookup is answered as before. See
+  been created in the future.** The session's `createdAt` then has no time zone and is probably the
+  auth server's local time, so expiry and bans are wrong by the same amount. Once per store object,
+  and a warning only: nobody is refused for it. See
   [Stored times](docs/stores.md#stored-times).
 
 ### Fixed
