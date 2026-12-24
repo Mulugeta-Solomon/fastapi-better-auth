@@ -61,7 +61,10 @@ def configured_keys(text: str) -> list[tuple[str, str]]:
 def test_the_expected_keys_are_the_blocks_of_the_dependabot_file(script: Script) -> None:
     configured = configured_keys(DEPENDABOT.read_text(encoding="utf-8"))
 
-    assert sorted(cast(Any, script).EXPECTED_KEYS) == sorted(configured)
+    assert sorted(cast(Any, script).EXPECTED_KEYS) == sorted(configured), (
+        "change EXPECTED_KEYS in .github/scripts/dependabot_runs.py with the blocks of "
+        ".github/dependabot.yml"
+    )
 
 
 def without_docker(replacement: list[Row]) -> list[Row]:
