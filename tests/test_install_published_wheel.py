@@ -85,8 +85,6 @@ class InstallScript(Protocol):
 
 @pytest.fixture(scope="module")
 def script() -> InstallScript:
-    # The script imports the guard by its bare name, as the runner's python3 finds it beside it.
-    load_script_module("assert_published_wheel")
     return cast(InstallScript, load_script_module("install_published_wheel"))
 
 
