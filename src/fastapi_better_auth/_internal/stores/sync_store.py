@@ -171,9 +171,9 @@ class SyncStoreAdapter(CoreStore):
             params = {}
 
     def _get_limiter(self) -> anyio.CapacityLimiter:
-        # Created lazily on first use, INSIDE the running loop: unlike anyio.Lock, a
-        # CapacityLimiter binds to the backend at construction, and the adapter is built in
-        # synchronous setup. The None-check and set share no await, so no two callers race it.
+        # Created on first use, so it belongs to the backend that uses it; built in `__init__`
+        # under a running loop, it would be tied to that loop's backend at once. The None-check
+        # and set share no await, so no two callers race it.
         limiter = self._limiter
         if limiter is None:
             limiter = anyio.CapacityLimiter(self._limiter_tokens)
