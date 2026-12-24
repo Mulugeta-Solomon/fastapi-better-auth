@@ -461,9 +461,9 @@ class CookieVerifier:
     async def _looked_up_user(
         self, user_id: str, marker: str, deadline: float
     ) -> StoredUser | None:
-        # No token here, and `user_id` is not a credential (it is in StoredSession's own repr).
-        # What the store answers is the user's personal data, and a late answer is refused while
-        # this frame holds it, so `found` is dropped as `_looked_up` drops its record.
+        # No token here. What the store answers is the user's personal data, and a late answer is
+        # refused while this frame holds it, so `found` is dropped as `_looked_up` drops its
+        # record, and `user_id` with it.
         subject = fingerprint(user_id)
         late = False
         found: StoredUser | None = None
@@ -490,6 +490,7 @@ class CookieVerifier:
                 raise self._overrun(self._user_outage, subject, marker) from None
             raise _store_unavailable(marker) from None
         finally:
+            user_id = ""
             found = None
 
     def _overrun(self, latch: OutageLatch, subject: str, marker: str) -> AuthServiceUnavailable:
@@ -557,7 +558,8 @@ def _session(
 ) -> Session[UserModelT]:
     # The raw token is in this frame four times - `token`, `record`, `cookie` and the payload's
     # own `token` column - and all are gone before it exits, refused or not (D-181). So is the
-    # user's personal data, `user` and its payload. The last gate, `parse_user`, runs before
+    # user's personal data, `user` and its payload, and so are the session's expiry, its id and
+    # the administrator's id of an impersonated one. The last gate, `parse_user`, runs before
     # `accepted_cookie` builds the pair.
     expires_at = record.expires_at
     impersonated_by = record.impersonated_by
@@ -594,6 +596,7 @@ def _session(
         raw = payload = {}
         parsed = None
         failure = None
+        expires_at = impersonated_by = session_id = None
 
 
 def _warn_of_a_late_bound(store: object, lookup_timeout: float | None) -> None:
