@@ -726,6 +726,35 @@ def test_gh_complaint_is_one_bounded_line_that_cannot_pass_for_a_workflow_comman
     assert len(line) == len("gh: ") + 500
 
 
+def test_the_legs_actions_come_before_every_other_jobs(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    """The report job has a time limit and each `gh` call can take two minutes. The legs' issues
+    are what the canary is for, so under a slow GitHub they are not the ones cut off."""
+    record(script, tmp_path, lane="head", version="1.7.1", outcome="failure")
+    gh = Gh({})
+
+    code = report(
+        script,
+        tmp_path,
+        gh,
+        versions=["1.7.1", "1.7.5"],
+        jobs={"head": "failure"},
+        watch="failure",
+        files="failure",
+        dependabot="failure",
+    )
+
+    assert code == 0
+    assert created_titles(gh) == [
+        "canary: conformance failure against better-auth@1.7.1",
+        "canary: a HEAD conformance leg failed without recording its result",
+        WATCH_TITLE,
+        "canary: the upstream files this library reads cannot be compared with the baseline",
+        "canary: Dependabot's own runs cannot be checked",
+    ]
+
+
 def top_level_imports(path: pathlib.Path) -> set[str]:
     return {
         line.split()[1].split(".")[0]

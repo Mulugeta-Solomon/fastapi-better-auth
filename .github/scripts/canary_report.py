@@ -350,10 +350,9 @@ class Context:
 
 
 def plan(results: Sequence[LegResult], context: Context) -> list[Action]:
+    """The legs' actions first: they are what the canary is for, and `execute` runs in this order
+    under the job's time limit."""
     return [
-        *plan_watch(context),
-        *plan_upstream_files(context),
-        *plan_dependabot(context),
         *(
             action
             for result in results
@@ -361,6 +360,9 @@ def plan(results: Sequence[LegResult], context: Context) -> list[Action]:
             for action in plan_leg(result, context)
         ),
         *(action for lane in LANES for action in plan_coverage(lane, results, context)),
+        *plan_watch(context),
+        *plan_upstream_files(context),
+        *plan_dependabot(context),
     ]
 
 
