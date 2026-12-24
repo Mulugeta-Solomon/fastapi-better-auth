@@ -13,6 +13,9 @@ key-addressed store has a key to compare. `RemoteVerifier` compares the stored t
 cookie it forwarded instead, in its own frame. Both comparisons stay out of this module so the
 one thing a document parser must never do - decide a credential matches - is never its job.
 
+Nor does the check that `session.userId` and `user.id` name one user. It is the Redis store's:
+remote mode reads this shape too, and there an application may reshape either id on purpose.
+
 Every refusal answers `None` and warns through `unusable()`, naming the subject by fingerprint
 and never by value (D-018). The subject is whatever the caller is keyed by - a Redis key, a
 forwarded token's fingerprint - so an operator can correlate the miss.
