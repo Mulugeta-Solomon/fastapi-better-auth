@@ -126,6 +126,7 @@ LABEL_COLOR = "D93F0B"
 LABEL_DESCRIPTION = "automated conformance canary"
 GH_TIMEOUT_SECONDS = 120.0
 ISSUE_LIMIT = "500"
+STDERR_TAIL = 500
 
 LANE_NAMES = {"head": "HEAD conformance", "wheel": "published-wheel"}
 STEP_VERDICTS = {
@@ -745,7 +746,8 @@ def plan_coverage(lane: str, results: Sequence[LegResult], context: Context) -> 
 
 
 def run_gh(argv: Sequence[str]) -> tuple[int, str]:
-    """One `gh` call as an argument list: no shell ever sees a title or a body."""
+    """One `gh` call as an argument list: no shell ever sees a title or a body. Its complaint is
+    printed on one line behind a prefix, so none of it can pass for a workflow command."""
     try:
         finished = subprocess.run(
             ["gh", *argv],
@@ -759,7 +761,7 @@ def run_gh(argv: Sequence[str]) -> tuple[int, str]:
         print(f"::warning::gh {argv[:2]} could not run: {type(exc).__name__}", file=sys.stderr)
         return 1, ""
     if finished.returncode != 0 and finished.stderr:
-        print(finished.stderr.strip()[-500:], file=sys.stderr)
+        print(f"gh: {' '.join(finished.stderr.split())[-STDERR_TAIL:]}", file=sys.stderr)
     return finished.returncode, finished.stdout
 
 
