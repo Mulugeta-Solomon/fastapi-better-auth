@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Protocol, runtime_checkable
 
-from .reasons import class_name
+from .reasons import class_name, safe_label
 
 
 class UntrustedResponse(Exception):
@@ -154,13 +154,14 @@ def failure_name(error: BaseException) -> str:
 
     For a `TransportFailure` of a shipped adapter that is the client library's own error, such as
     `ConnectError`. For anything else it is the class of `error`. No text of `error` is read: a
-    custom transport's can quote the request, and its `[ConnectError]` could be a cookie.
+    custom transport's can quote the request, and its `[ConnectError]` could be a cookie. A class
+    can be made with any name, so one that is no plain label reads `<redacted>`.
     """
     if type(error) is TransportFailure:
         recorded: object = vars(error).get("client_error")
         if isinstance(recorded, type) and issubclass(recorded, BaseException):
-            return class_name(recorded)
-    return class_name(type(error))
+            return safe_label(class_name(recorded))
+    return safe_label(class_name(type(error)))
 
 
 @dataclass(frozen=True, slots=True)

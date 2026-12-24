@@ -164,9 +164,16 @@ def _unusable(outage: UpstreamOutage | None, cause: str, reason: str) -> AuthSer
 def _status_failure(
     response: TransportResponse, uri: str, outage: UpstreamOutage | None
 ) -> AuthServiceUnavailable:
-    status = response.status_code
+    backoff = 0
+    try:
+        status = response.status_code
+        if status == RATE_LIMITED:
+            backoff = retry_after_seconds(response.headers)
+    finally:
+        # D-094: the body and a `set-cookie` name the session token, and an interrupt while the
+        # line is written leaves with this frame on it.
+        del response
     if status == RATE_LIMITED:
-        backoff = retry_after_seconds(response.headers)
         return AuthServiceUnavailable(
             reason=f"get-session is rate-limited upstream (429); backing off {backoff}s"
         )

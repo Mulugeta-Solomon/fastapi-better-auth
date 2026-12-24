@@ -226,8 +226,9 @@ class RemoteVerifier:
             `bearer({ requireSignature: true })`, and a lazily-probed verifier raises on every
             request. Either way it reads only whether a `set-cookie` came back, never its value,
             and never replays a real credential.
-        clock: A monotonic clock, injected so the cache TTL, the backoff latch and the probe-retry
-            window are testable without sleeping. It never decides a refusal; `now` does.
+        clock: A monotonic clock, injected so the cache TTL, the backoff latch, the probe-retry
+            window and the minute between two log lines about one cause are testable without
+            sleeping. It never decides a refusal; `now` does.
         now: The wall clock the expiry and ban checks read, for a test to move; `None`, the
             default, is the real time. Not `clock`: that one counts monotonic seconds for caches
             and back-off, while this one is a date and decides only the two refusals. A callable
@@ -380,7 +381,7 @@ class RemoteVerifier:
         `prepare()` once the retry window has passed probes again, and wiring the probe lazily
         (never calling `prepare()`) instead lets a later request retry it.
 
-        A transient status is also logged, once per verifier. Anything else is only raised.
+        A transient status is also logged, once per verifier.
 
         Raises:
             ConfigurationError: A contract failure (remembered), or a server that could not answer
@@ -419,8 +420,7 @@ class RemoteVerifier:
         and never refuses, with `True` it refuses.
 
         This is the raw one-shot probe. `prepare()` is the memoized, fail-closed version an
-        operator wires into startup. Apart from that one warning it logs nothing: every failure is
-        raised to the caller.
+        operator wires into startup.
 
         Raises:
             ConfigurationError: A contract failure - a redirect, a `4xx` other than
@@ -608,7 +608,7 @@ class RemoteVerifier:
         the newest waiter and the oldest by turns, as in `JwksClient.key_for`.
 
         `to_a_request` is false for `prepare()`, which raises to the application what a request's
-        probe can only log. A refusal between two attempts logs nothing: the attempt did.
+        probe can only log.
         """
         if self._probed_ok:
             return
@@ -709,37 +709,50 @@ class RemoteVerifier:
         exception's `.request` carries the forwarded cookie, so chaining it would put a live
         credential on `__cause__` and into every error reporter (WP10 A1).
 
-        The line about a translated failure is logged out there too, where a log handler finds no
-        such exception in flight.
+        The line is logged out there too: inside the handler a log handler would find the
+        transport's exception in flight, whose traceback leads to the cookie in this frame. A custom
+        transport's own `AuthServiceUnavailable` is raised again as the same object, and the line has
+        its class, because its words are not this library's.
         """
+        failure: AuthServiceUnavailable | None = None
+        own = False
         try:
-            return await self._transport.get(self._uri, headers=outbound, max_bytes=self._max_bytes)
-        except AuthServiceUnavailable as own:  # a custom transport's: its class, not its words
-            self._outage.failed(f"the fetch failed ({failure_name(own)})")
-            raise
-        except (BetterAuthError, SessionError):
-            raise
-        except TimeoutError:
-            cause = "it timed out"
-            failure = AuthServiceUnavailable(reason=f"get-session timed out [{self._uri}]")
-        except ResponseTooLarge:
-            cause = "its answer is over the byte cap"
-            failure = AuthServiceUnavailable(
-                reason=f"get-session body exceeded the {self._max_bytes}-byte cap"
-            )
-        except ContentEncodingRejected:
-            cause = "its answer has a content encoding"
-            failure = AuthServiceUnavailable(
-                reason="get-session applied a content encoding after identity was requested"
-            )
-        except Exception as exc:  # noqa: BLE001 - TransportFailure or a third-party transport error
-            name = failure_name(exc)
-            cause = f"the fetch failed ({name})"
-            failure = AuthServiceUnavailable(
-                reason=f"get-session fetch failed [{name}] {self._uri}"
-            )
-        self._outage.failed(cause)
-        raise failure from None
+            try:
+                return await self._transport.get(
+                    self._uri, headers=outbound, max_bytes=self._max_bytes
+                )
+            except AuthServiceUnavailable as refusal:
+                own = True
+                cause = f"the fetch failed ({failure_name(refusal)})"
+                failure = refusal
+            except (BetterAuthError, SessionError):
+                raise
+            except TimeoutError:
+                cause = "it timed out"
+                failure = AuthServiceUnavailable(reason=f"get-session timed out [{self._uri}]")
+            except ResponseTooLarge:
+                cause = "its answer is over the byte cap"
+                failure = AuthServiceUnavailable(
+                    reason=f"get-session body exceeded the {self._max_bytes}-byte cap"
+                )
+            except ContentEncodingRejected:
+                cause = "its answer has a content encoding"
+                failure = AuthServiceUnavailable(
+                    reason="get-session applied a content encoding after identity was requested"
+                )
+            except Exception as exc:  # noqa: BLE001 - TransportFailure or a third-party error
+                name = failure_name(exc)
+                cause = f"the fetch failed ({name})"
+                failure = AuthServiceUnavailable(
+                    reason=f"get-session fetch failed [{name}] {self._uri}"
+                )
+            self._outage.failed(cause)
+            if own:
+                raise failure  # with the links the transport gave it
+            raise failure from None
+        finally:
+            failure = None
+            outbound = {}
 
     def _document(
         self, response: TransportResponse, decoded: str, marker: str, verified: bool

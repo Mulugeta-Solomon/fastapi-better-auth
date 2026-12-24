@@ -286,14 +286,20 @@ async def _probe_get(
     Raised `from None`: a transport error may carry the outbound request, and though this request
     holds no real credential the house rule keeps it off the chain uniformly. The header dict is
     scrubbed in `finally` - the advisory rung carries a manufactured bearer token.
+
+    A custom transport's own `AuthServiceUnavailable` is raised again as the same object, and is
+    said by its class: its words are not this library's. Nothing is said inside the handler, where a
+    log handler would find the transport's exception in flight.
     """
+    failure: AuthServiceUnavailable | None = None
+    own = False
     try:
         try:
             return await transport.get(uri, headers=headers, max_bytes=max_bytes)
-        except AuthServiceUnavailable as own:  # a custom transport's: its class, not its words
-            if unreachable is not None:
-                unreachable.failed(_could_not_reach(own))
-            raise
+        except AuthServiceUnavailable as refusal:
+            own = True
+            cause = _could_not_reach(refusal)
+            failure = refusal
         except (BetterAuthError, SessionError):
             raise
         except TimeoutError:
@@ -317,9 +323,12 @@ async def _probe_get(
                 reason=f"get-session readiness probe could not reach [{failure_name(exc)}] {uri}"
             )
         if unreachable is not None:
-            unreachable.failed(cause)  # outside the handler, where no client error is in flight
+            unreachable.failed(cause)
+        if own:
+            raise failure  # with the links the transport gave it
         raise failure from None
     finally:
+        failure = None
         headers.clear()
 
 

@@ -126,7 +126,6 @@ UNCOVERED_CALLS: dict[Named, Exempt] = {
     ("remote_probe.py", "run_probe"): (4, PROBE),
     ("remote_verifier.py", "RemoteVerifier._acquire"): (6, "a limiter"),
     ("remote_verifier.py", "RemoteVerifier._attempt_probe"): (6, PROBE),
-    ("remote_verifier.py", "RemoteVerifier._get"): (10, "headers `_fetched` empties"),
     ("remote_verifier.py", "RemoteVerifier._ready"): (7, PROBE),
     ("sqlalchemy_store.py", "CoreStore._ready"): (4, SCHEMA),
     ("sqlalchemy_store.py", "SqlAlchemySessionStore._bounded"): (
