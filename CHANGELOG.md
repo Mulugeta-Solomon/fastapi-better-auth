@@ -10,7 +10,23 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
-Nothing yet.
+### Upgrade notes
+
+- **`RedisSessionStore` refuses a stored session whose `session.userId` and `user.id` differ.** An
+  application whose own code gives a session another `userId` than the user stored beside it is now
+  answered as signed out, with a `WARNING`. Better Auth's own sessions are not affected.
+
+### Changed
+
+- **One stored session is one user.** `RedisSessionStore` read the revocation time by
+  `session.userId` and handed on the user in the same document, without comparing the two. It now
+  compares them and answers a miss when they differ. `RemoteVerifier` does not compare them.
+
+### Fixed
+
+- **`Session.impersonated_by` was `None` when the stored `impersonatedBy` was a number.**
+  `RedisSessionStore` and `RemoteVerifier` now read an integer as its decimal text, as the SQL
+  stores do for an integer column. `Session.raw` still holds the number.
 
 ## [0.10.0] - 2026-12-24
 

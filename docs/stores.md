@@ -183,6 +183,11 @@ changes there. Revoking one session, or every session but the current one, write
 Better Auth deletes only those sessions' keys, and the user's other sessions stay valid, for
 Better Auth and for this store alike.
 
+**The stored session and its user must be one.** If `session.userId` and `user.id` differ, the
+lookup is a miss and a `WARNING` is logged, because the first names the revocation time and the
+second is who the request would be. Better Auth's own sessions are not affected; code of your own
+that gives a session another `userId` is.
+
 **A Redis ACL must let the store read that key too.** Its full name is
 `<key_prefix>revoked-sessions-before-<userId>`, so an ACL that allows `GET` on the whole prefix
 already covers it. The second `GET` is sent only when the first found a session the store could
