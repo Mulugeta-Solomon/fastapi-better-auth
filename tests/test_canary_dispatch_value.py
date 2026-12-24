@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pathlib
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any, cast
 
 import pytest
@@ -29,16 +29,26 @@ def as_the_workflow_spells(step: int, value: str) -> list[str]:
     return [f"{flag}={value}"] if joined == "=" else [flag, value]
 
 
+def installed(command: Sequence[str]) -> int:
+    return 0
+
+
+def no_version(python: str, dist: str) -> str | None:
+    return None
+
+
+def no_wait(seconds: float) -> None:
+    return None
+
+
+def no_gh(argv: Sequence[str]) -> tuple[int, str]:
+    return 1, ""
+
+
 def install(tmp_path: pathlib.Path, value: str) -> object:
     script = cast(Any, load_script_module("install_published_wheel"))
     argv = ["--python", "python", *as_the_workflow_spells(0, value), "a-requirement"]
-    return script.main(
-        argv,
-        installer=lambda command: 0,
-        reader=lambda python, dist: None,
-        sleeper=lambda seconds: None,
-        clock=lambda: 0.0,
-    )
+    return script.main(argv, installer=installed, reader=no_version, sleeper=no_wait)
 
 
 def guard(tmp_path: pathlib.Path, value: str) -> object:
@@ -53,7 +63,7 @@ def report(tmp_path: pathlib.Path, value: str) -> object:
     argv += ["--expected-versions", '["1.7.1"]', "--run-attempt", "1"]
     argv += ["--upstream-files", "skipped", "--upstream-files-changed", ""]
     argv += ["--dependabot-runs", "skipped", *as_the_workflow_spells(2, value)]
-    return script.main(argv, gh=lambda call: (1, ""))
+    return script.main(argv, gh=no_gh)
 
 
 Step = Callable[[pathlib.Path, str], object]
