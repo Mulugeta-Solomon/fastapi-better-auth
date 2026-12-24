@@ -241,12 +241,16 @@ NO_DATE: dict[str, object] = {
     "only the suffix": "Z",
     "no such month": "2999-13-31T10:04:17.415Z",
     "two zones": "2999-12-31T10:04:17.415+09:00Z",
+    "the suffix twice": "2999-12-31T10:04:17ZZ",
+    "the small suffix twice": "2999-12-31T10:04:17zz",
+    "a letter before the suffix": "2999-12-31T10:04:17xz",
     "a day and no time": "2999-12-31Z",
     "a number": 32_503_636_800_000,
 }
 """Each would still be ahead of any clock if a part of it were read, so a store that reads one
-accepts the session. `a day and no time` is the one a plain rewrite of the suffix lets in: in
-`2999-12-31+00:00` the parser takes the `+` for the separator and reads a midnight with no zone."""
+accepts the session. A plain rewrite of the suffix lets four of them in. In `2999-12-31+00:00` the
+parser takes the `+` for the separator and reads a midnight with no zone; and it passes over one
+stray character before an offset, on Python 3.10 a `Z` too."""
 
 
 @pytest.mark.anyio

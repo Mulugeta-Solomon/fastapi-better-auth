@@ -331,6 +331,9 @@ class _SqliteMoment(sqlite.DATETIME):
         def process(value: Any) -> datetime | None:
             if not isinstance(value, str) or not value.endswith(UTC_SUFFIXES):
                 return read(value)
+            # The parser lets one stray character pass before an offset: `17Z+00:00` is read on 3.10.
+            if not value[-2:-1].isdigit():
+                return read(value)
             moment = read(f"{value[:-1]}+00:00")
             # After a day alone the parser takes the `+` for its separator, and drops the zone.
             if moment is None or moment.tzinfo is None:
