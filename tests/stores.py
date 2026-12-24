@@ -118,13 +118,14 @@ def _insert(table: str, row: Mapping[str, Any], columns: Sequence[tuple[str, str
 
 
 SQLITE_DATETIME = "%Y-%m-%d %H:%M:%S.%f"
-"""Exactly what SQLAlchemy's SQLite `DATETIME` writes, and the only thing its reader parses.
+"""Exactly what SQLAlchemy's SQLite `DATETIME` writes. Better Auth writes `iso` instead, which
+`test_sqlite_dates.py` seeds.
 
 Seeded as a string rather than as a `datetime`, because binding one through the DBAPI would go
 through `sqlite3`'s *default datetime adapter* - deprecated since Python 3.12, and this project
 turns warnings into errors, so the fixture would be red on every interpreter from 3.12 up. The
-value is normalized to UTC first: SQLite columns carry no offset, better-auth writes UTC into
-them, and that is the trap the store is being tested against.
+value is normalized to UTC first: this text carries no offset, and that is the trap the store is
+being tested against.
 """
 
 

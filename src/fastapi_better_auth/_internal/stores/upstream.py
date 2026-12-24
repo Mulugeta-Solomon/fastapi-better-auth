@@ -14,8 +14,9 @@ def as_moment(value: Any) -> datetime | None:
     """A timezone-aware `datetime`, or `None` when the value is not one at all.
 
     Two shapes arrive here and neither is negotiable. A database driver answers a `datetime` -
-    aware from a Postgres `timestamptz`, **naive** from SQLite, from MySQL and from a Postgres
-    `timestamp`, because those columns carry no offset. A naive value is read as UTC; the
+    aware from a Postgres `timestamptz` and from the text with a `Z` Better Auth writes into
+    SQLite, **naive** from SQLite text with no zone, from MySQL and from a Postgres `timestamp`,
+    because those carry no offset. A naive value is read as UTC; the
     alternative is refusing every such deployment outright. Read the assumption for what it is.
     It is right for SQLite. Into the other two Better Auth can write its server's local time,
     misread here by exactly that server's offset unless it runs with `TZ=UTC` ("Stored times" in

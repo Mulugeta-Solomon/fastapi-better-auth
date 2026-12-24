@@ -138,14 +138,21 @@ async def test_a_user_is_found_by_id_with_the_instants_that_were_written(
 
 
 @pytest.mark.anyio
-async def test_a_small_z_is_read_as_the_same_instant(build: StoreFixture) -> None:
-    """RFC 3339 allows it, and `RedisSessionStore` reads it. No `fromisoformat` does."""
-    store, _ = build(**written(session={"expiresAt": iso(EXPIRES).lower()}))
+@pytest.mark.parametrize("column", sorted(MOMENTS))
+async def test_a_small_z_is_read_as_the_same_instant(build: StoreFixture, column: str) -> None:
+    """RFC 3339 allows it, and `RedisSessionStore` reads it. No `fromisoformat` does, so these rows
+    say on every Python that each of the four columns is read by the store's own type."""
+    small = {column: iso(CREATED).lower()}
+    store, _ = build(**written(session=small, user=small))
 
-    found = await store.fetch_session_by_token(TOKEN)
-
-    assert found is not None
-    assert found.expires_at == EXPIRES
+    if column == "banExpires":
+        user = await store.fetch_user_by_id(USER_ID)
+        assert user is not None
+        assert user.ban_expires == CREATED
+    else:
+        found = await store.fetch_session_by_token(TOKEN)
+        assert found is not None
+        assert found.payload[column] == CREATED
 
 
 # ---------------------------------------------------------------- what the dates decide
