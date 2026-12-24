@@ -420,7 +420,8 @@ async def test_a_raising_filter_costs_one_lookup_and_leaves_nothing_in_a_store_f
     build: StoreFixture, frozen: datetime, records: list[logging.LogRecord]
 ) -> None:
     """As `tests/test_store_report_frames.py` holds the refusals to: a deployment's broken log
-    filter raises out of the lookup, and no library frame holds the token, the user or the time.
+    filter raises out of the lookup, and no library frame holds the token, an id, the user or the
+    time.
     The store takes its turn before it speaks, so the next lookup is answered."""
     store, _ = build(**created(NINE_HOURS), users=({**USER_ROW, **USER_FIELDS},))
     await store.connect()
@@ -431,7 +432,7 @@ async def test_a_raising_filter_costs_one_lookup_and_leaves_nothing_in_a_store_f
         answered = await store.fetch_session_by_token(TOKEN) is not None
 
     stamp = repr(written(INSTANT, NINE_HOURS).replace(tzinfo=None))
-    seen = walked(caught.value, Looking((TOKEN, stamp)))
+    seen = walked(caught.value, Looking((TOKEN, SESSION_ID, USER_ID, stamp)))
     assert str(caught.value) == "a deployment's log filter is broken"
     assert "sqlalchemy_core.py:session_from" in seen.library_frames
     assert "diagnostics.py:created_ahead" in seen.library_frames
