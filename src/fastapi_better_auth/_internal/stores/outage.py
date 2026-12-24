@@ -157,5 +157,5 @@ class OutageLatch:
         if not self._standing:
             return
         with self._lock:
-            self._waiting.update(self._standing)
-            self._standing.clear()
+            self._waiting = {**self._waiting, **self._standing}
+            self._standing = {}
