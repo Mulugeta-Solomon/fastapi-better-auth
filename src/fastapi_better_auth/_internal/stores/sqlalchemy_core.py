@@ -72,6 +72,7 @@ from .sqlalchemy_bound import (
     timeout_params,
     timeout_statement,
 )
+from .stored_times import AheadNotice
 from .upstream import as_db_flag, as_moment, as_text
 
 # Re-exported so the two store modules can name the exception class in an `except` without
@@ -490,8 +491,17 @@ def bound_user_id(plan: Plan, user_id: str) -> str | int | uuid.UUID | None:
     return bind_id(id_column.kind, user_id, id_column.integer_range)
 
 
-def session_from(rows: Sequence[Mapping[str, Any]], plan: Plan, token: str) -> StoredSession | None:
-    """Build a record from the joined row, or answer a miss and say why in the log."""
+def session_from(
+    rows: Sequence[Mapping[str, Any]],
+    plan: Plan,
+    token: str,
+    *,
+    ahead: AheadNotice | None = None,
+) -> StoredSession | None:
+    """Build a record from the joined row, or answer a miss and say why in the log.
+
+    `ahead` is the store's own, told of the `createdAt` of each row that is answered with.
+    """
     failure: BaseException | None = None
     try:
         row = _only(rows, "session", token)
@@ -522,6 +532,9 @@ def session_from(rows: Sequence[Mapping[str, Any]], plan: Plan, token: str) -> S
                 "session", "it names a different session than the token it was found under", token
             )
             return None
+        if ahead is not None:
+            # Off the row: `_payload` has already given a value with no zone the one it is read in.
+            ahead.report(row.get(f"{SESSION_PREFIX}createdAt"))
         try:
             return StoredSession(
                 token=stored_token,

@@ -34,7 +34,8 @@ from fastapi_better_auth import (
     SyncStoreAdapter,
     User,
 )
-from tests.cookies import COOKIE, sign, verifier
+from tests.cookies import COOKIE, sign
+from tests.deadlines import LONG, verifier
 from tests.emit_frames import Looking, walked
 from tests.log_hygiene import (
     LIBRARY_LOGGER,
@@ -115,7 +116,7 @@ def said(records: list[logging.LogRecord]) -> list[logging.LogRecord]:
 
 
 def application(store: Store) -> FastAPI:
-    current = BetterAuth(verifiers=[verifier(store=store)]).current_session()
+    current = BetterAuth(verifiers=[verifier(store, lookup_timeout=LONG)]).current_session()
     app = FastAPI()
 
     @app.get("/me")
@@ -308,7 +309,7 @@ async def test_only_a_datetime_without_a_zone_is_judged(
         assert base is not None
 
         def process(value: Any) -> object:
-            read = base(value)
+            read: Any = base(value)
             if read != stored.replace(tzinfo=None):
                 return read
             made.append(make(read))
@@ -412,7 +413,7 @@ async def test_a_raising_filter_costs_one_lookup_and_leaves_nothing_in_a_store_f
     build: StoreFixture, frozen: datetime, records: list[logging.LogRecord]
 ) -> None:
     """As `tests/test_store_report_frames.py` holds the refusals to: a deployment's broken log
-    filter raises out of the lookup, and no frame it leaves through holds the token or the user.
+    filter raises out of the lookup, and no library frame holds the token, the user or the time.
     The store takes its turn before it speaks, so the next lookup is answered."""
     store, _ = build(**created(NINE_HOURS), users=({**USER_ROW, **USER_FIELDS},))
     await store.connect()
@@ -420,12 +421,13 @@ async def test_a_raising_filter_costs_one_lookup_and_leaves_nothing_in_a_store_f
     with broken_log_filter(), pytest.raises(RuntimeError) as caught:
         await store.fetch_session_by_token(TOKEN)
     with broken_log_filter():
-        after = await store.fetch_session_by_token(TOKEN)
+        answered = await store.fetch_session_by_token(TOKEN) is not None
 
-    seen = walked(caught.value, Looking((TOKEN,)))
+    stamp = repr(written(INSTANT, NINE_HOURS).replace(tzinfo=None))
+    seen = walked(caught.value, Looking((TOKEN, stamp)))
     assert str(caught.value) == "a deployment's log filter is broken"
     assert "sqlalchemy_core.py:session_from" in seen.library_frames
     assert "diagnostics.py:created_ahead" in seen.library_frames
     assert (seen.held_in_library, seen.shown.in_library) == ((), ())
     assert (library_holders(caught.value), outside_holders(caught.value)) == ([], [])
-    assert after is not None
+    assert answered
