@@ -10,6 +10,7 @@ traceback.
 from __future__ import annotations
 
 import logging
+import sys
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 
@@ -18,6 +19,7 @@ import pytest
 from fastapi_better_auth import AuthServiceUnavailable
 from fastapi_better_auth._internal.transport import TransportFailure
 from tests.log_hygiene import (
+    LIBRARY_LOGGER,
     broken_log_filter,
     broken_log_handler,
     capturing,
@@ -150,6 +152,32 @@ async def test_a_custom_transports_own_refusal_is_said_by_its_class(
         LINE % "the readiness probe could not reach it (AuthServiceUnavailable)",
     ]
     assert not leaked(rendered(records))
+
+
+class InFlight(logging.Handler):
+    """What `sys.exc_info()` gives a handler, which some formatters add to every record."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.seen: list[BaseException | None] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.seen.append(sys.exc_info()[1])
+
+
+@pytest.mark.parametrize("probing", [False, True], ids=["the call", "the probe"])
+async def test_a_transports_error_is_not_in_flight_while_the_line_is_logged(probing: bool) -> None:
+    """The error can carry the request, so the line waits until it has been let go."""
+    handler = InFlight()
+    library = logging.getLogger(LIBRARY_LOGGER)
+    library.addHandler(handler)
+    try:
+        for kind in (KINDS["a client error"], KINDS["a timeout"], KINDS["a broken body"]):
+            await deployed(kind, probing and isinstance(kind.answer, Exception)).refused()
+    finally:
+        library.removeHandler(handler)
+
+    assert handler.seen == [None] * 3
 
 
 # ---------------------------------------------------------------- the answer

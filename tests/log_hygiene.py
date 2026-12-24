@@ -206,8 +206,33 @@ COVERED_BY: Mapping[LogSite, str] = {
     LogSite(
         module="jwks",
         level="warning",
-        template="jwks refresh failed for %s; serving the key set on hand",
+        template="jwks refresh failed for %s; serving the key set on hand (%s)",
     ): "test_a_jwks_refresh_failure_logs_no_attacker_chosen_kid",
+    LogSite(
+        module="jwks",
+        level="warning",
+        template=(
+            "jwks fetch failed for %s (%s) and no usable key set is on hand; every token"
+            " is refused until a fetch succeeds"
+        ),
+    ): "test_a_key_set_that_was_never_fetched_logs_no_token_and_no_kid",
+    LogSite(
+        module="remote_outage",
+        level="warning",
+        template=(
+            "get-session at %s could not be used: %s. Every request that meets this is"
+            " refused as AuthServiceUnavailable. The same cause is logged again only after"
+            " a call has completed, and no more than once in %d seconds."
+        ),
+    ): "test_an_unusable_answer_warning_carries_no_credential",
+    LogSite(
+        module="remote_outage",
+        level="warning",
+        template=(
+            "get-session at %s could not be used in more than %d distinct ways. Further"
+            " causes are not logged until a call has completed and %d seconds have passed."
+        ),
+    ): "test_the_further_causes_notice_carries_no_credential",
     LogSite(
         module="jwks",
         level="warning",
@@ -321,6 +346,11 @@ SHARED_LOG_FUNCTIONS: Mapping[str, Mapping[str, str]] = {
     "lookup_kinds_suppressed": {
         "outage": "test_the_suppressed_kinds_notice_carries_no_token",
     },
+    "failed": {
+        "remote_probe": "test_an_unanswered_probe_warning_carries_no_credential",
+        "remote_response": "test_an_unusable_answer_warning_carries_no_credential",
+        "remote_verifier": "test_an_unanswered_call_warning_carries_no_credential",
+    },
 }
 """The report path's functions, each calling module, and the scenario that drives it.
 
@@ -328,7 +358,9 @@ SHARED_LOG_FUNCTIONS: Mapping[str, Mapping[str, str]] = {
 material - R47's line takes a store's error in one and a verifier-contained one in the other - so
 each caller is enumerated from `src/` by AST and driven by a scenario of its own (R47a). Both go
 through `outage.report_once`, and the two log functions behind it are pinned to that one caller,
-so nothing can reach either line around the best-effort guard (D-410).
+so nothing can reach either line around the best-effort guard (D-410). `failed` is
+`UpstreamOutage`'s: a call without an answer, an answer that is no use, and the readiness probe each
+hand it a cause of their own.
 """
 
 
