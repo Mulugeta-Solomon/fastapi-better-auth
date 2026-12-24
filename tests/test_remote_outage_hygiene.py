@@ -9,16 +9,20 @@ traceback.
 
 from __future__ import annotations
 
+import copy
 import logging
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager
+from typing import Any
 
 import pytest
 
-from fastapi_better_auth import AuthServiceUnavailable
+from fastapi_better_auth import AuthServiceUnavailable, TransportResponse
 from fastapi_better_auth._internal.transport import TransportFailure
+from tests.emit_frames import Looking, library_frames, walked
 from tests.log_hygiene import (
+    HOSTILE_NAMES,
     LIBRARY_LOGGER,
     broken_log_filter,
     broken_log_handler,
@@ -31,6 +35,7 @@ from tests.remote_fixtures import (
     COOKIE_VALUE,
     SET_COOKIE_HEADER,
     TOKEN,
+    URI,
     document,
     with_cookie,
 )
@@ -53,6 +58,9 @@ pytestmark = pytest.mark.anyio
 NEEDLES = needles(COOKIE_VALUE, TOKEN)
 PLANTED = f"[ConnectError] the request was cookie: {COOKIE_VALUE}"
 """A custom transport's own text. It starts as a shipped adapter's does, to be taken for one."""
+
+OWN = Kind(AuthServiceUnavailable(reason="the relay is down"), "", "the relay is down")
+"""A custom transport that raises this library's refusal itself."""
 
 
 @pytest.fixture
@@ -136,6 +144,54 @@ async def test_a_custom_transports_text_is_never_printed(
     assert not any(leaked(refusal.reason) for refusal in refusals)
 
 
+@pytest.mark.parametrize("name", HOSTILE_NAMES.values(), ids=HOSTILE_NAMES)
+async def test_a_class_name_that_is_no_plain_label_is_not_printed(
+    name: str, records: list[logging.LogRecord]
+) -> None:
+    """A class can be made with any name. Neither the line nor the `reason` repeats one that would
+    forge a line of its own, move a terminal's cursor or fill the log."""
+    kind = type(name, (Exception,), {})
+
+    called = await Deployment(Upstream(kind())).refused()
+    probed = await Deployment(Upstream(probe=kind())).refused()
+
+    assert lines(records) == [
+        LINE % "the fetch failed (<redacted>)",
+        LINE % "the readiness probe could not reach it (<redacted>)",
+    ]
+    assert called.reason == f"get-session fetch failed [<redacted>] {URI}"
+    assert probed.reason == f"get-session readiness probe could not reach [<redacted>] {URI}"
+
+
+class OddStatus(int):
+    """A status that is a number and has a text of its own."""
+
+    def __repr__(self) -> str:
+        return PLANTED
+
+    __str__ = __repr__
+
+    def __format__(self, spec: str) -> str:
+        return PLANTED
+
+
+class AnswersOddly(Upstream):
+    async def get(
+        self, url: str, *, headers: Mapping[str, str] | None = None, max_bytes: int
+    ) -> TransportResponse:
+        if "cookie" in (headers or {}):
+            return TransportResponse(status_code=OddStatus(500), headers={}, content=b"")
+        return await super().get(url, headers=headers, max_bytes=max_bytes)
+
+
+async def test_a_status_with_a_text_of_its_own_is_said_as_the_number(
+    records: list[logging.LogRecord],
+) -> None:
+    await Deployment(AnswersOddly()).refused()
+
+    assert lines(records) == [LINE % "it answered 500"]
+
+
 async def test_a_custom_transports_own_refusal_is_said_by_its_class(
     records: list[logging.LogRecord],
 ) -> None:
@@ -168,16 +224,59 @@ class InFlight(logging.Handler):
 @pytest.mark.parametrize("probing", [False, True], ids=["the call", "the probe"])
 async def test_a_transports_error_is_not_in_flight_while_the_line_is_logged(probing: bool) -> None:
     """The error can carry the request, so the line waits until it has been let go."""
+    kinds = [KINDS["a client error"], KINDS["a timeout"], OWN]
+    if not probing:
+        kinds.append(KINDS["a broken body"])
     handler = InFlight()
     library = logging.getLogger(LIBRARY_LOGGER)
     library.addHandler(handler)
     try:
-        for kind in (KINDS["a client error"], KINDS["a timeout"], KINDS["a broken body"]):
-            await deployed(kind, probing and isinstance(kind.answer, Exception)).refused()
+        for kind in kinds:
+            await deployed(kind, probing).refused()
     finally:
         library.removeHandler(handler)
 
-    assert handler.seen == [None] * 3
+    assert handler.seen == [None] * len(kinds)
+
+
+async def test_a_custom_transports_own_refusal_keeps_its_links() -> None:
+    """It leaves as the transport made it: the cause and the context are not this library's."""
+    cause, context = OSError("the cause"), OSError("the context")
+
+    for probing in (False, True):
+        own = AuthServiceUnavailable(reason="down")
+        own.__cause__, own.__context__ = cause, context
+        refusal = await Deployment(Upstream(probe=own) if probing else Upstream(own)).refused()
+
+        assert refusal is own
+        assert (refusal.__cause__, refusal.__context__) == (cause, context)
+
+
+class Interrupting(logging.Handler):
+    """`Ctrl-C` while the line is written: no `Exception`, so nothing here contains it."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        raise KeyboardInterrupt
+
+
+@pytest.mark.parametrize("status", [500, 401, 404, 302])
+async def test_an_interrupt_while_the_line_is_written_carries_nothing_of_the_answer(
+    status: int,
+) -> None:
+    upstream = Upstream(json_reply(NAMING, status=status, headers=SET_COOKIE_HEADER))
+    connection = with_cookie()
+    handler = Interrupting()
+    library = logging.getLogger(LIBRARY_LOGGER)
+    library.addHandler(handler)
+    try:
+        with pytest.raises(KeyboardInterrupt) as interrupted:
+            await Deployment(upstream).ask(connection)
+    finally:
+        library.removeHandler(handler)
+
+    assert "remote_response.py:_status_failure" in library_frames(interrupted.value)
+    seen = walked(interrupted.value, Looking(NEEDLES, (connection, upstream)))
+    assert seen.held_in_library == ()
 
 
 # ---------------------------------------------------------------- the answer
@@ -196,11 +295,15 @@ SAID: dict[str, tuple[Kind, bool]] = {
         if label != "another document"
     },
     **{f"the probe, {label}": (kind, True) for label, kind in PROBE_KINDS.items()},
+    "the call, its own refusal": (OWN, False),
+    "the probe, its own refusal": (OWN, True),
 }
 
 
-def deployed(kind: Kind, probing: bool) -> Deployment:
-    return Deployment(Upstream(probe=kind.answer) if probing else Upstream(kind.answer))
+def deployed(kind: Kind, probing: bool, **settings: Any) -> Deployment:
+    """Over a copy of the answer: an exception raised twice keeps the first request's frames."""
+    answer = copy.copy(kind.answer)
+    return Deployment(Upstream(probe=answer) if probing else Upstream(answer), **settings)
 
 
 @pytest.mark.parametrize("broken", list(BROKEN_LOGS))
@@ -238,9 +341,7 @@ async def test_a_clock_that_raises_where_the_line_reads_it_leaves_the_same_refus
 ) -> None:
     kind, probing = SAID[label]
     clock = BreakingClock("outage.py:admit")
-    deployment = Deployment(
-        Upstream(probe=kind.answer) if probing else Upstream(kind.answer), clock=clock
-    )
+    deployment = deployed(kind, probing, clock=clock)
     connection = with_cookie()
 
     refusal = await deployment.refused(connection)

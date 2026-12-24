@@ -73,6 +73,12 @@ WRONG_KEY = ed25519_signer("wp6-1")
 
 ORIGIN = "https://auth.example.com"
 HOSTILE_KID = 'evil-kid-9f3ab21c"\n2026-01-01 CRITICAL forged log line'
+HOSTILE_NAMES = {
+    "a newline": "Broken\n2026-01-01 CRITICAL forged log line",
+    "an escape": "Broken\x1b[31m",
+    "thousands of characters": "x" * 5000,
+}
+"""Names a class can be made with, none of which belongs in a log line."""
 LEAKY_SECRET = "Zt7Qv1oXbK4mPr9wCyHnLdEuAsJf2Ng6"
 STORE_TOKEN = "wBNhqX3M2CKkT7bmDTmeEMA1S1qCcWnn"
 STORED_USER_ID = "cIrUeXmXVG5Kg0Pzt4rCozIxLv3oeOMG"

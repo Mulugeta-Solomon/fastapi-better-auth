@@ -34,6 +34,7 @@ from tests.fakes import connection, resolver_of
 from tests.jwks_fixtures import wind_jwks_clock
 from tests.jwt_fixtures import KEY_SET, SIGNER
 from tests.log_hygiene import (
+    HOSTILE_NAMES,
     broken_log_filter,
     broken_log_handler,
     capturing,
@@ -206,6 +207,25 @@ async def test_a_refresh_that_fails_names_its_cause_and_serves(
 
     assert about_the_fetch(records) == [SERVING % cause]
     assert PLANTED not in rendered(records)
+
+
+@pytest.mark.parametrize("name", HOSTILE_NAMES.values(), ids=HOSTILE_NAMES)
+async def test_a_class_name_that_is_no_plain_label_is_not_printed(
+    name: str, clock: Clock, records: list[logging.LogRecord]
+) -> None:
+    broken = type(name, (Exception,), {})()
+    without, serving = (
+        Deployment(ScriptedTransport(broken)),
+        Deployment(ScriptedTransport(GOOD, broken)),
+    )
+
+    refusal = await without.refused()
+    await serving.ask()
+    clock.advance(STALE)
+    await serving.ask()
+
+    assert refusal.reason == f"jwks fetch failed [<redacted>] {ADDRESS}"
+    assert lines(records) == [NONE_LEFT % "<redacted>", SERVING % "<redacted>"]
 
 
 async def test_the_line_goes_on_past_the_bound(

@@ -21,6 +21,7 @@ import pytest
 
 from fastapi_better_auth import (
     AuthServiceUnavailable,
+    BetterAuth,
     ConfigurationError,
     InvalidCredential,
     SessionError,
@@ -28,8 +29,9 @@ from fastapi_better_auth import (
     SessionRevoked,
     TransportResponse,
 )
+from tests.fakes import client, session_app
 from tests.log_hygiene import capturing
-from tests.remote_fixtures import FAR_PAST, document
+from tests.remote_fixtures import COOKIE_NAME, COOKIE_VALUE, FAR_PAST, document
 from tests.remote_outage import (
     BROKEN,
     KINDS,
@@ -40,6 +42,7 @@ from tests.remote_outage import (
     QUEUE_REASON,
     SESSION,
     Deployment,
+    Kind,
     Upstream,
     a_full_queue,
     lines,
@@ -123,17 +126,44 @@ async def test_two_verifiers_each_say_their_own(records: list[logging.LogRecord]
     assert lines(records) == [LINE % "it answered 500"] * 2
 
 
+def test_three_requests_answered_503_are_one_line(
+    client_backend: str, records: list[logging.LogRecord]
+) -> None:
+    """The opt-in makes a new refusal for the client. It does not make the line again."""
+    deployment = Deployment(Upstream(BROKEN))
+    app = session_app(BetterAuth(verifiers=[deployment.verifier], unavailable_status=503))
+
+    with client(app, client_backend) as http:
+        answers = [
+            http.get("/required", headers={"cookie": f"{COOKIE_NAME}={COOKIE_VALUE}"})
+            for _ in range(3)
+        ]
+
+    assert [answer.status_code for answer in answers] == [503] * 3
+    assert lines(records) == [LINE % "it answered 500"]
+
+
 # ---------------------------------------------------------------- when it comes again
 
 
-async def test_an_outage_that_never_ends_is_one_line(records: list[logging.LogRecord]) -> None:
-    deployment = Deployment(Upstream(BROKEN))
+@pytest.mark.parametrize(
+    ("kind", "probing"),
+    [(kind, False) for kind in KINDS.values()] + [(kind, True) for kind in PROBE_KINDS.values()],
+    ids=[f"the call, {label}" for label in KINDS]
+    + [f"the probe, {label}" for label in PROBE_KINDS],
+)
+async def test_an_outage_that_never_ends_is_one_line(
+    kind: Kind, probing: bool, records: list[logging.LogRecord]
+) -> None:
+    """Whatever the failure is, it is no completed call, so time alone never brings it back."""
+    deployment = Deployment(Upstream(probe=kind.answer) if probing else Upstream(kind.answer))
 
     for _ in range(10):
         await deployment.refused()
         deployment.clock.advance(10 * MINUTE)
 
-    assert lines(records) == [LINE % "it answered 500"]
+    said = [line for line in lines(records) if line.startswith("get-session")]
+    assert said == [LINE % kind.said]
 
 
 @pytest.mark.parametrize(
@@ -329,6 +359,22 @@ async def test_a_cancelled_request_logs_nothing(records: list[logging.LogRecord]
             assert transport.calls == asked, "the request was cancelled before it asked"
 
     assert lines(records) == []
+
+
+async def test_a_request_cancelled_while_it_waits_for_a_slot_logs_nothing(
+    records: list[logging.LogRecord],
+) -> None:
+    async with a_full_queue(queue_timeout=60.0) as deployment:
+        for _ in range(5):
+            async with anyio.create_task_group() as group:
+                group.start_soon(deployment.ask)
+                await anyio.wait_all_tasks_blocked()
+                limiter = deployment.verifier._limiter_instance  # pyright: ignore[reportPrivateUsage]
+                assert limiter is not None
+                assert limiter.statistics().tasks_waiting == 1, "it was not in the queue"
+                group.cancel_scope.cancel()
+
+        assert lines(records) == []
 
 
 async def test_a_request_that_works_logs_nothing(records: list[logging.LogRecord]) -> None:

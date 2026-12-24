@@ -229,10 +229,10 @@ class Slow(Upstream):
 
 
 @contextlib.asynccontextmanager
-async def a_full_queue() -> AsyncGenerator[Deployment, None]:
+async def a_full_queue(queue_timeout: float = 0.1) -> AsyncGenerator[Deployment, None]:
     """A deployment whose one outbound slot is taken, by a request that waits for upstream."""
     upstream = Slow()
-    deployment = Deployment(upstream, concurrency=1, queue_timeout=0.1)
+    deployment = Deployment(upstream, concurrency=1, queue_timeout=queue_timeout)
     async with anyio.create_task_group() as group:
         group.start_soon(deployment.ask)
         await anyio.wait_all_tasks_blocked()
