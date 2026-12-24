@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
+from fastapi import Depends, FastAPI
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -27,8 +28,11 @@ from fastapi_better_auth import (
     CsrfDisabled,
     InvalidCredential,
     MissingCredential,
+    OriginCheck,
     RemoteVerifier,
+    Session,
     SessionError,
+    User,
 )
 from tests import cookies, remote_fixtures
 from tests.fakes import (
@@ -62,7 +66,7 @@ class Lane:
     upstream: remote_fixtures.RecordingTransport
 
 
-def cookie_lane(posture: str) -> Lane:
+def cookie_lane(posture: str, **options: Any) -> Lane:
     settings, name = POSTURES[posture]
     store = cookies.FakeStore(
         sessions={
@@ -75,7 +79,7 @@ def cookie_lane(posture: str) -> Lane:
         }
     )
     return Lane(
-        verifier=cookies.verifier(store=store, **settings),
+        verifier=cookies.verifier(store=store, **settings, **options),
         name=name,
         own=cookies.sign(cookies.CAPTURED_TOKEN),
         other=cookies.sign(OTHER_TOKEN),
@@ -83,11 +87,11 @@ def cookie_lane(posture: str) -> Lane:
     )
 
 
-def remote_lane(posture: str) -> Lane:
+def remote_lane(posture: str, **options: Any) -> Lane:
     settings, name = POSTURES[posture]
     upstream = remote_fixtures.RecordingTransport(json_reply(remote_fixtures.document()))
     return Lane(
-        verifier=remote_fixtures.verifier(upstream, **settings),
+        verifier=remote_fixtures.verifier(upstream, **settings, **options),
         name=name,
         own=remote_fixtures.COOKIE_VALUE,
         other=remote_fixtures.sign(OTHER_TOKEN),
@@ -95,7 +99,7 @@ def remote_lane(posture: str) -> Lane:
     )
 
 
-LANES: dict[str, Callable[[str], Lane]] = {"cookie": cookie_lane, "remote": remote_lane}
+LANES: dict[str, Callable[..., Lane]] = {"cookie": cookie_lane, "remote": remote_lane}
 
 
 @pytest.fixture(params=list(LANES))
@@ -210,6 +214,32 @@ def test_numbered_cookies_beside_another_credential_leave_the_choice_to_it(
         answer = browser.get("/required", headers={"cookie": header, "x-other": GOOD_CREDENTIAL})
 
     assert (answer.status_code, answer.json().get("id")) == (200, VALID_PAYLOAD["id"])
+    assert lane.upstream.sent == []
+
+
+@pytest.mark.parametrize("shape", PARTS)
+def test_a_cross_site_write_with_numbered_cookies_is_answered_as_one_with_no_cookie(
+    mode: str, shape: str, client_backend: str
+) -> None:
+    """The CSRF policy judges a request that carries the session cookie, and still refuses it."""
+    lane = LANES[mode]("secure", csrf=OriginCheck(allowed_origins=[cookies.APP]))
+    app = FastAPI()
+    optional = BetterAuth(verifiers=[lane.verifier]).optional_session()
+
+    async def write(session: Session[User] | None = Depends(optional)) -> str | None:
+        return None if session is None else session.user.id
+
+    app.add_api_route("/write", write, methods=["POST"])
+    header = in_parts(lane.name, lane.own)[shape]
+
+    with client(app, client_backend) as browser:
+        numbered, without, own = (
+            browser.post("/write", headers={"origin": cookies.EVIL, **sent})
+            for sent in ({"cookie": header}, {}, {"cookie": f"{lane.name}={lane.own}"})
+        )
+
+    assert (numbered.status_code, numbered.content) == (200, without.content)
+    assert own.status_code == 403
     assert lane.upstream.sent == []
 
 
