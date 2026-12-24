@@ -20,11 +20,11 @@ notes". The full release notes for each version are on the
 
 ### Fixed
 
-- **The documentation said that Better Auth writes UTC into every column without a time zone.** That
-  is true for SQLite. On MySQL, and in a PostgreSQL `timestamp` column, its built-in SQL adapter
-  writes the local time of the server it runs on: run Better Auth with `TZ=UTC`. PostgreSQL's
-  `timestamptz` is not affected. [Stored times](docs/stores.md#stored-times) says what goes wrong
-  otherwise, and what to do about the times already stored.
+- **The documentation said that Better Auth writes UTC into SQLite and MySQL columns, which carry no
+  time zone.** That is right for SQLite only. On MySQL, and in a PostgreSQL `timestamp` column, its
+  built-in SQL adapter writes the local time of the server it runs on: run Better Auth with
+  `TZ=UTC`. PostgreSQL's `timestamptz` is not affected. [Stored times](docs/stores.md#stored-times)
+  says what goes wrong otherwise, and what to do about the times already stored.
 
 ## [0.9.5] - 2026-12-24
 
