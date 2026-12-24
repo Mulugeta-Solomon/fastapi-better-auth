@@ -109,7 +109,7 @@ UNCOVERED_CALLS: dict[Named, Exempt] = {
         "`_fetch` answers every error here with one of its own",
     ),
     ("jwks.py", "JwksClient._fetched"): (5, "published keys"),
-    ("jwks.py", "JwksClient._refresh"): (9, "published keys"),
+    ("jwks.py", "JwksClient._refresh"): (2, "published keys"),
     ("jwks.py", "JwksClient._stale_hit"): (2, "a key id and published keys"),
     ("jwks.py", "JwksClient.key_for"): (13, "a key id and published keys"),
     ("jwt_verifier.py", "JwtVerifier._key_for"): (7, "a key id and a fingerprint"),

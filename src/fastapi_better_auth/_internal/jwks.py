@@ -263,22 +263,30 @@ class JwksClient:
         self._attempted_at = self._now()
         self._cause = None
         cancelled = anyio.get_cancelled_exc_class()
+        failure: AuthServiceUnavailable | None = None
         try:
-            keys = await self._fetched()
-        except AuthServiceUnavailable as refusal:
-            # `None` is a custom transport's own refusal, whose words are not this library's.
-            cause = failure_name(refusal) if self._cause is None else self._cause
+            try:
+                keys = await self._fetched()
+            except AuthServiceUnavailable as refusal:
+                failure = refusal
+            except cancelled:
+                self._attempted_at = previous
+                raise
+            else:
+                self._keys = keys
+                self._fetched_at = self._now()
+                self._missing.clear()
+                return
+            # Said outside the handler, where a log handler finds no exception in flight. `None` is
+            # a custom transport's own refusal, whose words are not this library's.
+            cause = failure_name(failure) if self._cause is None else self._cause
             serving = self._honoured() is not None
             self._report(cause, serving=serving)
             if serving:
                 return
-            raise
-        except cancelled:
-            self._attempted_at = previous
-            raise
-        self._keys = keys
-        self._fetched_at = self._now()
-        self._missing.clear()
+            raise failure  # the same object, with the links it came with
+        finally:
+            failure = None
 
     def _report(self, cause: str, *, serving: bool) -> None:
         """Say that a fetch failed; never raise, so a broken log handler changes no answer."""

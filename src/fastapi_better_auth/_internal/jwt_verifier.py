@@ -257,7 +257,8 @@ class JwtVerifier:
             SessionExpired: When `exp` has elapsed beyond `leeway`.
             AuthServiceUnavailable: When the key set could not be fetched or trusted. Still a
                 refusal: a session this library cannot verify is one it must not honour. Each
-                fetch that fails is logged at `WARNING`, at most one in ten seconds.
+                fetch that fails is logged at `WARNING`, and a new fetch starts at most every ten
+                seconds.
         """
         starved: MemoryError | None = None
         token = ""
