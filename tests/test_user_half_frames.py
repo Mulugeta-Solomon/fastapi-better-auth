@@ -12,13 +12,18 @@ traceback, holding the payload it was validating: a third party's frame, outside
 each such row names it as its only holder rather than asserting nothing. Every row also asserts
 the session token is in no library frame. Rows are parametrized by label, and the helpers return
 names, never values.
+
+The last rows are about the session's own values in the two functions that build a `Session`: its
+id, the administrator's id of an impersonated one, and its expiry.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
-from collections.abc import Callable, Iterator
+import pathlib
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -31,26 +36,40 @@ from fastapi_better_auth import (
     CookieVerifier,
     CsrfDisabled,
     InvalidCredential,
+    RedisSessionStore,
     SessionRevoked,
     StoredSession,
     StoredUser,
     User,
 )
-from tests import remote_fixtures
-from tests.emit_frames import library_frames, watching
+from fastapi_better_auth._internal import cookie_verifier as cookie_module
+from fastapi_better_auth._internal import remote_verifier as remote_module
+from tests import jwt_fixtures, remote_fixtures, stores
+from tests.emit_frames import (
+    chained,
+    is_library,
+    library_frames,
+    library_locals,
+    traceback_frames,
+    watching,
+    where,
+)
 from tests.fakes import resolver_of
 from tests.log_hygiene import capturing
 from tests.refusal_frames import (
     COOKIE_NAME,
     COOKIE_VALUE,
+    RAISED,
     SECRET,
     TOKEN,
     Store,
     Unparsable,
     holding,
     request,
+    signed,
     stored_session,
 )
+from tests.tokens import claims
 from tests.transports import json_reply
 from tests.user_half import (
     USER_FIELDS,
@@ -294,3 +313,219 @@ async def test_a_validator_that_raises_leaves_the_user_only_in_pydantic_s_frame(
     assert "parsing.py:parse_user" in library_frames(caught.value)
     assert library_holders(caught.value, [*ignore, credential]) == []
     assert outside_holders(caught.value, [*ignore, credential]) == [PYDANTIC_VALIDATING]
+
+
+# ---------------------------------------------------------------- the session's own values
+
+SESSION_ID = "session-id-row-Nm4Tq8Wb2r"
+ADMIN_ID = "admin-id-row-Yc7Lf3Kd9s"
+EXPIRES = "2931-03-04T05:06:07.000Z"
+EXPIRES_AT = datetime(2931, 3, 4, 5, 6, 7, tzinfo=timezone.utc)
+"""A year no other value has: a local of that year is the expiry, with a time zone or without."""
+
+
+def session_values(error: BaseException, ignore: list[object]) -> list[str]:
+    """Where a library frame on `error` or its chain holds the session's id, the administrator's
+    or the expiry, as stored or as read. Names only, never values."""
+    owned = library_locals(error)
+    found = {
+        name
+        for needle in (SESSION_ID, ADMIN_ID, EXPIRES[:10])
+        for name in holding(error, needle, ignore=ignore)
+        if name in owned or name.startswith(RAISED)
+    }
+    for current in chained(error):
+        for frame in filter(is_library, traceback_frames(current)):
+            found.update(
+                where(frame, name)
+                for name, value in list(frame.f_locals.items())
+                if isinstance(value, datetime) and value.year == EXPIRES_AT.year
+            )
+    return sorted(found)
+
+
+@dataclasses.dataclass(frozen=True)
+class Impersonated:
+    """A verifier over one impersonated session, and the function that builds its `Session`."""
+
+    verifier: Any
+    connection: Any
+    ignore: list[object]
+    module: Any
+    builder: str
+
+
+def cookie_over(store: Any, ignore: list[object]) -> Impersonated:
+    verifier = CookieVerifier(
+        secret=SECRET,
+        store=store,
+        csrf=CsrfDisabled(reason="these rows are about the session, not cross-site requests"),
+        secure_cookies=False,
+    )
+    connection = request(cookies=[f"{COOKIE_NAME}={signed(stores.TOKEN)}"])
+    return Impersonated(
+        verifier, connection, [connection, *ignore], cookie_module, "cookie_verifier.py:_session"
+    )
+
+
+def over_redis() -> Impersonated:
+    session = stores.wire_session(id=SESSION_ID, impersonatedBy=ADMIN_ID, expiresAt=EXPIRES)
+    client = stores.RecordingRedis(
+        {stores.TOKEN: json.dumps({**json.loads(stores.stored()), "session": session})}
+    )
+    return cookie_over(RedisSessionStore(client=client), [client])
+
+
+def over_remote() -> Impersonated:
+    document = remote_fixtures.document(expires=EXPIRES)
+    document["session"].update(id=SESSION_ID, impersonatedBy=ADMIN_ID)
+    upstream = remote_fixtures.RecordingTransport(json_reply(document))
+    connection = remote_fixtures.with_cookie()
+    return Impersonated(
+        remote_fixtures.verifier(upstream),
+        connection,
+        [upstream, connection],
+        remote_module,
+        "remote_verifier.py:_build_session",
+    )
+
+
+IMPERSONATED = {
+    "cookie, Redis": ("asyncio", "redis"),
+    "cookie, Redis, trio": ("trio", "redis"),
+    "cookie, SQL async": ("asyncio", "async"),
+    "cookie, SQL sync": ("asyncio", "sync"),
+    "cookie, SQL sync, trio": ("trio", "sync"),
+    "remote": ("asyncio", "remote"),
+    "remote, trio": ("trio", "remote"),
+}
+"""The backend and what the session is read from."""
+
+
+class TestSessionValues:
+    @pytest.fixture(params=list(IMPERSONATED))
+    def case(self, request: pytest.FixtureRequest) -> str:
+        value = request.param
+        assert isinstance(value, str)
+        return value
+
+    @pytest.fixture
+    def anyio_backend(self, case: str) -> str:
+        return IMPERSONATED[case][0]
+
+    @pytest.fixture
+    async def built(self, case: str, tmp_path: pathlib.Path) -> AsyncIterator[Impersonated]:
+        source = IMPERSONATED[case][1]
+        if source in ("redis", "remote"):
+            yield over_redis() if source == "redis" else over_remote()
+            return
+        fixture = stores.StoreFixture(tmp_path, source)
+        row = {**stores.SESSION_ROW, "id": SESSION_ID, "impersonatedBy": ADMIN_ID}
+        store, _ = fixture(sessions=({**row, "expiresAt": EXPIRES_AT},))
+        yield cookie_over(store, [])
+        await fixture.aclose()
+
+    @pytest.mark.anyio
+    async def test_the_session_carries_all_three(self, built: Impersonated) -> None:
+        """The rows below are about values the verifier was answered: here they are answered."""
+        resolve = resolver_of(BetterAuth(verifiers=[built.verifier]).current_session())
+
+        session = await resolve(built.connection)
+
+        assert session is not None
+        answered = (session.id, session.impersonated_by, session.expires_at)
+        assert answered == (SESSION_ID, ADMIN_ID, EXPIRES_AT)
+
+    @pytest.mark.anyio
+    async def test_a_user_the_model_refuses_leaves_none_of_them_in_a_library_frame(
+        self, built: Impersonated
+    ) -> None:
+        resolve = resolver_of(
+            BetterAuth(verifiers=[built.verifier]).current_session(user_model=Unparsable)
+        )
+
+        exc = await received(resolve, built.connection)
+
+        assert type(exc) is InvalidCredential
+        assert "payload rejected" in exc.reason
+        assert built.builder in library_frames(exc)
+        assert session_values(exc, built.ignore) == []
+
+    @pytest.mark.anyio
+    async def test_a_session_that_cannot_be_built_leaves_none_of_them_in_a_library_frame(
+        self, built: Impersonated, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """`verify` called directly: the dispatcher empties this package's frames before it logs
+        what it contained, so through it this row would pass whatever the function kept."""
+
+        def breaks(name: str, value: str) -> None:
+            raise RuntimeError("the session could not be built")
+
+        monkeypatch.setattr(built.module, "accepted_cookie", breaks)
+        credential = built.verifier.extract(built.connection)
+        assert credential is not None
+
+        with pytest.raises(RuntimeError, match="could not be built") as caught:
+            await built.verifier.verify(credential, User)
+
+        assert built.builder in library_frames(caught.value)
+        assert session_values(caught.value, [*built.ignore, credential]) == []
+
+
+@pytest.mark.anyio
+async def test_a_refused_bearer_token_s_user_leaves_none_of_them_in_a_library_frame() -> None:
+    """`jwt_verifier.py::_session`: claims a deployment added under the same names, and the
+    token's expiry, as the number it is and as the time it is read into."""
+    payload = claims(sid=SESSION_ID, impersonatedBy=ADMIN_ID)
+    token = jwt_fixtures.SIGNER.sign(payload)
+    verifier, transport = jwt_fixtures.build()
+    connection = request(authorization=f"Bearer {token}")
+    resolve = resolver_of(BetterAuth(verifiers=[verifier]).current_session(user_model=Unparsable))
+
+    exc = await received(resolve, connection)
+
+    expiry = (payload["exp"], datetime.fromtimestamp(payload["exp"], timezone.utc))
+    assert type(exc) is InvalidCredential
+    assert "jwt_verifier.py:_session" in library_frames(exc)
+    assert session_values(exc, [transport, connection]) == []
+    assert [
+        where(frame, name)
+        for frame in filter(is_library, traceback_frames(exc))
+        for name, value in list(frame.f_locals.items())
+        if isinstance(value, (int, float, datetime)) and value in expiry
+    ] == []
+
+
+class NoUserStore:
+    """A store that answers a session without its user, and fails the lookup by id."""
+
+    def __init__(self, user_id: str) -> None:
+        payload = {"id": "sess", "userId": user_id, "token": TOKEN}
+        self.session = dataclasses.replace(
+            stored_session(), user=None, user_id=user_id, payload=payload
+        )
+
+    async def fetch_session_by_token(self, token: str) -> StoredSession | None:
+        return self.session
+
+    async def fetch_user_by_id(self, user_id: str) -> StoredUser | None:
+        raise RuntimeError("the database is gone")
+
+
+@pytest.mark.anyio
+async def test_a_failed_lookup_by_id_leaves_the_user_s_id_in_no_library_frame() -> None:
+    user_id = "user-id-row-Hb5Vx1Qm6p"
+    store = NoUserStore(user_id)
+    row = COOKIE_ROWS["by id, the user lookup raises"]
+    connection = request(cookies=[f"{COOKIE_NAME}={COOKIE_VALUE}"])
+    resolve = resolver_of(
+        BetterAuth(verifiers=[cookie_verifier(row, store)]).current_session(user_model=User)
+    )
+
+    exc = await received(resolve, connection)
+
+    assert type(exc) is AuthServiceUnavailable
+    assert "cookie_verifier.py:_looked_up_user" in library_frames(exc)
+    owned = library_locals(exc)
+    held = holding(exc, user_id, ignore=[connection, store])
+    assert [name for name in held if name in owned] == []

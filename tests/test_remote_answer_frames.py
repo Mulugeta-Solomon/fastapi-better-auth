@@ -65,6 +65,7 @@ from tests.fakes import resolver_of
 from tests.log_hygiene import broken_log_filter, capturing
 from tests.refusal_frames import Unparsable, holding
 from tests.test_refusal_clock_contained import SeamBroke, leaked_into, raising, rendered
+from tests.test_store_report_frames import REFUSED_DOCUMENTS, row_holders
 from tests.transports import Reply, json_reply
 from tests.user_half import USER_FIELDS, USER_NEEDLES, carries_the_user
 
@@ -685,3 +686,38 @@ def test_every_answer_carries_the_user_or_says_why_it_cannot() -> None:
 
     assert silent == [], "an answer carries no user and does not say why"
     assert carried_anyway == [], "an answer said to carry no user carries one"
+
+
+async def raised_by_verify(verifier: RemoteVerifier) -> BaseException:
+    """What `verify` itself raises for the presented cookie. Not through the dispatcher, which
+    empties this package's frames before it logs what it contained (`core.py::_contained`)."""
+    credential = verifier.extract(remote_fixtures.with_cookie())
+    assert credential is not None
+    try:
+        await verifier.verify(credential, User)
+    except Exception as exc:  # noqa: BLE001 - every row asserts what was raised
+        return exc
+    raise AssertionError("upstream's answer was not refused")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("refused", list(REFUSED_DOCUMENTS))
+async def test_a_raising_warning_leaves_no_id_or_time_of_the_row_in_a_verifier_frame(
+    refused: str, records: list[logging.LogRecord]
+) -> None:
+    """`ANSWERS`' needles are the credentials and the user's email and name. These are the ids
+    and the times, on `test_store_report_frames.py`'s rows: one per refusal of the reader."""
+    row = REFUSED_DOCUMENTS[refused]
+    answer = json_reply(row.document(remote_fixtures.TOKEN))
+    upstream = remote_fixtures.RecordingTransport(answer, answer)
+    verifier = remote_fixtures.verifier(upstream)
+    assert type(await raised_by_verify(verifier)) is AuthServiceUnavailable
+    warned = [each.getMessage() for each in records if each.name == "fastapi_better_auth"]
+    assert row.why in warned[0]
+
+    with broken_log_filter():
+        exc = await raised_by_verify(verifier)
+
+    assert str(exc) == BROKEN
+    assert row.reader in library_frames(exc)
+    assert row_holders(exc, remote_fixtures.TOKEN, [upstream]) == []

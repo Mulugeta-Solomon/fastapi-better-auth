@@ -22,9 +22,32 @@ notes". The full release notes for each version are on the
   session cookie: `401` where a session is required, anonymous where it is optional, and
   `RemoteVerifier` sends nothing to the auth server.
 
+### Added
+
+- **`SqlAlchemySessionStore` and `SyncStoreAdapter` log one `WARNING` when a session seems to have
+  been created in the future.** The session's `createdAt` then has no time zone and is probably the
+  auth server's local time, so expiry and bans are wrong by the same amount. Once per store object,
+  and a warning only: nobody is refused for it. See
+  [Stored times](docs/stores.md#stored-times).
+
 ### Changed
 
 - `VERIFIED_BETTER_AUTH` now ends with 1.7.32. The canary tests it as a pinned version.
+
+### Fixed
+
+- **The documentation said that Better Auth writes UTC into SQLite and MySQL columns, which carry no
+  time zone.** That is right for SQLite only. On MySQL, and in a PostgreSQL `timestamp` column, its
+  built-in SQL adapter, with the `pg` and `mysql2` drivers, writes the local time of the server it
+  runs on: run Better Auth with `TZ=UTC`. PostgreSQL's `timestamptz` is not affected.
+  [Stored times](docs/stores.md#stored-times) says what goes wrong otherwise, and what to do about
+  the times already stored.
+- **The ids of a session could stay on the traceback of a refusal.** When a user record did not fit
+  your user model, the refusal from `CookieVerifier` or `RemoteVerifier` still held the session's
+  id and, for an impersonated session, the administrator's, in the frame locals that an error
+  reporter reads. So could the user's or the session's id when a deployment's log filter raised on
+  a `stored ... is unusable` warning, on the error that left a SQL store, `RedisSessionStore` or
+  `RemoteVerifier.verify`. Neither happens now.
 
 ## [0.9.5] - 2026-12-24
 

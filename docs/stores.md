@@ -109,13 +109,32 @@ because a ban is this library's business to enforce. A name the live table does 
 `ConfigurationError` at `connect()`, beside the missing-column one. `RedisSessionStore` has no
 equivalent — it reads one stored JSON document, and a document has no SELECT to narrow.
 
-**A stored `expiresAt` or `banExpires` must name an instant.** A value with no time zone is read
-as UTC, which is what Better Auth writes into SQLite and MySQL columns that carry none. A value
-whose time zone gives no UTC offset is not read as UTC: it is unreadable, the lookup is a miss
-(a `401`), and a `WARNING` comes on every lookup. The store warns about the first field it could
-not read and stops, so the line names that field: when `banned` is unreadable too, it names
-`banned`. An unreadable `banExpires` refuses the user whatever `banned` says: a user row the store
-cannot read whole is a miss.
+### Stored times
+
+A value with no time zone is read as UTC. That is right for SQLite. PostgreSQL's `timestamptz`,
+which Better Auth creates since 1.3.11, carries its zone and is always right.
+
+**On MySQL, and in a PostgreSQL `timestamp` column (a database first migrated by an older Better
+Auth), run Better Auth with `TZ=UTC`.** Its built-in SQL adapter, with the `pg` and `mysql2`
+drivers, writes the local time of the server it runs on. Leave `mysql2`'s `timezone` option unset or
+`Z`, and give this application's MySQL connection the same `time_zone` as Better Auth's. Otherwise
+every time is wrong by the difference:
+
+- ahead of UTC, an expired session is still accepted for that many hours, and a ban lasts that much
+  longer;
+- behind UTC, sessions and bans end that much early, and a ban shorter than the difference never
+  applies.
+
+The store logs one `WARNING` when it reads a session that seems to have been created in the future.
+It can only notice a server ahead of UTC, and only soon after a sign-in, so its silence proves
+nothing. Changing the server's zone does not correct what is already stored: end the existing
+sessions and set any running ban again.
+
+**A stored `expiresAt` or `banExpires` must name an instant.** A value whose time zone gives no UTC
+offset is not read as UTC: it is unreadable, the lookup is a miss (a `401`), and a `WARNING` comes on
+every lookup. The store warns about the first field it could not read and stops, so the line names
+that field: when `banned` is unreadable too, it names `banned`. An unreadable `banExpires` refuses
+the user whatever `banned` says: a user row the store cannot read whole is a miss.
 
 ## SQL store parameters
 

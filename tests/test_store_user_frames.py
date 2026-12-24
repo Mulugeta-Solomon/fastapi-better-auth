@@ -86,6 +86,12 @@ def user_holders(exc: BaseException, ignore: list[object] | None = None) -> dict
     }
 
 
+def id_holders(exc: BaseException, user_id: str) -> list[str]:
+    """Library holders of the user's id as the row stores it."""
+    owned = library_locals(exc)
+    return [where for where in holding(exc, user_id) if where in owned]
+
+
 def token_holders(exc: BaseException, ignore: list[object] | None = None) -> list[str]:
     """Library holders of the session token: the stop rule's credential check, on every row."""
     owned = library_locals(exc)
@@ -137,6 +143,7 @@ async def test_a_raising_warning_in_the_by_id_lookup_leaves_the_user_in_no_store
     assert "sqlalchemy_store.py:fetch_user_by_id" in library_frames(caught.value)
     assert "sqlalchemy_core.py:user_from" in library_frames(caught.value)
     assert user_holders(caught.value) == NO_HOLDER
+    assert id_holders(caught.value, USER_ID) == []
     assert token_holders(caught.value) == []
 
 
@@ -163,6 +170,7 @@ async def test_a_user_found_under_another_id_leaves_the_user_in_no_store_frame(
     assert str(caught.value) == BROKEN
     assert "sqlalchemy_core.py:user_from" in library_frames(caught.value)
     assert user_holders(caught.value) == NO_HOLDER
+    assert id_holders(caught.value, USER_ID.upper()) == []
     assert token_holders(caught.value) == []
 
 

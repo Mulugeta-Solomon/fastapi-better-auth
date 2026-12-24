@@ -56,8 +56,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.types import TypeEngine
 
 from ..errors import AuthServiceUnavailable, ConfigurationError
+from ..once import Once
 from ..reasons import fingerprint
-from .diagnostics import drifted, unusable
+from .diagnostics import created_ahead, drifted, unusable
 from .records import StoredSession, StoredUser
 from .sql_ids import INT64_RANGE, IdKind, IntegerRange, bind_id, read_id
 from .sql_widths import integer_range
@@ -72,6 +73,7 @@ from .sqlalchemy_bound import (
     timeout_params,
     timeout_statement,
 )
+from .stored_times import AHEAD_MINUTES, is_ahead
 from .upstream import as_db_flag, as_moment, as_text
 
 # Re-exported so the two store modules can name the exception class in an `except` without
@@ -490,8 +492,17 @@ def bound_user_id(plan: Plan, user_id: str) -> str | int | uuid.UUID | None:
     return bind_id(id_column.kind, user_id, id_column.integer_range)
 
 
-def session_from(rows: Sequence[Mapping[str, Any]], plan: Plan, token: str) -> StoredSession | None:
-    """Build a record from the joined row, or answer a miss and say why in the log."""
+def session_from(
+    rows: Sequence[Mapping[str, Any]],
+    plan: Plan,
+    token: str,
+    *,
+    ahead_once: Once | None = None,
+) -> StoredSession | None:
+    """Build a record from the joined row, or answer a miss and say why in the log.
+
+    `ahead_once` is the store's own latch for the one line about a session created in the future.
+    """
     failure: BaseException | None = None
     try:
         row = _only(rows, "session", token)
@@ -522,6 +533,13 @@ def session_from(rows: Sequence[Mapping[str, Any]], plan: Plan, token: str) -> S
                 "session", "it names a different session than the token it was found under", token
             )
             return None
+        # Off the row: `_payload` has already given a value with no zone the one it is read in.
+        if (
+            ahead_once is not None
+            and is_ahead(row.get(f"{SESSION_PREFIX}createdAt"))
+            and ahead_once.fire()
+        ):
+            created_ahead(AHEAD_MINUTES)
         try:
             return StoredSession(
                 token=stored_token,
@@ -542,13 +560,14 @@ def session_from(rows: Sequence[Mapping[str, Any]], plan: Plan, token: str) -> S
         raise failure
     finally:
         # A warning a broken log filter raised propagates through here (`diagnostics.unusable`):
-        # the token, the rows and the session read from them all carry it, and `user` is the
-        # user's personal data.
+        # the token, the rows and the session read from them all carry it, and `user` and the ids
+        # are the user's personal data.
         rows = ()
         row = None
         payload = {}
         token = ""
         stored_token = user = None
+        session_id = user_id = expires_at = None
         failure = None
 
 
@@ -621,6 +640,8 @@ def user_from(
         row = None
         subject = ""
         payload = {}
+        identifier = None
+        raw_banned = banned = None
         recorded = None
         failure = None
 

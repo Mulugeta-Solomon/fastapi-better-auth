@@ -56,6 +56,10 @@ More lines at `WARNING`, and how often some of the lines named above are logged:
 - **A SQL store's `statement_timeout` that is not below `lookup_timeout`.** One line for each
   `CookieVerifier` built that way, as it is built, with both numbers in seconds. See
   [A statement timeout](stores.md#a-statement-timeout).
+- **A SQL store that reads a session created in the future.** One line per store object, when a
+  session's `createdAt` has no time zone and, read as UTC, lies more than 30 minutes in the future.
+  It names no session and no time, and the lookup is answered as before. See
+  [Stored times](stores.md#stored-times).
 - **Redis store: a revocation key it cannot read.** One line for each lookup it refuses for that
   reason, with a fingerprint of the session's key. A session that was revoked logs nothing. See
   [The Redis store](stores.md#the-redis-store).

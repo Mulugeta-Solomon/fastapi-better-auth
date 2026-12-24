@@ -9,6 +9,8 @@ the warning for a value that is not one raises (a deployment's log filter that r
 Each row stores a sentinel string under the field, which `as_moment` cannot read, makes the
 warning raise, and asks `holding` whether any local of that parser's frame on the error still
 holds the sentinel.
+
+The SQL reader reads `banned` as well, raw and as a flag, and neither stays on its frame.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ from typing import Any
 import pytest
 
 from fastapi_better_auth._internal.stores import session_document, sqlalchemy_core
-from tests.emit_frames import library_frames
+from tests.emit_frames import function_of, is_library, library_frames, traceback_frames
 from tests.log_hygiene import broken_log_filter
 from tests.refusal_frames import holding
 from tests.stores import wire_session, wire_user
@@ -62,14 +64,39 @@ def test_the_document_parser_drops_the_raw_ban_expiry_of_a_user() -> None:
     assert held_in(error, function) == []
 
 
-def test_the_sql_stores_user_reader_drops_the_raw_ban_expiry() -> None:
-    function = "sqlalchemy_core.py:user_from"
+def user_row_refused(**values: Any) -> BaseException:
+    """What a raising log filter makes `user_from` leave for a user row holding `values`."""
     columns = {"session": sqlalchemy_core.SESSION_COLUMNS, "user": sqlalchemy_core.USER_COLUMNS}
     plan = sqlalchemy_core.plan_for("session", "user", None, columns)
     row: dict[str, Any] = {f"s_{name}": None for name in plan.session_columns}
     row.update({f"u_{name}": None for name in plan.user_columns})
-    row.update({"u_id": "u1", "u_banned": False, "u_banExpires": SENTINEL})
+    row.update({"u_id": "u1", **values})
+    function = "sqlalchemy_core.py:user_from"
+    return raised_by(lambda: sqlalchemy_core.user_from([row], plan, SUBJECT), function)
 
-    error = raised_by(lambda: sqlalchemy_core.user_from([row], plan, SUBJECT), function)
 
-    assert held_in(error, function) == []
+def test_the_sql_stores_user_reader_drops_the_raw_ban_expiry() -> None:
+    error = user_row_refused(u_banned=False, u_banExpires=SENTINEL)
+
+    assert held_in(error, "sqlalchemy_core.py:user_from") == []
+
+
+def test_the_sql_stores_user_reader_drops_the_raw_banned() -> None:
+    error = user_row_refused(u_banned=SENTINEL)
+
+    assert held_in(error, "sqlalchemy_core.py:user_from") == []
+
+
+def test_the_sql_stores_user_reader_drops_the_ban_flag_it_read() -> None:
+    """A banned user, as SQLite answers it, refused for the ban's expiry: the column's `1` and
+    the `True` read from it are equal, and no local of the reader is either."""
+    error = user_row_refused(u_banned=1, u_banExpires=SENTINEL)
+
+    held = [
+        name
+        for frame in filter(is_library, traceback_frames(error))
+        if function_of(frame) == "sqlalchemy_core.py:user_from"
+        for name, value in frame.f_locals.items()
+        if value == 1
+    ]
+    assert held == []

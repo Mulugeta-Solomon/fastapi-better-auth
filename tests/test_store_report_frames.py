@@ -12,20 +12,38 @@ with `tests/emit_frames.py`. It first pins that the filter's own exception came 
 expected frame, so a row cannot pass because nothing was logged. The SQL rows run on both
 flavours (the async store on asyncio alone, as in `test_store_refusal_frames.py`); the Redis rows
 on both backends.
+
+`REFUSED_DOCUMENTS` is one row per refusal of the `{session, user}` reader, for the ids and the
+times of the row. `test_remote_answer_frames.py` walks the same rows through `RemoteVerifier`.
 """
 
 from __future__ import annotations
 
 import json
 import pathlib
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Collection, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, cast
 
 import pytest
 
 from fastapi_better_auth import RedisSessionStore
-from tests.emit_frames import Emitted, Looking, walked
+from fastapi_better_auth._internal.stores import records
+from tests.emit_frames import (
+    Emitted,
+    Looking,
+    chained,
+    function_of,
+    is_library,
+    library_frames,
+    library_locals,
+    traceback_frames,
+    walked,
+    where,
+)
 from tests.log_hygiene import broken_log_filter
+from tests.refusal_frames import RAISED, holding
 from tests.stores import (
     SESSION_ROW,
     TOKEN,
@@ -141,6 +159,102 @@ async def failed_report(store: Any) -> BaseException:
     return caught.value
 
 
+# ---------------------------------------------------------------- the ids and times of a row
+
+ROW_USER_ID = "row-user-id-Qk7Vd2mXp9"
+ROW_SESSION_ID = "row-session-id-Ht4Rw8nZc3"
+ROW_EXPIRES = "2931-03-04T05:06:07.000Z"
+ROW_BAN_EXPIRES = "2932-04-05T06:07:08.000Z"
+ROW_CREATED = "2013-05-06T07:08:09.000Z"
+NOT_A_DATE = "row-time-that-is-no-date-5c1f"
+NOT_A_FLAG = "row-ban-flag-that-is-no-boolean-9a2e"
+ROW_TEXTS = (
+    ROW_USER_ID,
+    ROW_SESSION_ID,
+    ROW_EXPIRES,
+    ROW_BAN_EXPIRES,
+    ROW_CREATED,
+    NOT_A_DATE,
+    NOT_A_FLAG,
+)
+ROW_MOMENTS = (
+    datetime(2931, 3, 4, 5, 6, 7, tzinfo=timezone.utc),
+    datetime(2932, 4, 5, 6, 7, 8, tzinfo=timezone.utc),
+    datetime(2013, 5, 6, 7, 8, 9, tzinfo=timezone.utc),
+)
+"""The times above as the reader reads them: a `datetime` is not text, so `holding` sees none."""
+
+SESSION_READER = "session_document.py:parse_session_document"
+USER_READER = "session_document.py:parse_stored_user"
+NOT_BOTH = "does not carry both a session and a user"
+MISSING = "a value it must carry is missing or unreadable"
+
+
+@dataclass(frozen=True)
+class RefusedDocument:
+    """One refusal of the reader: who refuses, what the warning says, and what makes it."""
+
+    reader: str
+    why: str
+    session: Mapping[str, Any] = field(default_factory=dict[str, Any])
+    user: Mapping[str, Any] = field(default_factory=dict[str, Any])
+    without: str = ""
+
+    def document(self, token: str) -> dict[str, Any]:
+        """A banned user's live session, every id and time a needle, but for this row's fault."""
+        session = {
+            "id": ROW_SESSION_ID,
+            "token": token,
+            "userId": ROW_USER_ID,
+            "expiresAt": ROW_EXPIRES,
+            "createdAt": ROW_CREATED,
+            **self.session,
+        }
+        user = {"id": ROW_USER_ID, "banned": True, "banExpires": ROW_BAN_EXPIRES, **self.user}
+        whole = {"session": session, "user": user}
+        return {half: value for half, value in whole.items() if half != self.without}
+
+
+REFUSED_DOCUMENTS: Mapping[str, RefusedDocument] = {
+    "no user half": RefusedDocument(SESSION_READER, NOT_BOTH, without="user"),
+    "an expiresAt that is not a date": RefusedDocument(
+        SESSION_READER, "its expiresAt is not a date", session={"expiresAt": NOT_A_DATE}
+    ),
+    "no expiresAt": RefusedDocument(SESSION_READER, MISSING, session={"expiresAt": None}),
+    "a blank userId": RefusedDocument(SESSION_READER, MISSING, session={"userId": " "}),
+    "a blank token": RefusedDocument(SESSION_READER, MISSING, session={"token": " "}),
+    "a blank user id": RefusedDocument(USER_READER, "its id is missing or blank", user={"id": " "}),
+    "a banned that is not a boolean": RefusedDocument(
+        USER_READER, "its banned field is not a boolean", user={"banned": NOT_A_FLAG}
+    ),
+    "a banExpires that is not a date": RefusedDocument(
+        USER_READER, "its banExpires is not a date", user={"banExpires": NOT_A_DATE}
+    ),
+}
+
+
+def row_holders(error: BaseException, token: str, ignore: Collection[object]) -> list[str]:
+    """Where a library frame on `error` or its chain holds the token, an id or a time of the row,
+    as stored or as read, or the ban flag the reader made of it. Names only, never values."""
+    owned = library_locals(error)
+    found = {
+        name
+        for needle in (token, *ROW_TEXTS)
+        for name in holding(error, needle, ignore=list(ignore))
+        if name in owned or name.startswith(RAISED)
+    }
+    for current in chained(error):
+        for frame in filter(is_library, traceback_frames(current)):
+            reader = function_of(frame).startswith("session_document.py:")
+            found.update(
+                where(frame, name)
+                for name, value in list(frame.f_locals.items())
+                if (isinstance(value, datetime) and value in ROW_MOMENTS)
+                or (reader and value is True)
+            )
+    return sorted(found)
+
+
 # ---------------------------------------------------------------- the SQL stores
 
 
@@ -244,3 +358,52 @@ class TestRedisStore:
         assert str(error) == BROKEN
         assert refusing in walked(error, Looking(())).library_frames
         assert (library_holders(error, [client]), outside_holders(error, [client])) == ([], [])
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("refused", list(REFUSED_DOCUMENTS))
+    async def test_a_raising_warning_leaves_no_id_or_time_of_the_row_in_a_store_frame(
+        self, refused: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        row = REFUSED_DOCUMENTS[refused]
+        client = RecordingRedis({TOKEN: json.dumps(row.document(TOKEN))})
+        store = RedisSessionStore(client=client)
+        with caplog.at_level("WARNING", logger="fastapi_better_auth"):
+            assert await store.fetch_session_by_token(TOKEN) is None
+        assert row.why in caplog.records[0].getMessage()
+
+        error = await failed_report(store)
+
+        assert str(error) == BROKEN
+        assert row.reader in library_frames(error)
+        assert row_holders(error, TOKEN, [client]) == []
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        ("failing", "reader"),
+        [(1, USER_READER), (2, SESSION_READER)],
+        ids=["the user record", "the session record"],
+    )
+    async def test_a_record_that_cannot_be_built_leaves_no_id_or_time_in_a_store_frame(
+        self, failing: int, reader: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """No refusal: the reader's own values are all bound, the ban's expiry among them, which
+        no warning is raised beside. `freeze` is called once by each record."""
+        calls: list[None] = []
+        freeze = records.freeze
+
+        def breaks(*args: Any, **kwargs: Any) -> Any:
+            calls.append(None)
+            if len(calls) == failing:
+                raise RuntimeError("the record could not be built")
+            return freeze(*args, **kwargs)
+
+        monkeypatch.setattr(records, "freeze", breaks)
+        document = RefusedDocument(reader, "").document(TOKEN)
+        client = RecordingRedis({TOKEN: json.dumps(document)})
+        store = RedisSessionStore(client=client)
+
+        with pytest.raises(RuntimeError, match="could not be built") as caught:
+            await store.fetch_session_by_token(TOKEN)
+
+        assert reader in library_frames(caught.value)
+        assert row_holders(caught.value, TOKEN, [client]) == []

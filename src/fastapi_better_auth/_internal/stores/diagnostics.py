@@ -1,4 +1,4 @@
-"""The five things an operator is told about a store, none of them carrying a credential."""
+"""The six things an operator is told about a store, none of them carrying a credential."""
 
 from __future__ import annotations
 
@@ -76,6 +76,27 @@ def drifted(table: str, missing: tuple[str, ...]) -> None:
         safe_label(table),
         named,
     )
+
+
+def created_ahead(minutes: int) -> None:
+    """A stored session whose zoneless `createdAt`, read as UTC, lies in the future.
+
+    Constant text and one constant number. No token, no id and no time from the row is handed
+    here, so `fingerprint` and `safe_label` have nothing to do; the fault is the deployment's, not
+    one session's. Once per store (`CoreStore._ahead_once`), and no `Exception`
+    of the logging leaves here.
+    """
+    try:
+        logger.warning(
+            "a stored session's createdAt has no time zone and, read as UTC, lies more than"
+            " %d minutes in the future. Expiry and bans are then wrong by the same amount. Run the"
+            " Better Auth server with TZ=UTC and, on MySQL, use the same time_zone on both"
+            " connections. Sessions stored before that change keep the old time. See"
+            ' "Stored times" in docs/stores.md.',
+            minutes,
+        )
+    except Exception:  # noqa: BLE001, S110 - reporting may not change the answer (`report_once`)
+        pass
 
 
 def bound_not_below_deadline(bound: float, lookup_timeout: float) -> None:

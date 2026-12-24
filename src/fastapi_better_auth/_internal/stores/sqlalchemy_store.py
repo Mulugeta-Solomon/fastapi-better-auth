@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from ..errors import ConfigurationError
 from ..frameless import frameless
 from ..newest_first import NewestFirstLock
+from ..once import Once
 from .outage import OutageLatch, report_once
 from .records import StoredSession, StoredUser
 from .statement_timeout import MILLISECONDS_PER_SECOND, validated_statement_timeout
@@ -81,6 +82,7 @@ class CoreStore(ABC):
         self._turn = NewestFirstLock()
         self._plan: Plan | None = None
         self._outage = OutageLatch()
+        self._ahead_once = Once()
 
     # Not a `property`, here or for `engine`: a subclass that already assigns the name must
     # still be built, and a `property` without a setter would refuse it.
@@ -135,7 +137,7 @@ class CoreStore(ABC):
                 plan = await self._ready()
                 found = await self._select(plan.session_statement, {self._sql.TOKEN_PARAM: token})
                 self._outage.rearm()
-                return self._sql.session_from(found, plan, token)
+                return self._sql.session_from(found, plan, token, ahead_once=self._ahead_once)
             except MemoryError as exc:
                 starved = exc
             frameless(starved)
@@ -300,9 +302,11 @@ class SqlAlchemySessionStore(CoreStore):
     type: a SQLAlchemy `Uuid` column there reflects as `CHAR(32)` and is read as its stored text.
 
     **Timestamps.** Postgres `timestamptz` answers an aware `datetime` and is the tested path.
-    SQLite and MySQL answer a naive one, because those columns carry no offset - it is read as
-    UTC, which is what Better Auth wrote. A column holding local time would be misread by
-    exactly its offset.
+    SQLite, MySQL and a Postgres `timestamp` column answer a naive one, because those columns
+    carry no offset - it is read as UTC. That is right for SQLite. For the other two, run Better
+    Auth with `TZ=UTC`: it can write its server's local time there, and every expiry and ban is
+    then wrong by that server's offset. The store logs one WARNING when a session seems to have
+    been created in the future, and refuses nobody for it. See "Stored times" in `docs/stores.md`.
 
     **Every column of the two tables is read by default**, including a deployment's own
     `additionalFields`, so they reach the record's `payload` the same way they reach the Redis

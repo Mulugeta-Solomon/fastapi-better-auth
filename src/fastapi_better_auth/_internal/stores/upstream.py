@@ -14,11 +14,12 @@ def as_moment(value: Any) -> datetime | None:
     """A timezone-aware `datetime`, or `None` when the value is not one at all.
 
     Two shapes arrive here and neither is negotiable. A database driver answers a `datetime` -
-    aware from a Postgres `timestamptz`, **naive** from SQLite and from a MySQL `DATETIME`,
-    because those columns carry no offset. Better Auth writes UTC into them, so a naive value is
-    read as UTC; the alternative is refusing every SQLite and MySQL deployment outright. Read
-    the assumption for what it is: a column holding local time would be misread by exactly its
-    offset, which is why this library never writes one and why Postgres is the tested path.
+    aware from a Postgres `timestamptz`, **naive** from SQLite, from MySQL and from a Postgres
+    `timestamp`, because those columns carry no offset. A naive value is read as UTC; the
+    alternative is refusing every such deployment outright. Read the assumption for what it is.
+    It is right for SQLite. Into the other two Better Auth can write its server's local time,
+    misread here by exactly that server's offset unless it runs with `TZ=UTC` ("Stored times" in
+    `docs/stores.md`; `stored_times` warns where a row shows it). `timestamptz` is the tested path.
 
     Redis answers a string, because `JSON.stringify(new Date())` produces one - always UTC,
     always a trailing `Z`, always three fractional digits. `fromisoformat` did not accept that
