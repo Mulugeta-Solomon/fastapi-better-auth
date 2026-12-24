@@ -533,8 +533,7 @@ def session_from(
                 "session", "it names a different session than the token it was found under", token
             )
             return None
-        # Off the row: `_payload` has already given a value with no zone the one it is read in. The
-        # latch fires before the line is logged, so a log filter that raises costs one lookup.
+        # Off the row: `_payload` has already given a value with no zone the one it is read in.
         if (
             ahead_once is not None
             and is_ahead(row.get(f"{SESSION_PREFIX}createdAt"))
