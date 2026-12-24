@@ -641,11 +641,11 @@ def wire_session(**overrides: Any) -> dict[str, Any]:
         "id": SESSION_ID,
         "ipAddress": "",
         "userAgent": "python-httpx/0.28.1",
-        "expiresAt": _iso(EXPIRES_AT),
+        "expiresAt": iso(EXPIRES_AT),
         "userId": USER_ID,
         "token": TOKEN,
-        "createdAt": _iso(NOW),
-        "updatedAt": _iso(NOW),
+        "createdAt": iso(NOW),
+        "updatedAt": iso(NOW),
     }
     payload.update(overrides)
     return payload
@@ -657,8 +657,8 @@ def wire_user(**overrides: Any) -> dict[str, Any]:
         "email": "seed@example.com",
         "emailVerified": False,
         "image": None,
-        "createdAt": _iso(NOW),
-        "updatedAt": _iso(NOW),
+        "createdAt": iso(NOW),
+        "updatedAt": iso(NOW),
         "role": None,
         "banned": False,
         "banReason": None,
@@ -669,7 +669,7 @@ def wire_user(**overrides: Any) -> dict[str, Any]:
     return payload
 
 
-def _iso(moment: datetime) -> str:
+def iso(moment: datetime) -> str:
     """`Date.prototype.toISOString()`: always UTC, always a `Z`, always three fractional digits."""
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + (
         f"{moment.microsecond // 1000:03d}Z"
