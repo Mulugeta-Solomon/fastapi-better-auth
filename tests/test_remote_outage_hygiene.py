@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import copy
 import logging
-import sys
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager
 from typing import Any
@@ -23,10 +22,11 @@ from fastapi_better_auth._internal.transport import TransportFailure
 from tests.emit_frames import Looking, library_frames, walked
 from tests.log_hygiene import (
     HOSTILE_NAMES,
-    LIBRARY_LOGGER,
     broken_log_filter,
     broken_log_handler,
     capturing,
+    errors_in_flight,
+    interrupted_log,
     needles,
     rendered,
 )
@@ -210,33 +210,17 @@ async def test_a_custom_transports_own_refusal_is_said_by_its_class(
     assert not leaked(rendered(records))
 
 
-class InFlight(logging.Handler):
-    """What `sys.exc_info()` gives a handler, which some formatters add to every record."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.seen: list[BaseException | None] = []
-
-    def emit(self, record: logging.LogRecord) -> None:
-        self.seen.append(sys.exc_info()[1])
-
-
 @pytest.mark.parametrize("probing", [False, True], ids=["the call", "the probe"])
 async def test_a_transports_error_is_not_in_flight_while_the_line_is_logged(probing: bool) -> None:
     """The error can carry the request, so the line waits until it has been let go."""
     kinds = [KINDS["a client error"], KINDS["a timeout"], OWN]
     if not probing:
         kinds.append(KINDS["a broken body"])
-    handler = InFlight()
-    library = logging.getLogger(LIBRARY_LOGGER)
-    library.addHandler(handler)
-    try:
+    with errors_in_flight() as seen:
         for kind in kinds:
             await deployed(kind, probing).refused()
-    finally:
-        library.removeHandler(handler)
 
-    assert handler.seen == [None] * len(kinds)
+    assert seen == [None] * len(kinds)
 
 
 async def test_a_custom_transports_own_refusal_keeps_its_links() -> None:
@@ -252,27 +236,15 @@ async def test_a_custom_transports_own_refusal_keeps_its_links() -> None:
         assert (refusal.__cause__, refusal.__context__) == (cause, context)
 
 
-class Interrupting(logging.Handler):
-    """`Ctrl-C` while the line is written: no `Exception`, so nothing here contains it."""
-
-    def emit(self, record: logging.LogRecord) -> None:
-        raise KeyboardInterrupt
-
-
 @pytest.mark.parametrize("status", [500, 401, 404, 302])
 async def test_an_interrupt_while_the_line_is_written_carries_nothing_of_the_answer(
     status: int,
 ) -> None:
     upstream = Upstream(json_reply(NAMING, status=status, headers=SET_COOKIE_HEADER))
     connection = with_cookie()
-    handler = Interrupting()
-    library = logging.getLogger(LIBRARY_LOGGER)
-    library.addHandler(handler)
-    try:
-        with pytest.raises(KeyboardInterrupt) as interrupted:
-            await Deployment(upstream).ask(connection)
-    finally:
-        library.removeHandler(handler)
+
+    with interrupted_log(), pytest.raises(KeyboardInterrupt) as interrupted:
+        await Deployment(upstream).ask(connection)
 
     assert "remote_response.py:_status_failure" in library_frames(interrupted.value)
     seen = walked(interrupted.value, Looking(NEEDLES, (connection, upstream)))

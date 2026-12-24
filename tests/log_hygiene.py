@@ -46,6 +46,7 @@ import ast
 import contextlib
 import logging
 import pathlib
+import sys
 from collections.abc import Generator, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, TypeVar
@@ -470,6 +471,46 @@ def broken_log_handler() -> Generator[None, None, None]:
         yield
     finally:
         library.removeHandler(broken)
+
+
+class _InterruptingHandler(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        raise KeyboardInterrupt
+
+
+@contextlib.contextmanager
+def interrupted_log() -> Generator[None, None, None]:
+    """`Ctrl-C` while a line is written. It is no `Exception`, so no guard around a report contains
+    it, and it leaves with every frame below the log call on its traceback."""
+    library = logging.getLogger(LIBRARY_LOGGER)
+    interrupting = _InterruptingHandler()
+    library.addHandler(interrupting)
+    try:
+        yield
+    finally:
+        library.removeHandler(interrupting)
+
+
+class _InFlightHandler(logging.Handler):
+    def __init__(self, into: list[BaseException | None]) -> None:
+        super().__init__()
+        self._into = into
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self._into.append(sys.exc_info()[1])
+
+
+@contextlib.contextmanager
+def errors_in_flight() -> Generator[list[BaseException | None], None, None]:
+    """What `sys.exc_info()` gives a handler for each line, which some formatters add to it."""
+    library = logging.getLogger(LIBRARY_LOGGER)
+    seen: list[BaseException | None] = []
+    handler = _InFlightHandler(seen)
+    library.addHandler(handler)
+    try:
+        yield seen
+    finally:
+        library.removeHandler(handler)
 
 
 @contextlib.contextmanager

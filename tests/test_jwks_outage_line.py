@@ -30,6 +30,7 @@ from fastapi_better_auth._internal.transport import (
     ResponseTooLarge,
     TransportFailure,
 )
+from tests.emit_frames import function_of, is_library, traceback_frames
 from tests.fakes import connection, resolver_of
 from tests.jwks_fixtures import wind_jwks_clock
 from tests.jwt_fixtures import KEY_SET, SIGNER
@@ -38,6 +39,7 @@ from tests.log_hygiene import (
     broken_log_filter,
     broken_log_handler,
     capturing,
+    errors_in_flight,
     needles,
     rendered,
 )
@@ -226,6 +228,77 @@ async def test_a_class_name_that_is_no_plain_label_is_not_printed(
 
     assert refusal.reason == f"jwks fetch failed [<redacted>] {ADDRESS}"
     assert lines(records) == [NONE_LEFT % "<redacted>", SERVING % "<redacted>"]
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["with no set", "with a set on hand"])
+@pytest.mark.parametrize("label", ["a client error", "a custom transport's refusal", "a 404"])
+async def test_no_error_is_in_flight_while_the_line_is_logged(
+    label: str, held: bool, clock: Clock
+) -> None:
+    """A custom transport's own refusal can lead to whatever its author linked to it, so the line
+    waits until it has been let go."""
+    answer = CAUSES[label][0]
+    deployment = Deployment(ScriptedTransport(GOOD, answer) if held else ScriptedTransport(answer))
+    if held:
+        await deployment.ask()
+        clock.advance(STALE)
+
+    with errors_in_flight() as seen:
+        if held:
+            await deployment.ask()
+        else:
+            await deployment.refused()
+
+    assert seen == [None]
+
+
+async def test_a_custom_transports_own_refusal_leaves_as_it_was_made(clock: Clock) -> None:
+    """The same object, with the links its author gave it, and no frame of this package keeps it
+    or the token once it has left."""
+    own = AuthServiceUnavailable(reason="the relay is down")
+    cause, context = OSError("the cause"), OSError("the context")
+    own.__cause__, own.__context__ = cause, context
+    transport = ScriptedTransport(own)
+    deployment = Deployment(transport)
+    asking = deployment.presented()
+
+    refusal = await deployment.refused(asking)
+
+    assert refusal is own
+    assert (refusal.__cause__, refusal.__context__) == (cause, context)
+    assert own_locals_naming(refusal) == []
+    ignore = [deployment, asking]
+    assert [holding(refusal, each, ignore=ignore) for each in needles(deployment.token)] == [
+        [] for _ in needles(deployment.token)
+    ]
+
+
+def own_locals_naming(error: BaseException) -> list[str]:
+    """Every local of a frame of this package on `error`'s traceback that is `error` itself."""
+    return [
+        f"{function_of(frame)}.{local}"
+        for frame in traceback_frames(error)
+        if is_library(frame)
+        for local, value in frame.f_locals.items()
+        if value is error
+    ]
+
+
+async def test_a_refusal_keeps_the_window_and_a_cancelled_fetch_gives_it_back(
+    clock: Clock,
+) -> None:
+    refusing = Deployment(ScriptedTransport(AuthServiceUnavailable(reason="down")))
+    for _ in range(3):
+        await refusing.refused()
+    assert refusing.transport.calls == 1, "a refusal did not keep its window"
+
+    hanging = Deployment(Hanging())
+    for _ in range(3):
+        async with anyio.create_task_group() as group:
+            group.start_soon(hanging.ask)
+            await anyio.wait_all_tasks_blocked()
+            group.cancel_scope.cancel()
+    assert hanging.transport.calls == 3, "a cancelled fetch kept its window"
 
 
 async def test_the_line_goes_on_past_the_bound(

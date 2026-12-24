@@ -13,6 +13,8 @@ from __future__ import annotations
 import base64
 import hmac
 import logging
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Any
 
 import pytest
@@ -54,8 +56,9 @@ from tests.cookies import (
     stored_user,
     verifier,
 )
-from tests.fakes import GOOD_CREDENTIAL, FakeVerifier, resolver_of
+from tests.fakes import GOOD_CREDENTIAL, FakeVerifier, client, resolver_of, session_app
 from tests.fakes import connection as fake_connection
+from tests.log_hygiene import broken_log_filter, broken_log_handler
 from tests.wall_clock import INSTANT, freeze_wall_clock
 
 APP = "https://app.example.com"
@@ -668,6 +671,21 @@ def test_a_session_data_cookie_is_observed_once_and_never_parsed(
     warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
     assert len(warnings) == 1, "the session_data warning is not once-only"
     assert "secret-value" not in warnings[0].getMessage(), "the session_data value was rendered"
+
+
+@pytest.mark.parametrize("broken", [broken_log_filter, broken_log_handler])
+@pytest.mark.parametrize("name", ["better-auth.session_data", "better-auth.session_data.0"])
+def test_a_log_that_raises_on_the_session_data_warning_refuses_nobody(
+    name: str, broken: Callable[[], AbstractContextManager[None]], client_backend: str
+) -> None:
+    """The warning is a hint to the operator. A user with a valid session does not pay for it."""
+    app = session_app(BetterAuth(verifiers=[verifier(store=seeded_store())]))
+    cookie = f"{COOKIE}={sign(CAPTURED_TOKEN)}; {name}=cached"
+
+    with broken(), client(app, client_backend) as asking:
+        answer = asking.get("/required", headers={"cookie": cookie})
+
+    assert answer.status_code == 200
 
 
 def test_an_odd_named_session_data_cookie_is_another_cookie_and_logs_nothing(
