@@ -121,8 +121,8 @@ class TestFetchSessionByToken:
     @pytest.mark.anyio
     async def test_a_naive_stored_expiry_is_read_as_utc(self, build: Build) -> None:
         """The SQLite/MySQL trap: the column carries no offset, so the driver answers a naive
-        `datetime`. better-auth writes UTC, so UTC is what it is read back as - and the record's
-        own contract refuses to hold a naive value, which is what stops this from being missed."""
+        `datetime`. It is read back as UTC, whichever clock wrote it - and the record's own
+        contract refuses to hold a naive value, which is what stops this from being missed."""
         store, _log = build()
 
         record = await store.fetch_session_by_token(TOKEN)

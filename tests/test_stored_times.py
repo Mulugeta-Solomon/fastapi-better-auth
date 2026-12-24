@@ -408,6 +408,13 @@ async def test_the_line_carries_nothing_from_the_row(
     assert not [part for part in ("2026", "21:00", "2999") if part in rendered([line])]
 
 
+def test_the_section_the_line_names_is_on_the_page_it_names() -> None:
+    page = pathlib.Path(__file__).resolve().parents[1] / "docs" / "stores.md"
+
+    assert SITE.template.endswith('See "Stored times" in docs/stores.md.')
+    assert "### Stored times" in page.read_text(encoding="utf-8").splitlines()
+
+
 @pytest.mark.anyio
 async def test_a_raising_filter_costs_one_lookup_and_leaves_nothing_in_a_store_frame(
     build: StoreFixture, frozen: datetime, records: list[logging.LogRecord]

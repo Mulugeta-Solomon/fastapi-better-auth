@@ -91,8 +91,9 @@ The stored `expiresAt` is empty, or the database driver handed back a time whose
 no UTC offset, so the store cannot tell when the session expires or the ban lifts. That lookup is a
 miss, a `401`, and the `WARNING` comes again on every request for that session. The store warns
 about the first field it could not read and stops, so the line names that field: when `banned` is
-unreadable too, it names `banned`. Better Auth writes UTC: check the row, the column's type and the
-driver's time-zone settings. See [Session stores](stores.md#the-shipped-stores).
+unreadable too, it names `banned`. A time with no time zone at all is read as UTC and is not the
+cause. Check the row, the column's type and the driver's time-zone settings. See
+[Stored times](stores.md#stored-times).
 
 ## Mode A: requests are `401` while the store is slow
 

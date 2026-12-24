@@ -10,7 +10,21 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **`SqlAlchemySessionStore` and `SyncStoreAdapter` log one `WARNING` when a session seems to have
+  been created in the future.** The session's `createdAt` then has no time zone and was written in
+  the auth server's local time, so expiry and bans are wrong by that server's offset. Once per store
+  object, and a warning only: every lookup is answered as before. See
+  [Stored times](docs/stores.md#stored-times).
+
+### Fixed
+
+- **The documentation said that Better Auth writes UTC into every column without a time zone.** That
+  is true for SQLite. On MySQL, and in a PostgreSQL `timestamp` column, its built-in SQL adapter
+  writes the local time of the server it runs on: run Better Auth with `TZ=UTC`. PostgreSQL's
+  `timestamptz` is not affected. [Stored times](docs/stores.md#stored-times) says what goes wrong
+  otherwise, and what to do about the times already stored.
 
 ## [0.9.5] - 2026-12-24
 
