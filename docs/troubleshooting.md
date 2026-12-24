@@ -99,8 +99,8 @@ The line is not repeated for each request, so do not count lines to measure an o
 ## Mode B: every token is `401`, with a `WARNING` that no usable key set is on hand
 
 The key set could not be fetched, and there is none to fall back on. The line names the address and
-the cause, and comes with each failed fetch, at most every ten seconds. `ConnectError`: check
-`base_url` and that this service can reach the auth server. "it answered 404": the
+the cause, and comes with each failed fetch. A new fetch starts at most every ten seconds.
+`ConnectError`: check `base_url` and that this service can reach the auth server. "it answered 404": the
 [JWT plugin](mode-b-jwt.md#quickstart) is not mounted, or `base_url` names another server. "302" or
 another redirect: `base_url` names an address that redirects, and redirects are never followed. "500"
 and above: the auth server, or a proxy in front of it, failed, so look at its own log.

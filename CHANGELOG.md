@@ -40,6 +40,9 @@ notes". The full release notes for each version are on the
 - **The warning about Better Auth's `session_data` cookie did not know that cookie in numbered
   parts,** which is how Better Auth writes it when the value is long. It now knows both forms. The
   cookie was never read, in either form.
+- **A log filter or handler of yours that raised on that warning made the request fail,** even with a
+  valid session cookie, once for each `CookieVerifier`. An ordinary error from the logging is now
+  dropped there, and the request goes on.
 
 ## [0.10.0] - 2026-12-24
 

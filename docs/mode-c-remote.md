@@ -148,8 +148,9 @@ contract failure there is remembered permanently, and every later request raises
 (`AuthServiceUnavailable`, or a `503` under
 [the `503` opt-in](errors.md#answering-503-while-the-auth-service-is-down)) and the probe is
 retried at most once every ten seconds, so an auth service that comes up a moment after yours, or
-answers `503` while it restarts, recovers on its own. A `WARNING` says why the probe failed; see
-[When the auth server cannot be used](#when-the-auth-server-cannot-be-used).
+answers `503` while it restarts, recovers on its own. A `WARNING` says why the probe failed: a
+temporary status has a line of its own, once per verifier, and a probe that got no answer has the line
+that [When the auth server cannot be used](#when-the-auth-server-cannot-be-used) describes.
 
 **What one request costs.** The order below is the design, and everything above the fetch makes zero
 outbound calls by construction:
@@ -191,8 +192,9 @@ get-session at https://auth.example.com/api/auth/get-session?… could not be us
 
 It comes once per cause, not once per request. The same cause is logged again only after a call has
 completed, and no more than once in 60 seconds. So an outage that never ends is one line, and a
-client that sends a cookie your auth server answers with a `500` cannot fill your log. A `429` has a
-line of its own instead; see [The shared rate-limit bucket](#the-shared-rate-limit-bucket).
+client that sends a cookie your auth server answers with a `500` cannot fill your log. After eight
+different causes, one line says that further causes are not logged until a call has completed and 60
+seconds have passed. A `429` has a line of its own instead; see [The shared rate-limit bucket](#the-shared-rate-limit-bucket).
 [Troubleshooting](troubleshooting.md#mode-c-a-warning-that-get-session-could-not-be-used) lists the
 causes and what to do about each.
 
