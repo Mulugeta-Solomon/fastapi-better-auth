@@ -170,8 +170,8 @@ def _status_failure(
         if status == RATE_LIMITED:
             backoff = retry_after_seconds(response.headers)
     finally:
-        # D-094: the body and a `set-cookie` name the session token, and an interrupt while the
-        # line is written leaves with this frame on it.
+        # The body and a `set-cookie` name the session token, and an interrupt while the line is
+        # written leaves with this frame on it.
         del response
     if status == RATE_LIMITED:
         return AuthServiceUnavailable(

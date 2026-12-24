@@ -24,7 +24,7 @@ from fastapi_better_auth import (
     JwtVerifier,
     User,
 )
-from fastapi_better_auth._internal.reasons import UNNAMED
+from fastapi_better_auth._internal.reasons import REDACTED, UNNAMED
 from fastapi_better_auth._internal.transport import TransportFailure, failure_name
 from tests.jwt_fixtures import SIGNER
 from tests.log_hygiene import capturing
@@ -153,6 +153,7 @@ def with_class(client_error: Any) -> TransportFailure:
         (with_class("ConnectError"), "TransportFailure"),
         (with_class(ConnectionResetError()), "TransportFailure"),
         (with_class(str), "TransportFailure"),
+        (with_class(type("forged\nline", (OSError,), {})), REDACTED),
         (Derived(reason="x", client_error=ConnectionResetError), "Derived"),
         (OSError("text"), "OSError"),
         (NamelessError("text"), UNNAMED),
@@ -163,6 +164,7 @@ def with_class(client_error: Any) -> TransportFailure:
         "text for the class",
         "an error for the class",
         "a class that is no error",
+        "a class whose name is no plain label",
         "a subclass",
         "any other error",
         "no name to read",
