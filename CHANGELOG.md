@@ -10,7 +10,16 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
-Nothing yet.
+### Changed
+
+- **The session cookie is read under its one name.** `CookieVerifier` and `RemoteVerifier` also
+  accepted it in numbered parts, `<name>.0`, `<name>.1` and so on, and joined them. Better Auth
+  splits its `session_data` and `account_data` cookies that way, but never the session cookie, so
+  every cookie it sets is read as before. A numbered name is now another cookie's, and it is
+  ignored. Beside the session cookie it no longer makes the request a `401`. On its own it is a
+  request without a session cookie: `401` where a session is required, anonymous where it is
+  optional, and `RemoteVerifier` sends nothing to the auth server. If something of your own splits
+  the session cookie, send it whole.
 
 ## [0.9.5] - 2026-12-24
 
