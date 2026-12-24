@@ -15,6 +15,7 @@ from typing import Any
 
 import anyio
 import pytest
+from starlette.requests import HTTPConnection
 
 from fastapi_better_auth import (
     AuthServiceUnavailable,
@@ -79,14 +80,17 @@ class Deployment:
         verifier = JwtVerifier(base_url=ORIGIN, transport=transport)
         self._resolve = resolver_of(BetterAuth(verifiers=[verifier]).current_session())
 
-    async def ask(self) -> Session[Any]:
-        session = await self._resolve(connection(authorization=f"Bearer {self.token}"))
+    def presented(self) -> HTTPConnection:
+        return connection(authorization=f"Bearer {self.token}")
+
+    async def ask(self, asking: HTTPConnection | None = None) -> Session[Any]:
+        session = await self._resolve(self.presented() if asking is None else asking)
         assert session is not None
         return session
 
-    async def refused(self) -> SessionError:
+    async def refused(self, asking: HTTPConnection | None = None) -> SessionError:
         try:
-            await self.ask()
+            await self.ask(asking)
         except SessionError as refusal:
             return refusal
         raise AssertionError("the token was not refused")
@@ -319,9 +323,10 @@ BROKEN_LOGS: dict[str, Callable[[], AbstractContextManager[None]]] = {
 @pytest.mark.parametrize("broken", list(BROKEN_LOGS))
 async def test_a_log_that_raises_leaves_the_same_refusal(broken: str, clock: Clock) -> None:
     deployment = Deployment(ScriptedTransport(OSError("gone")))
+    asking = deployment.presented()
 
     with BROKEN_LOGS[broken]():
-        refusal = await deployment.refused()
+        refusal = await deployment.refused(asking)
 
     assert type(refusal) is AuthServiceUnavailable
     assert refusal.reason == f"jwks fetch failed [OSError] {ADDRESS}"
@@ -329,8 +334,7 @@ async def test_a_log_that_raises_leaves_the_same_refusal(broken: str, clock: Clo
     held = {
         where
         for needle in needles(deployment.token)
-        for where in holding(refusal, needle, ignore=[deployment])
-        if "jwks.py" in where
+        for where in holding(refusal, needle, ignore=[deployment, asking])
     }
     assert held == set()
 

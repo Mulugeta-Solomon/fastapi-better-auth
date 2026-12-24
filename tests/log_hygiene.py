@@ -358,9 +358,10 @@ SHARED_LOG_FUNCTIONS: Mapping[str, Mapping[str, str]] = {
 material - R47's line takes a store's error in one and a verifier-contained one in the other - so
 each caller is enumerated from `src/` by AST and driven by a scenario of its own (R47a). Both go
 through `outage.report_once`, and the two log functions behind it are pinned to that one caller,
-so nothing can reach either line around the best-effort guard (D-410). `failed` is
-`UpstreamOutage`'s: a call without an answer, an answer that is no use, and the readiness probe each
-hand it a cause of their own.
+so nothing can reach either line around the best-effort guard (D-410).
+
+`failed` is `UpstreamOutage`'s: a call without an answer, an answer that is no use, and the readiness
+probe each hand it a cause of their own.
 """
 
 

@@ -707,8 +707,10 @@ class RemoteVerifier:
 
         Every transport failure is raised OUTSIDE the `except` with `from None`: the underlying
         exception's `.request` carries the forwarded cookie, so chaining it would put a live
-        credential on `__cause__` and into every error reporter (WP10 A1). The line about it is
-        logged out there too, where a handler finds no such exception in flight.
+        credential on `__cause__` and into every error reporter (WP10 A1).
+
+        The line about a translated failure is logged out there too, where a log handler finds no
+        such exception in flight.
         """
         try:
             return await self._transport.get(self._uri, headers=outbound, max_bytes=self._max_bytes)
