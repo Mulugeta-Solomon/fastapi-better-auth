@@ -48,6 +48,8 @@ notes". The full release notes for each version are on the
   reporter reads. So could the user's or the session's id when a deployment's log filter raised on
   a `stored ... is unusable` warning, on the error that left a SQL store, `RedisSessionStore` or
   `RemoteVerifier.verify`. Neither happens now.
+- **The warning about Better Auth's `session_data` cookie was not logged when Better Auth had split
+  that cookie into numbered parts.** It is now; the cookie was never read, in either form.
 
 ## [0.9.5] - 2026-12-24
 
