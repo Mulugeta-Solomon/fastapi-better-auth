@@ -25,11 +25,11 @@ one is set:
   anything FastAPI serializes, and read only with `.get_secret_value()`. The name is the one the
   verifier read, `__Secure-` or `__Host-` prefix included, and the value is exactly what it
   accepted, still percent-encoded. It is read under that one name only: Better Auth never splits
-  this cookie, so `<name>.0` is another cookie and is ignored. Take it from here rather than from
-  `request.cookies`, which is a second decision over the same bytes and a different one — Starlette
-  lets the last of two same-named cookies win where the verifier refuses the request, keeps a
-  planted blank one where the verifier drops it, and can hold under this name a cookie that the
-  verifier did not read.
+  this cookie, so `<name>.0` is another cookie and is ignored. Take the pair from here rather than
+  from `request.cookies`, which is a second decision over the same bytes and a different one —
+  Starlette lets the last of two same-named cookies win where the verifier refuses the request,
+  keeps a planted blank one where the verifier drops it, and can hold under this name a cookie that
+  the verifier did not read.
 - **`origin` is your configuration, not the request's header.** It is the configured string the
   CSRF check's comparison matched: byte-identical to the request's `Origin` today, because the
   match is exact, but owned by your `allowed_origins`. It is set only where that comparison ran and

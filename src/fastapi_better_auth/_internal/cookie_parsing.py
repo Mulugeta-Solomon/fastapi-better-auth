@@ -107,9 +107,11 @@ def resolve_named_cookie(pairs: tuple[tuple[str, str], ...], base: str) -> tuple
     """The `(name, value)` of the one cookie called exactly `base`; any other name is not read.
 
     `secure_cookies` decides whether the base is the prefixed name or the plain one, never both:
-    accepting both let a sibling subdomain plant the *other* name (D-189). `<base>.0` is another
-    cookie too: Better Auth splits its data cookies over numbered names, never the session token's.
-    The base twice on one request is refused: a server sets it once.
+    accepting both let a sibling subdomain plant the *other* name (D-189). The base twice on one
+    request is refused: a server sets it once.
+
+    `<base>.0` is another cookie: Better Auth splits its data cookies over numbered names, never the
+    session token's.
 
     Both verifiers resolve through here, once per request. Mode C forwards exactly this pair as
     its outbound `cookie:` header, under the base name the browser sent (`__Secure-` preserved
