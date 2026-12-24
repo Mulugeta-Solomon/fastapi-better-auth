@@ -278,5 +278,5 @@ Every parameter is keyword-only. An unusable value is a `ConfigurationError` at 
 | `max_remembered` | `1024` | The most remembered `null` answers, 1 to 65536. |
 | `max_bytes` | `65536` | The largest `get-session` body read, in bytes. |
 | `refuse_unsigned_bearer` | `False` | `True` makes the probe refuse a server whose `bearer` plugin is at `requireSignature: false`. |
-| `clock` | `time.monotonic` | Monotonic seconds for the caches, the backoff latch and the probe retry window. It never decides a refusal. |
+| `clock` | `time.monotonic` | Monotonic seconds for the caches, the backoff latch, the probe retry window and the 60 seconds between two log lines about one cause. It never decides a refusal. |
 | `now` | `None` | The clock for the expiry and ban checks, for tests. It can only make the verifier stricter. See [Testing](testing.md#moving-the-verifiers-clock). |

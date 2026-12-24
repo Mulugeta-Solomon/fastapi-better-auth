@@ -62,7 +62,8 @@ More lines at `WARNING`, and how often some of the lines named above are logged:
   seconds, naming the address and the cause. While the set on hand is within `max_stale`, the line
   says that it is still served. When there is no usable set, because the first fetch failed or the
   set is older than `max_stale`, the line says that every token is refused until a fetch succeeds.
-  A cancelled fetch logs nothing.
+  A cancelled fetch logs nothing. In Mode B and in Mode C, one of this library's other errors raised
+  by a `Transport` of your own, such as `ConfigurationError`, leaves as it is and gets no such line.
 - **Mode A store lookups that passed `lookup_timeout`.** The kind is `LookupDeadlineExceeded`, with
   no SQLSTATE. It follows the once-per-kind rule above: one line, then nothing until a lookup
   completes. A lookup cancelled with its request logs nothing.

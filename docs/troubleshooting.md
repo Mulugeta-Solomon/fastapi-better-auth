@@ -68,18 +68,23 @@ met this were refused. The line names the cause:
 
 - "the fetch failed", or "the readiness probe could not reach it", with the class of the error.
   `ConnectError`: no connection was made. Check that the auth server is running, `base_url`, DNS, the
-  firewall between the two and the server's TLS certificate. `ReadError` or `RemoteProtocolError`: the connection broke before a
-  whole answer arrived. Look at the auth server and at any proxy in front of it. With a `Transport`
-  of your own, it is the class of the error your transport raised.
+  firewall between the two and the server's TLS certificate. `ReadError` or `RemoteProtocolError`:
+  the connection broke before a whole answer arrived. Look at the auth server and at any proxy in
+  front of it. With a `Transport` of your own, it is the class of the error your transport raised, or
+  `<redacted>` for a class name that is no plain label.
 - "it timed out", or "the readiness probe timed out": the auth server is too slow or not reachable.
   See the client's `timeout` in [HTTP clients](http-clients.md).
-- "it answered 404" or "405": `base_path` is probably wrong. "302" or another redirect: `base_url`
-  points at an address that redirects, and redirects are never followed. "401" or "403": something in
-  front of Better Auth asks for a sign-in of its own. "500" and above: the auth server failed, so look
-  at its own log.
+- "it answered", with a status. This comes only after the readiness probe has passed at the same
+  address, so `base_url` and `base_path` worked before, and the auth server or a proxy in front of it
+  has changed since. "404" or "405": the route is gone, for example after a new deployment under
+  another path. "302" or another redirect: the address now redirects, and redirects are never
+  followed. "401" or "403": something in front of Better Auth now asks for a sign-in of its own. "500"
+  and above: the auth server failed, so look at its own log. An address that answers a `404` or a
+  redirect from the start raises `ConfigurationError` instead; see
+  [The application does not start](#mode-c-the-application-does-not-start).
 - "its answer is not served as JSON", "is not JSON", "is not a JSON object" or "is not a session this
-  library can read": something other than Better Auth answered, or its answer has another shape. For
-  the last one, a second `WARNING` ("stored session is unusable" or "stored user is unusable") says
+  library can read": the probe passed here too, so something other than Better Auth answers now, or
+  the answer for a signed-in user has another shape than the one this library reads. For the last one, a second `WARNING` ("stored session is unusable" or "stored user is unusable") says
   what could not be read.
 - "its answer is over the byte cap": the session is larger than `max_bytes`.
 - "its answer has a content encoding": a proxy compresses the answer although the request asked for
@@ -95,9 +100,12 @@ The line is not repeated for each request, so do not count lines to measure an o
 The key set could not be fetched, and there is none to fall back on. The line names the address and
 the cause, and comes with each failed fetch, at most every ten seconds. `ConnectError`: check
 `base_url` and that this service can reach the auth server. "it answered 404": the
-[JWT plugin](mode-b-jwt.md#quickstart) is not mounted, or `base_url` names another server.
-`TimeoutError`: the auth server is too slow or not reachable. Any other cause says what is wrong with
-the key set itself. Tokens verify as soon as one fetch succeeds.
+[JWT plugin](mode-b-jwt.md#quickstart) is not mounted, or `base_url` names another server. "302" or
+another redirect: `base_url` names an address that redirects, and redirects are never followed. "500"
+and above: the auth server, or a proxy in front of it, failed, so look at its own log.
+`TimeoutError`: the auth server is too slow or not reachable. `ReadError` or `RemoteProtocolError`:
+the connection broke before a whole answer arrived. A cause that speaks of the keys, of JSON or of a
+list says what is wrong with the key set itself. Tokens verify as soon as one fetch succeeds.
 
 ## Mode B: every token is `401` after an auth-server outage
 
