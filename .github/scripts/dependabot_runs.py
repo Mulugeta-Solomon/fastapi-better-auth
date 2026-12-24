@@ -9,7 +9,8 @@ and it checks everything. A per-dependency run, `<ecosystem> in <directory> for 
 #<n>`, is never judged: it cannot hide a failed scheduled run, however many follow it. Of a key's
 scheduled runs the latest completed one decides (by `created_at`, then by id): `success` passed,
 any other conclusion failed. A run that has not completed is ignored, and the root directory is
-written `/.` and `/`, one key.
+written `/.` and `/`, one key. Every key `.github/dependabot.yml` configures (`EXPECTED_KEYS`) must
+have one: an ecosystem that stopped running has no run to judge, so the others cannot show it.
 
 Every run is read before any is used, and a run whose fields or title are not exactly what is
 expected fails the whole read: a title format GitHub changed must never read as "nothing failed".
@@ -17,7 +18,8 @@ A title is text from package registries, so no title, name or other byte of the 
 printed or written; a run is named by its id. Anything that cannot be answered is one `::error::`
 line and exit 1, with no output written: no workflow at the generated path (or two), `gh` failing
 three times, an answer that is not the JSON expected or is too large, fewer runs than the total
-names, no completed scheduled run in the window (Dependabot has stopped, or the read is wrong), or
+names, no completed scheduled run in the window (Dependabot has stopped, or the read is wrong), none
+for one configured key (after each key's line, so the log still holds the others' results), or
 more keys than the reporter reads. An answer exits 0 whatever it found and writes `failed`
 (`ecosystem:directory=run_id` entries), `passed` (`ecosystem:directory` entries) and, last, `at`.
 
@@ -71,6 +73,17 @@ TITLE = re.compile(
 that the reporter's issue title for a key stays under GitHub's 256. The names after ` for ` are registry text, never
 output, so any character but a control one (below 0x20, or 0x7f) is read; the bound stays."""
 MISSING = object()
+EXPECTED_KEYS: tuple[Key, ...] = (
+    ("docker", "/harness/auth-server"),
+    ("docker_compose", "/harness"),
+    ("docker_compose", "/harness/backends/newest"),
+    ("docker_compose", "/harness/backends/postgres-17-redis-7.4"),
+    ("github_actions", "/"),
+    ("npm_and_yarn", "/harness/auth-server"),
+    ("uv", "/"),
+)
+"""One key per block of `.github/dependabot.yml`, the ecosystem spelled as a run's title spells it.
+A test holds the two equal. A new block's first run has to complete before the job passes."""
 
 
 @dataclass(frozen=True)
@@ -290,6 +303,7 @@ def main(
     gh: GhRunner | None = None,
     clock: Clock | None = None,
     sleep: Sleep = time.sleep,
+    expected: Sequence[Key] = EXPECTED_KEYS,
 ) -> int:
     repo = repository(parse(argv).repo)
     call = run_gh if gh is None else gh
@@ -308,6 +322,10 @@ def main(
     if len(failed) > MAX_KEYS or len(passed) > MAX_KEYS:
         fail(f"more than {MAX_KEYS} keys failed or passed, more than the reporter reads")
     report_keys(decided, [run for run in runs if not run.scheduled])
+    quiet = sorted(set(expected) - set(decided))
+    if quiet:
+        named = ", ".join(f"{ecosystem} in {directory}" for ecosystem, directory in quiet)
+        fail(f"no completed scheduled run in the window for {named}, which is configured")
     emit_output("failed", " ".join(sorted(f"{k[0]}:{k[1]}={decided[k].run_id}" for k in failed)))
     emit_output("passed", " ".join(sorted(f"{k[0]}:{k[1]}" for k in passed)))
     emit_answer_time(now_clock)

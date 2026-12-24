@@ -1,0 +1,112 @@
+"""Every block of `.github/dependabot.yml` has a scheduled run, or the Dependabot job says so.
+
+The job judges the keys it finds in the run list, so a configured ecosystem that stops running
+while the others run has no run to judge. The script holds the list of configured keys, and these
+tests hold that list to the file.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import re
+from typing import Any, cast
+
+import pytest
+
+from tests.dependabot_runs_support import (
+    NOW,
+    FakeGh,
+    Row,
+    Script,
+    Workflow,
+    load_dependabot_runs,
+    page,
+    point_the_workflow_files_at,
+    real_rows,
+    row,
+)
+
+DEPENDABOT = pathlib.Path(__file__).resolve().parents[1] / ".github" / "dependabot.yml"
+TITLE_NAMES = {
+    "docker": "docker",
+    "docker-compose": "docker_compose",
+    "github-actions": "github_actions",
+    "npm": "npm_and_yarn",
+    "uv": "uv",
+}
+"""`package-ecosystem` as the file spells it, to the word GitHub puts in a run's title, read from
+this repository's runs. An ecosystem that is not here fails until its title has been read."""
+DOCKER = "docker in /harness/auth-server"
+
+
+@pytest.fixture(scope="module")
+def script() -> Script:
+    return load_dependabot_runs()
+
+
+@pytest.fixture(autouse=True)
+def workflow(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> Workflow:
+    return point_the_workflow_files_at(monkeypatch, tmp_path)
+
+
+def configured_keys(text: str) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    for block in text.split("\n  - package-ecosystem: ")[1:]:
+        directory = re.search(r"^    directory: (/\S*)$", block, re.MULTILINE)
+        assert directory is not None, f"a block with no single `directory:` line: {block}"
+        found.append((TITLE_NAMES[block.split("\n", 1)[0]], directory.group(1)))
+    return found
+
+
+def test_the_expected_keys_are_the_blocks_of_the_dependabot_file(script: Script) -> None:
+    configured = configured_keys(DEPENDABOT.read_text(encoding="utf-8"))
+
+    assert sorted(cast(Any, script).EXPECTED_KEYS) == sorted(configured)
+
+
+def without_docker(replacement: list[Row]) -> list[Row]:
+    kept = [run for run in real_rows() if not str(run["display_title"]).startswith(f"{DOCKER} -")]
+    assert len(kept) == len(real_rows()) - 1
+    return [*kept, *replacement]
+
+
+@pytest.mark.parametrize(
+    "instead",
+    [
+        [],
+        [row(7, f"{DOCKER} for node - Update #7")],
+        [row(7, f"{DOCKER} - Update #7", None, status="in_progress")],
+    ],
+    ids=["no-run", "only-a-per-dependency-run", "only-an-unfinished-run"],
+)
+def test_a_configured_key_with_no_completed_scheduled_run_cannot_be_answered(
+    script: Script,
+    workflow: Workflow,
+    capsys: pytest.CaptureFixture[str],
+    instead: list[Row],
+) -> None:
+    gh = FakeGh([page(without_docker(instead))])
+
+    with pytest.raises(SystemExit) as exited:
+        script.main(["--repo", "acme/bridge"], gh=gh, clock=lambda: NOW)
+
+    printed = capsys.readouterr()
+    assert exited.value.code == 1
+    assert workflow.output.read_text(encoding="utf-8") == ""
+    (error,) = [
+        line for line in (printed.out + printed.err).splitlines() if line.startswith("::error::")
+    ]
+    assert DOCKER in error
+    assert "uv" not in error, "only the quiet key is named"
+    assert "uv in /: failure, run 46366856786" in printed.out, "the others are still in the log"
+
+
+def test_a_run_for_a_key_that_is_not_expected_is_still_judged(
+    script: Script, workflow: Workflow
+) -> None:
+    runs = [*real_rows(), row(7, "pip in /elsewhere - Update #7", "failure")]
+
+    code = script.main(["--repo", "acme/bridge"], gh=FakeGh([page(runs)]), clock=lambda: NOW)
+
+    assert code == 0
+    assert "pip:/elsewhere=7" in workflow.output.read_text(encoding="utf-8")

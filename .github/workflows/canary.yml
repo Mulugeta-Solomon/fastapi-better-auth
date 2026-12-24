@@ -277,10 +277,11 @@ jobs:
     # This reads that workflow's runs through the Actions API, read-only, and answers which
     # ecosystem-and-directory keys have a failed or a passed latest scheduled run. Only a
     # scheduled run speaks for its key: a per-dependency run is never judged and cannot hide a
-    # failed scheduled run. A key that cannot be read, or no completed scheduled run at all,
-    # fails this job rather than reading as nothing failed. It runs on every trigger and needs
-    # no other job; the report job files one issue per failed key from its outputs, and closes it
-    # only if it was last updated before the `at` output, the time this job answered.
+    # failed scheduled run. A key that cannot be read, or a key .github/dependabot.yml configures
+    # with no completed scheduled run, fails this job rather than reading as nothing failed. It
+    # runs on every trigger and needs no other job; the report job files one issue per failed key
+    # from its outputs, and closes it only if it was last updated before the `at` output, the time
+    # this job answered.
     name: Dependabot's own runs
     runs-on: ubuntu-latest
     timeout-minutes: 10
