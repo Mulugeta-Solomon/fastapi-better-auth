@@ -42,6 +42,10 @@ notes". The full release notes for each version are on the
   runs on: run Better Auth with `TZ=UTC`. PostgreSQL's `timestamptz` is not affected.
   [Stored times](docs/stores.md#stored-times) says what goes wrong otherwise, and what to do about
   the times already stored.
+- **A log filter that raises could leave an id on a traceback.** When a deployment's log filter
+  raised on a `stored ... is unusable` warning, the error that left a SQL store,
+  `RedisSessionStore` or `RemoteVerifier.verify` could still lead to the user's or the session's id,
+  through the frame locals that an error reporter reads. It no longer does.
 
 ## [0.9.5] - 2026-12-24
 
