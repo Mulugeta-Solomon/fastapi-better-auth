@@ -24,11 +24,11 @@ def test_a_whole_cookie_resolves_to_its_base_name_and_value() -> None:
     assert resolve_named_cookie(pairs((COOKIE, "value")), COOKIE) == (COOKIE, "value")
 
 
-def test_reassembled_chunks_resolve_under_the_base_name() -> None:
-    """A chunked arrival reassembles to one value forwarded under the base name, never a chunk."""
-    resolved = resolve_named_cookie(pairs((f"{COOKIE}.1", "BB"), (f"{COOKIE}.0", "AA")), COOKIE)
+def test_a_numbered_name_is_another_cookies() -> None:
+    """Better Auth numbers the parts of its data cookies, never the session token's."""
+    resolved = resolve_named_cookie(pairs((f"{COOKIE}.0", "numbered"), (COOKIE, "own")), COOKIE)
 
-    assert resolved == (COOKIE, "AABB")
+    assert resolved == (COOKIE, "own")
 
 
 def test_only_the_configured_base_is_resolved() -> None:

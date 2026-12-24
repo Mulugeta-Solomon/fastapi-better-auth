@@ -209,8 +209,8 @@ class TestExtract:
         real = sign(CAPTURED_TOKEN)
         assert verifier().extract(http(cookie=f"{COOKIE}=; {COOKIE}={real}")) is not None
 
-    def test_a_chunked_cookie_is_present(self) -> None:
-        assert verifier().extract(http(cookie=f"{COOKIE}.0=part")) is not None
+    def test_a_numbered_cookie_is_absent(self) -> None:
+        assert verifier().extract(http(cookie=f"{COOKIE}.0={sign(CAPTURED_TOKEN)}")) is None
 
     def test_the_snapshot_repr_hides_the_cookie_material(self) -> None:
         credential = verifier().extract(http(cookie=f"{COOKIE}={sign(CAPTURED_TOKEN)}"))
