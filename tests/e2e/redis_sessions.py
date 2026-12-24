@@ -43,9 +43,15 @@ ONE_USER = (
 
 
 def one_user(document: bytes) -> bool:
-    """Whether the stored document's session and its user name one user, as the bridge requires."""
-    stored = json.loads(document)
-    return stored["session"]["userId"] == stored["user"]["id"]
+    """Whether the stored document's session and its user name one user, as the bridge requires.
+
+    A document without either half or either id answers `False` rather than raising, so that the
+    caller's message is what a changed upstream reads as."""
+    try:
+        stored = json.loads(document)
+        return stored["session"]["userId"] == stored["user"]["id"]
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def upstream_accepts(base: str, cookie: str, token: str) -> bool:
