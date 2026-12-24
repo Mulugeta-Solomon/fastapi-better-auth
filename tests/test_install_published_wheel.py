@@ -35,7 +35,7 @@ CANARY = ROOT / ".github" / "workflows" / "canary.yml"
 SCRIPT = ROOT / ".github" / "scripts" / "install_published_wheel.py"
 PYTHON = ".venv-published-wheel/bin/python"
 DIST = "fastapi-better-auth-bridge"
-REQUIREMENTS = ("fastapi-better-auth-bridge[httpx,httpx2]", "pytest>=8", "trio>=0.27")
+REQUIREMENTS = ("fastapi-better-auth-bridge[httpx,httpx2]", "pytest>=8", "trio>=0.32")
 INDEX = "https://pypi.org/simple/"
 OLD = "100.0.0"
 NEW = "100.0.1"
@@ -574,7 +574,7 @@ def test_the_install_step_calls_the_script_with_the_input_only_through_env() -> 
     for requirement in (
         '"fastapi-better-auth-bridge[httpx,httpx2]"',
         '"pytest>=8"',
-        '"trio>=0.27"',
+        '"trio>=0.32"',
         '"sqlalchemy[asyncio]>=2.0"',
         '"asyncpg>=0.30"',
         '"redis>=5.0.1"',

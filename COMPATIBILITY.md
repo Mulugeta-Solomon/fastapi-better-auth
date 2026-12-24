@@ -12,23 +12,24 @@ than on its version, and a posture asserted in only one direction is not asserte
 
 | better-auth | Lane | When | Last green on the published wheel |
 |---|---|---|---|
-| 1.7.31 | conformance, gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.31 with `secondaryStorage` (Redis) | conformance, gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.31 with `bearer({ requireSignature: true })` | conformance (strict posture), gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.31 with `rateLimit: { enabled: true, customRules: { "/get-session": { window: 10, max: 3 } } }` | conformance (throttled posture), gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.31 with `advanced: { useSecureCookies: true, cookiePrefix: "harness", crossSubDomainCookies: { enabled: true, domain: "harness.test" } }` | conformance (cookie posture), gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.31 with `advanced: { database: { generateId: "serial" } }` | conformance (serial ids), gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.7.31 with `advanced: { database: { generateId: "uuid" } }` | conformance (uuid ids), gating | every pull request, and every push to `main` | — (HEAD only) |
-| 1.6.30 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.4 on 2026-12-23 (run 51249033441) |
-| 1.7.1 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.4 on 2026-12-23 (run 51249033441) |
-| 1.7.5 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.4 on 2026-12-23 (run 51249033441) |
-| 1.7.6 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.4 on 2026-12-23 (run 51249033441) |
-| 1.7.28 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.4 on 2026-12-23 (run 51249033441) |
-| 1.7.29 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.4 on 2026-12-23 (run 51249033441) |
-| 1.7.31 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.4 on 2026-12-23 (run 51249033441) |
-| `latest` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.4 on 2026-12-23 (run 51249033441), `latest` = 1.7.31 that day |
-| `release-1.6` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.4 on 2026-12-23 (run 51249033441), `release-1.6` = 1.6.35 that day |
-| `beta` | conformance, canary (HEAD + published wheel), information only | weekly, and when better-auth publishes | 0.9.4 on 2026-12-23 (run 51249033441), `beta` = 1.8.0-beta.13 that day |
+| 1.7.32 | conformance, gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.32 with `secondaryStorage` (Redis) | conformance, gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.32 with `bearer({ requireSignature: true })` | conformance (strict posture), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.32 with `rateLimit: { enabled: true, customRules: { "/get-session": { window: 10, max: 3 } } }` | conformance (throttled posture), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.32 with `advanced: { useSecureCookies: true, cookiePrefix: "harness", crossSubDomainCookies: { enabled: true, domain: "harness.test" } }` | conformance (cookie posture), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.32 with `advanced: { database: { generateId: "serial" } }` | conformance (serial ids), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.32 with `advanced: { database: { generateId: "uuid" } }` | conformance (uuid ids), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.6.30 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.5 on 2026-12-24 (run 51489011102) |
+| 1.7.1 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.5 on 2026-12-24 (run 51489011102) |
+| 1.7.5 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.5 on 2026-12-24 (run 51489011102) |
+| 1.7.6 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.5 on 2026-12-24 (run 51489011102) |
+| 1.7.28 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.5 on 2026-12-24 (run 51489011102) |
+| 1.7.29 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.5 on 2026-12-24 (run 51489011102) |
+| 1.7.31 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.5 on 2026-12-24 (run 51489011102) |
+| 1.7.32 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.5 on 2026-12-24 (run 51489011102), as `latest` |
+| `latest` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.5 on 2026-12-24 (run 51489011102), `latest` = 1.7.32 that day |
+| `release-1.6` | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.9.5 on 2026-12-24 (run 51489011102), `release-1.6` = 1.6.35 that day |
+| `beta` | conformance, canary (HEAD + published wheel), information only | weekly, and when better-auth publishes | 0.9.5 on 2026-12-24 (run 51489011102), `beta` = 1.8.0-beta.13 that day |
 
 That list is readable from a running application as `fastapi_better_auth.VERIFIED_BETTER_AUTH`. It
 is the canary matrix without its three npm dist-tags, `latest`, `release-1.6` and `beta`, which name
@@ -53,7 +54,7 @@ SQL stores (on `asyncpg`, `psycopg` and `psycopg2`) and both cookie modes run ag
 Postgres `integer` and `uuid` id columns; secondary storage with those ids is not covered. Every
 canary lane runs all seven.
 
-The gating lane pins `better-auth@1.7.31`, so no change lands without passing against it. The canary
+The gating lane pins `better-auth@1.7.32`, so no change lands without passing against it. The canary
 runs the same suite twice against the matrix above — once from the repository HEAD, and once against
 the wheel currently published on PyPI, with a guard that refuses to run unless the library under
 test really is that installed wheel. Three of its entries are npm dist-tags, resolved when a leg's
@@ -243,6 +244,36 @@ Two watched files changed, and nothing this library depends on moved. The lines 
   only when the verifier's `algorithms` lists that algorithm, and accepts an RSA key of 2048 bits
   or more (`jwks.py`), so a deployment that verified before verifies as before. The live JWT tests
   run against the plugin's default, `EdDSA`.
+
+### Between 1.7.31 and 1.7.32
+
+Three watched files changed. The keys, stored documents and answers this library reads have the form
+they had. One thing a user could meet differs: with Redis, a session can be gone up to a second before
+it expires, as the second point says. The lines are those of `better-auth@1.7.32`; `better-call` is
+still `1.4.6`.
+
+- **`dist/api/rate-limiter/index.mjs`: the warning that no client address was found now comes after
+  the custom rules** (`:276-279`, after `:258-275`). A request on a path whose rule is `false` returns
+  before it (`:273`) and no longer logs it; the first request with no client address on a path the
+  limiter still counts does, once per process. So on a server set up with
+  [Fix 1 for the shared bucket](docs/mode-c-remote.md#the-shared-rate-limit-bucket)
+  (`"/get-session": false`), the `get-session` calls Mode C makes no longer log it. The key
+  (`:244`), the window and the `429` did not change. This library does not read the warning.
+- **`dist/db/internal-adapter.mjs`: a cached session whose time is up is deleted, where it was
+  written back.** After a user is updated (`:693`, `:706`), Better Auth rewrites that user's cached
+  sessions. One with no whole second left (`:15-18`) now has its key deleted (`:74-77`); 1.7.31
+  wrote it back with a time to live of 0. `CookieVerifier` over `RedisSessionStore` refuses such a
+  session under either: a deleted key is a miss, refused as `SessionRevoked`
+  (`cookie_verifier.py`), and a key written back past its `expiresAt` is returned by the store and
+  refused on that date as `SessionExpired` (`refusal_clock.py`). A session with less than a second
+  left is deleted too, so it can now be refused up to a second before it expires.
+- **`dist/api/index.mjs`: what is logged about plugins' endpoints changed, not what is served.** A
+  later plugin's endpoint still replaces an earlier one of the same key (`:38-57`, `:116`). There is
+  a new warning when the replacement has another method or path (`:43-47`, `:61`), and the
+  path-conflict error now looks only at the endpoint served for each key, leaves out server-only ones
+  and names only the plugins in conflict (`:58-113`). This library reads neither message. What the
+  documents cite this file for, that every HTTP request awaits the schema check, is unchanged
+  (`:195-196`).
 
 ## Backend lines
 
