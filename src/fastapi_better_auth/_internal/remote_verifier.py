@@ -292,8 +292,8 @@ class RemoteVerifier:
             clock=self._clock,
         )
         self._backoff = BackoffLatch(clock=self._clock)
-        # Built on first use (D-198), though anyio would allow it here too. Either way it stays
-        # on the first backend that uses it.
+        # Built on first use (D-198), so it belongs to the backend that uses it. anyio would allow
+        # it here too, but under a running loop it would be tied to that loop's backend at once.
         self._limiter_instance: anyio.CapacityLimiter | None = None
         self._probe_lock = NewestThenOldestLock()
         self._probed_ok = False
