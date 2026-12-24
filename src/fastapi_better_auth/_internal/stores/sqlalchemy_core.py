@@ -56,8 +56,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.types import TypeEngine
 
 from ..errors import AuthServiceUnavailable, ConfigurationError
+from ..once import Once
 from ..reasons import fingerprint
-from .diagnostics import drifted, unusable
+from .diagnostics import created_ahead, drifted, unusable
 from .records import StoredSession, StoredUser
 from .sql_ids import INT64_RANGE, IdKind, IntegerRange, bind_id, read_id
 from .sql_widths import integer_range
@@ -72,7 +73,7 @@ from .sqlalchemy_bound import (
     timeout_params,
     timeout_statement,
 )
-from .stored_times import AheadNotice
+from .stored_times import AHEAD_MINUTES, is_ahead
 from .upstream import as_db_flag, as_moment, as_text
 
 # Re-exported so the two store modules can name the exception class in an `except` without
@@ -496,11 +497,11 @@ def session_from(
     plan: Plan,
     token: str,
     *,
-    ahead: AheadNotice | None = None,
+    ahead_once: Once | None = None,
 ) -> StoredSession | None:
     """Build a record from the joined row, or answer a miss and say why in the log.
 
-    `ahead` is the store's own, told of the `createdAt` of each row that is answered with.
+    `ahead_once` is the store's own latch for the one line about a session created in the future.
     """
     failure: BaseException | None = None
     try:
@@ -532,9 +533,14 @@ def session_from(
                 "session", "it names a different session than the token it was found under", token
             )
             return None
-        if ahead is not None:
-            # Off the row: `_payload` has already given a value with no zone the one it is read in.
-            ahead.report(row.get(f"{SESSION_PREFIX}createdAt"))
+        # Off the row: `_payload` has already given a value with no zone the one it is read in. The
+        # latch fires before the line is logged, so a log filter that raises costs one lookup.
+        if (
+            ahead_once is not None
+            and is_ahead(row.get(f"{SESSION_PREFIX}createdAt"))
+            and ahead_once.fire()
+        ):
+            created_ahead(AHEAD_MINUTES)
         try:
             return StoredSession(
                 token=stored_token,

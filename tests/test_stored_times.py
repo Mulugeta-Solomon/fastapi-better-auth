@@ -16,9 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import pathlib
-import threading
 from collections.abc import AsyncIterator, Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any
 
@@ -371,26 +369,6 @@ async def test_lookups_at_the_same_time_say_it_once(
     assert len(said(records)) == 1
 
 
-def test_one_thread_of_many_takes_the_turn() -> None:
-    """A store reads its rows on the event loop, so its lookups cannot interleave between the
-    question and the answer; this is one store shared by loops in several threads."""
-    from fastapi_better_auth._internal.stores.stored_times import AheadNotice
-
-    threads = 8
-    for _ in range(50):
-        notice = AheadNotice()
-        together = threading.Barrier(threads)
-
-        def turn(notice: AheadNotice = notice, together: threading.Barrier = together) -> bool:
-            together.wait()
-            return notice.claim()
-
-        with ThreadPoolExecutor(threads) as pool:
-            taken = [future.result() for future in [pool.submit(turn) for _ in range(threads)]]
-
-        assert taken.count(True) == 1
-
-
 # ---------------------------------------------------------------- what it carries
 
 
@@ -421,8 +399,7 @@ async def test_a_raising_filter_costs_one_lookup_and_leaves_nothing_in_a_store_f
 ) -> None:
     """As `tests/test_store_report_frames.py` holds the refusals to: a deployment's broken log
     filter raises out of the lookup, and no library frame holds the token, an id, the user or the
-    time.
-    The store takes its turn before it speaks, so the next lookup is answered."""
+    time. The store's latch fires before the line is logged, so the next lookup is answered."""
     store, _ = build(**created(NINE_HOURS), users=({**USER_ROW, **USER_FIELDS},))
     await store.connect()
 

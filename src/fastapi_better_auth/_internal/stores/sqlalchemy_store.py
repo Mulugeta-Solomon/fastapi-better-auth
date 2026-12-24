@@ -14,10 +14,10 @@ from typing import TYPE_CHECKING, Any
 from ..errors import ConfigurationError
 from ..frameless import frameless
 from ..newest_first import NewestFirstLock
+from ..once import Once
 from .outage import OutageLatch, report_once
 from .records import StoredSession, StoredUser
 from .statement_timeout import MILLISECONDS_PER_SECOND, validated_statement_timeout
-from .stored_times import AheadNotice
 from .task_handoff import TaskHandoff
 
 if TYPE_CHECKING:
@@ -82,7 +82,7 @@ class CoreStore(ABC):
         self._turn = NewestFirstLock()
         self._plan: Plan | None = None
         self._outage = OutageLatch()
-        self._ahead = AheadNotice()
+        self._ahead_once = Once()
 
     # Not a `property`, here or for `engine`: a subclass that already assigns the name must
     # still be built, and a `property` without a setter would refuse it.
@@ -137,7 +137,7 @@ class CoreStore(ABC):
                 plan = await self._ready()
                 found = await self._select(plan.session_statement, {self._sql.TOKEN_PARAM: token})
                 self._outage.rearm()
-                return self._sql.session_from(found, plan, token, ahead=self._ahead)
+                return self._sql.session_from(found, plan, token, ahead_once=self._ahead_once)
             except MemoryError as exc:
                 starved = exc
             frameless(starved)

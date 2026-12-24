@@ -83,7 +83,7 @@ def created_ahead(minutes: int) -> None:
 
     Constant text and one constant number. No token, no id and no time from the row is handed
     here, so `fingerprint` and `safe_label` have nothing to do; the fault is the deployment's, not
-    one session's. Once per store (`stored_times.AheadNotice`).
+    one session's. Once per store (`CoreStore._ahead_once`).
     """
     logger.warning(
         "a stored session's createdAt has no time zone and, read as UTC, lies more than"

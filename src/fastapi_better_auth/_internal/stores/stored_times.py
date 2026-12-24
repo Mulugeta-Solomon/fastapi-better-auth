@@ -11,8 +11,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from .diagnostics import created_ahead
-
 AHEAD_MINUTES = 30
 """No clock is wrong by this much, and the smallest real offset ahead of UTC is an hour."""
 
@@ -34,33 +32,3 @@ def is_ahead(created_at: object) -> bool:
         return False
     ahead = created_at.replace(tzinfo=timezone.utc) - wall_clock()
     return ahead > timedelta(minutes=AHEAD_MINUTES)
-
-
-class AheadNotice:
-    """One store's turn to say it, taken once and never given back.
-
-    No lock: a store reads its rows on the event loop, with no `await` in here, and `list.pop`
-    hands the one item to one caller even when loops in several threads share a store.
-    """
-
-    __slots__ = ("_turn",)
-
-    def __init__(self) -> None:
-        self._turn = [True]
-
-    def claim(self) -> bool:
-        try:
-            return self._turn.pop()
-        except IndexError:
-            return False
-
-    def report(self, created_at: object) -> None:
-        """Say it if `created_at` is ahead and nothing has been said by this store.
-
-        The turn is taken before the line is logged, so a deployment's log filter that raises
-        costs one lookup and not every one. `created_at` is dropped before that can happen.
-        """
-        ahead = is_ahead(created_at)
-        created_at = None
-        if ahead and self.claim():
-            created_ahead(AHEAD_MINUTES)
