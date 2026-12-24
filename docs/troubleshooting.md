@@ -84,8 +84,9 @@ met this were refused. The line names the cause:
   [The application does not start](#mode-c-the-application-does-not-start).
 - "its answer is not served as JSON", "is not JSON", "is not a JSON object" or "is not a session this
   library can read": the probe passed here too, so something other than Better Auth answers now, or
-  the answer for a signed-in user has another shape than the one this library reads. For the last one, a second `WARNING` ("stored session is unusable" or "stored user is unusable") says
-  what could not be read.
+  the answer for a signed-in user has another shape than the one this library reads. For the last
+  one, a second `WARNING` ("stored session is unusable" or "stored user is unusable") says what
+  could not be read.
 - "its answer is over the byte cap": the session is larger than `max_bytes`.
 - "its answer has a content encoding": a proxy compresses the answer although the request asked for
   none. Switch compression off for this route.

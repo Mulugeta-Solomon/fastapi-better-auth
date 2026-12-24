@@ -91,9 +91,9 @@ class JwksClient:
     key set on hand is never accepted, and when the set is stale the honest answer is that it
     cannot be confirmed rather than that it is unknown.
 
-    Every fetch refused as `AuthServiceUnavailable` is logged, whether or not a key set is left to serve. The refetch window
-    bounds that, so there is no latch; a cancelled fetch logs nothing because it gives its window
-    back.
+    Every fetch refused as `AuthServiceUnavailable` is logged, whether or not a key set is left to
+    serve. The refetch window bounds that, so there is no latch; a cancelled fetch logs nothing
+    because it gives its window back.
 
     Internal. Nothing here is public API; `JwtVerifier` owns the one instance there is.
 
