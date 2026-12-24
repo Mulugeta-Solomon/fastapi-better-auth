@@ -13,7 +13,6 @@ import logging
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 
-import anyio
 import pytest
 
 from fastapi_better_auth import AuthServiceUnavailable
@@ -33,7 +32,17 @@ from tests.remote_fixtures import (
     document,
     with_cookie,
 )
-from tests.remote_outage import KINDS, LINE, PROBE_KINDS, Deployment, Kind, Upstream, lines
+from tests.remote_outage import (
+    KINDS,
+    LINE,
+    PROBE_KINDS,
+    QUEUE_REASON,
+    Deployment,
+    Kind,
+    Upstream,
+    a_full_queue,
+    lines,
+)
 from tests.test_monotonic_clock_frames import BreakingClock
 from tests.transports import Answer, Reply, json_reply
 
@@ -184,28 +193,15 @@ async def test_a_log_that_raises_leaves_the_same_refusal(label: str, broken: str
 
 @pytest.mark.parametrize("broken", list(BROKEN_LOGS))
 async def test_a_log_that_raises_leaves_a_full_queues_refusal(broken: str) -> None:
-    gate = anyio.Event()
-
-    class Slow(Upstream):
-        async def get(self, *args: object, **kwargs: object) -> object:
-            answer = await super().get(*args, **kwargs)  # type: ignore[arg-type]
-            if self.calls:
-                await gate.wait()
-            return answer
-
-    deployment = Deployment(Slow(), concurrency=1, queue_timeout=0.1)
     connection = with_cookie()
 
-    async with anyio.create_task_group() as group:
-        group.start_soon(deployment.ask)
-        await anyio.wait_all_tasks_blocked()
+    async with a_full_queue() as deployment:
         with BROKEN_LOGS[broken]():
             refusal = await deployment.refused(connection)
-        gate.set()
 
-    assert refusal.reason == "get-session outbound queue saturated after 0.1s"
-    assert (refusal.__cause__, refusal.__context__) == (None, None)
-    assert held(refusal, connection, deployment.upstream) == []
+        assert refusal.reason == QUEUE_REASON
+        assert (refusal.__cause__, refusal.__context__) == (None, None)
+        assert held(refusal, connection, deployment.upstream) == []
 
 
 @pytest.mark.parametrize("label", list(SAID))

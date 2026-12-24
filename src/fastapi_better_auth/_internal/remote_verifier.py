@@ -97,12 +97,19 @@ from .remote_config import (
     validated_secure_cookies,
     validated_transport,
 )
+from .remote_outage import UpstreamOutage
 from .remote_probe import run_probe
 from .remote_response import is_cacheable_null, null_outcome, session_document_from
 from .shared_secret import SharedSecret
 from .signing import verify_signature
 from .stores.records import StoredSession, StoredUser
-from .transport import ContentEncodingRejected, ResponseTooLarge, Transport, TransportResponse
+from .transport import (
+    ContentEncodingRejected,
+    ResponseTooLarge,
+    Transport,
+    TransportResponse,
+    failure_name,
+)
 from .urls import normalize_base_url
 
 UserModelT = TypeVar("UserModelT", bound=User)
@@ -301,6 +308,7 @@ class RemoteVerifier:
         # Per instance, so two verifiers each report their own upstream; never re-armed, because a
         # probe that passes is terminal and nothing after it reads this.
         self._probe_outage = Once()
+        self._outage = UpstreamOutage(uri=self._uri, clock=self._clock)
 
     @property
     def origin(self) -> str:
@@ -372,6 +380,8 @@ class RemoteVerifier:
         `prepare()` once the retry window has passed probes again, and wiring the probe lazily
         (never calling `prepare()`) instead lets a later request retry it.
 
+        A transient status is also logged, once per verifier. Anything else is only raised.
+
         Raises:
             ConfigurationError: A contract failure (remembered), or a server that could not answer
                 at boot (not remembered).
@@ -380,7 +390,7 @@ class RemoteVerifier:
         try:
             try:
                 try:
-                    await self._ready()
+                    await self._ready(to_a_request=False)
                     return
                 except AuthServiceUnavailable as unreachable:
                     failure = ConfigurationError(
@@ -409,7 +419,8 @@ class RemoteVerifier:
         and never refuses, with `True` it refuses.
 
         This is the raw one-shot probe. `prepare()` is the memoized, fail-closed version an
-        operator wires into startup.
+        operator wires into startup. Apart from that one warning it logs nothing: every failure is
+        raised to the caller.
 
         Raises:
             ConfigurationError: A contract failure - a redirect, a `4xx` other than
@@ -502,7 +513,9 @@ class RemoteVerifier:
             CsrfFailure: A cross-site unsafe request, decided before the fetch.
             SessionExpired: A session whose upstream `expiresAt` has elapsed.
             SessionRevoked: A banned user, or a `200 null` whose signature a keyring verified.
-            AuthServiceUnavailable: Every unreachable or unreadable upstream answer.
+            AuthServiceUnavailable: Every unreachable or unreadable upstream answer, and a full
+                outbound queue. Logged at `WARNING`, once per cause until a call completes and at
+                most once a minute.
         """
         starved: MemoryError | None = None
         outbound: dict[str, str] | None = None
@@ -580,7 +593,7 @@ class RemoteVerifier:
         """The closed outbound header set: the cookie under the name the browser sent, and accept."""
         return {"cookie": f"{name}={value}", "accept": ACCEPT_JSON}
 
-    async def _ready(self) -> None:
+    async def _ready(self, *, to_a_request: bool = True) -> None:
         """The readiness gate: fail-closed-until-passed, at pipeline step 8 (after every zero-
         outbound gate, because the probe is itself outbound).
 
@@ -593,6 +606,9 @@ class RemoteVerifier:
 
         A probe whose caller is cancelled is started again by the next holder, so the turn goes to
         the newest waiter and the oldest by turns, as in `JwksClient.key_for`.
+
+        `to_a_request` is false for `prepare()`, which raises to the application what a request's
+        probe can only log. A refusal between two attempts logs nothing: the attempt did.
         """
         if self._probed_ok:
             return
@@ -607,7 +623,7 @@ class RemoteVerifier:
                 raise AuthServiceUnavailable(
                     reason="get-session readiness has not been confirmed; the boot probe is retrying"
                 )
-            await self._attempt_probe()
+            await self._attempt_probe(to_a_request)
 
     def _may_probe(self) -> bool:
         """One probe per window, whoever asks - so a request flood cannot become a probe flood."""
@@ -615,7 +631,7 @@ class RemoteVerifier:
             return True
         return self._clock() - self._probe_attempted_at >= PROBE_RETRY_INTERVAL
 
-    async def _attempt_probe(self) -> None:
+    async def _attempt_probe(self, to_a_request: bool) -> None:
         """One probe attempt under the lock. Contract failures are remembered permanently; a
         reachability failure (a transient status included) keeps its stamp, which is what spaces
         the next attempt; a cancelled attempt rolls back its stamp so it does not spend the retry
@@ -630,6 +646,7 @@ class RemoteVerifier:
                 max_bytes=self._max_bytes,
                 refuse_unsigned_bearer=self._refuse_unsigned_bearer,
                 outage=self._probe_outage,
+                unreachable=self._outage if to_a_request else None,
             )
         except ConfigurationError as contract:
             self._contract_failure = str(contract)
@@ -638,6 +655,7 @@ class RemoteVerifier:
             self._probe_attempted_at = previous
             raise
         self._probed_ok = True
+        self._outage.completed()
 
     def _limiter(self) -> anyio.CapacityLimiter:
         """The outbound concurrency limiter, built lazily inside the loop (D-198)."""
@@ -681,6 +699,7 @@ class RemoteVerifier:
             failure = AuthServiceUnavailable(
                 reason=f"get-session outbound queue saturated after {self._queue_timeout}s"
             )
+        self._outage.failed("no outbound slot came free within queue_timeout")
         raise failure from None  # outside the handler, so no __context__ links the TimeoutError
 
     async def _get(self, outbound: dict[str, str]) -> TransportResponse:
@@ -688,26 +707,36 @@ class RemoteVerifier:
 
         Every transport failure is raised OUTSIDE the `except` with `from None`: the underlying
         exception's `.request` carries the forwarded cookie, so chaining it would put a live
-        credential on `__cause__` and into every error reporter (WP10 A1).
+        credential on `__cause__` and into every error reporter (WP10 A1). The line about it is
+        logged out there too, where a handler finds no such exception in flight.
         """
         try:
             return await self._transport.get(self._uri, headers=outbound, max_bytes=self._max_bytes)
+        except AuthServiceUnavailable as own:  # a custom transport's: its class, not its words
+            self._outage.failed(f"the fetch failed ({failure_name(own)})")
+            raise
         except (BetterAuthError, SessionError):
             raise
         except TimeoutError:
+            cause = "it timed out"
             failure = AuthServiceUnavailable(reason=f"get-session timed out [{self._uri}]")
         except ResponseTooLarge:
+            cause = "its answer is over the byte cap"
             failure = AuthServiceUnavailable(
                 reason=f"get-session body exceeded the {self._max_bytes}-byte cap"
             )
         except ContentEncodingRejected:
+            cause = "its answer has a content encoding"
             failure = AuthServiceUnavailable(
                 reason="get-session applied a content encoding after identity was requested"
             )
         except Exception as exc:  # noqa: BLE001 - TransportFailure or a third-party transport error
+            name = failure_name(exc)
+            cause = f"the fetch failed ({name})"
             failure = AuthServiceUnavailable(
-                reason=f"get-session fetch failed [{type(exc).__name__}] {self._uri}"
+                reason=f"get-session fetch failed [{name}] {self._uri}"
             )
+        self._outage.failed(cause)
         raise failure from None
 
     def _document(
@@ -726,7 +755,11 @@ class RemoteVerifier:
             if is_cacheable_null(response):
                 self._cache.remember(decoded)
             return session_document_from(
-                response, uri=self._uri, marker=marker, signature_verified=verified
+                response,
+                uri=self._uri,
+                marker=marker,
+                signature_verified=verified,
+                outage=self._outage,
             )
         finally:
             decoded = ""

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import pickle
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import httpx
@@ -40,6 +40,16 @@ ERRORS = ["ConnectError", "RemoteProtocolError", "ReadError"]
 TIMEOUTS = ["ConnectTimeout", "ReadTimeout"]
 
 
+def null_answer(module: Any) -> Any:
+    """`null`, still to be read, as a client's answer to a stream is."""
+
+    class Body(module.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield b"null"
+
+    return module.Response(200, headers={"content-type": "application/json"}, stream=Body())
+
+
 def unreachable(library: str, error: str, *, after: int = 0) -> tuple[Any, Any]:
     """A shipped adapter whose client answers `null` `after` times, then raises `error`, whose
     text and request both carry the cookie. The client comes with it, to be closed."""
@@ -50,7 +60,7 @@ def unreachable(library: str, error: str, *, after: int = 0) -> tuple[Any, Any]:
         asked.append(request)
         if len(asked) > after:
             raise getattr(module, error)(f"cookie: {COOKIE_VALUE}", request=request)
-        return module.Response(200, json=None)
+        return null_answer(module)
 
     client = module.AsyncClient(transport=module.MockTransport(answer))
     return client, adapter(client=client)

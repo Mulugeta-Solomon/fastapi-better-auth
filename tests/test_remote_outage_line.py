@@ -14,7 +14,7 @@ Everything here goes through the public API: a `RemoteVerifier` from its constru
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 
 import anyio
 import pytest
@@ -26,6 +26,7 @@ from fastapi_better_auth import (
     SessionError,
     SessionExpired,
     SessionRevoked,
+    TransportResponse,
 )
 from tests.log_hygiene import capturing
 from tests.remote_fixtures import FAR_PAST, document
@@ -36,9 +37,11 @@ from tests.remote_outage import (
     MORE,
     NULL,
     PROBE_KINDS,
+    QUEUE_REASON,
     SESSION,
     Deployment,
     Upstream,
+    a_full_queue,
     lines,
     other_cookie,
 )
@@ -76,28 +79,12 @@ async def test_a_hundred_failures_of_one_kind_are_one_line(
 
 
 async def test_a_full_outbound_queue_is_one_line(records: list[logging.LogRecord]) -> None:
-    gate = anyio.Event()
+    async with a_full_queue() as deployment:
+        for _ in range(3):
+            refusal = await deployment.refused()
+            assert type(refusal) is AuthServiceUnavailable
+            assert refusal.reason == QUEUE_REASON
 
-    class Slow(Upstream):
-        async def get(self, *args: object, **kwargs: object) -> object:
-            answer = await super().get(*args, **kwargs)  # type: ignore[arg-type]
-            if self.calls:
-                await gate.wait()
-            return answer
-
-    upstream = Slow()
-    deployment = Deployment(upstream, concurrency=1, queue_timeout=0.1)
-
-    async with anyio.create_task_group() as group:
-        group.start_soon(deployment.ask)
-        await anyio.wait_all_tasks_blocked()
-        refusals = [await deployment.refused() for _ in range(3)]
-        gate.set()
-
-    assert {type(refusal) for refusal in refusals} == {AuthServiceUnavailable}
-    assert {refusal.reason for refusal in refusals} == {
-        "get-session outbound queue saturated after 0.1s"
-    }
     assert lines(records) == [LINE % "no outbound slot came free within queue_timeout"]
 
 
@@ -271,11 +258,13 @@ async def test_a_429_has_its_own_line_and_is_no_completed_call(
 class Shifting(Upstream):
     """Fails in a way nobody has seen before, on every request but the ones that complete."""
 
-    async def get(self, *args: object, **kwargs: object) -> object:
-        if self.answer is BROKEN and "cookie" in (kwargs.get("headers") or {}):  # type: ignore[operator]
+    async def get(
+        self, url: str, *, headers: Mapping[str, str] | None = None, max_bytes: int
+    ) -> TransportResponse:
+        if self.answer is BROKEN and "cookie" in (headers or {}):
             self.calls += 1
             raise type(f"Fault{self.calls}", (OSError,), {})()
-        return await super().get(*args, **kwargs)  # type: ignore[arg-type]
+        return await super().get(url, headers=headers, max_bytes=max_bytes)
 
 
 async def test_a_new_kind_for_each_request_stops_at_the_cap(

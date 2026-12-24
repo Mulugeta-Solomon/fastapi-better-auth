@@ -15,8 +15,8 @@ from jwt.algorithms import Algorithm, ECAlgorithm, OKPAlgorithm, RSAAlgorithm
 
 from .errors import AuthServiceUnavailable, BetterAuthError, ConfigurationError, SessionError
 from .newest_first import NewestThenOldestLock
-from .reasons import safe_label
-from .transport import Transport, TransportResponse
+from .reasons import safe_label, status_label
+from .transport import Transport, TransportResponse, failure_name
 
 logger = logging.getLogger("fastapi_better_auth")
 
@@ -91,6 +91,10 @@ class JwksClient:
     key set on hand is never accepted, and when the set is stale the honest answer is that it
     cannot be confirmed rather than that it is unknown.
 
+    Every fetch that fails is logged, whether or not a key set is left to serve. The refetch window
+    bounds that, so there is no latch; a cancelled fetch logs nothing because it gives its window
+    back.
+
     Internal. Nothing here is public API; `JwtVerifier` owns the one instance there is.
 
     Args:
@@ -143,6 +147,7 @@ class JwksClient:
         self._keys: Mapping[str, Jwk] | None = None
         self._fetched_at: float | None = None
         self._attempted_at: float | None = None
+        self._cause: str | None = None
         self._missing: dict[str, float] = {}
 
     @property
@@ -256,20 +261,49 @@ class JwksClient:
         # limited (D-084/D-196). Only the cancellation exception rolls back - never a refusal.
         previous = self._attempted_at
         self._attempted_at = self._now()
+        self._cause = None
         cancelled = anyio.get_cancelled_exc_class()
         try:
             keys = await self._fetched()
-        except AuthServiceUnavailable:
-            if self._honoured() is None:
-                raise
-            logger.warning("jwks refresh failed for %s; serving the key set on hand", self._uri)
-            return
+        except AuthServiceUnavailable as refusal:
+            # `None` is a custom transport's own refusal, whose words are not this library's.
+            cause = failure_name(refusal) if self._cause is None else self._cause
+            serving = self._honoured() is not None
+            self._report(cause, serving=serving)
+            if serving:
+                return
+            raise
         except cancelled:
             self._attempted_at = previous
             raise
         self._keys = keys
         self._fetched_at = self._now()
         self._missing.clear()
+
+    def _report(self, cause: str, *, serving: bool) -> None:
+        """Say that a fetch failed; never raise, so a broken log handler changes no answer."""
+        try:
+            if serving:
+                logger.warning(
+                    "jwks refresh failed for %s; serving the key set on hand (%s)", self._uri, cause
+                )
+            else:
+                logger.warning(
+                    "jwks fetch failed for %s (%s) and no usable key set is on hand; every token"
+                    " is refused until a fetch succeeds",
+                    self._uri,
+                    cause,
+                )
+        except Exception:  # noqa: BLE001, S110 - reporting may not change the answer
+            pass
+
+    def _failed(self, cause: str, reason: str) -> AuthServiceUnavailable:
+        """The refusal of a fetch, with the cause `_refresh` logs kept beside it.
+
+        `reason` can hold a label the key set's publisher chose, and `cause` never does.
+        """
+        self._cause = cause
+        return AuthServiceUnavailable(reason=reason)
 
     def _answer(self, kid: str) -> Jwk | None:
         keys = self._honoured()
@@ -313,9 +347,8 @@ class JwksClient:
         except (BetterAuthError, SessionError):
             raise
         except Exception as exc:  # noqa: BLE001 - a Transport's error may carry the request
-            failure = AuthServiceUnavailable(
-                reason=f"jwks fetch failed [{type(exc).__name__}] {self._uri}"
-            )
+            name = failure_name(exc)
+            failure = self._failed(name, f"jwks fetch failed [{name}] {self._uri}")
         else:
             return self._parsed(response)
         # Raised outside the handler: in there, even `from None` would keep a third-party
@@ -341,13 +374,16 @@ class JwksClient:
 
     def _check_answer(self, response: TransportResponse) -> None:
         if response.status_code != 200:
-            raise AuthServiceUnavailable(
-                reason=f"jwks answered {response.status_code} from {self._uri}"
+            status = response.status_code
+            raise self._failed(
+                f"it answered {status_label(status)}", f"jwks answered {status} from {self._uri}"
             )
         declared = response.headers.get("content-type", "")
         media = declared.split(";")[0].strip().lower()
         if media not in JSON_MEDIA_TYPES:
-            raise self._unusable(f"it is served as {safe_label(media)}, not JSON")
+            raise self._unusable(
+                f"it is served as {safe_label(media)}, not JSON", cause="it is not served as JSON"
+            )
 
     def _document(self, response: TransportResponse) -> Mapping[str, Any]:
         # The refusal is raised OUTSIDE the except so `__context__` does not chain the
@@ -381,7 +417,10 @@ class JwksClient:
         if not isinstance(kid, str) or not kid.strip():
             raise self._unusable("one of its keys has no usable 'kid'")
         if not isinstance(algorithm, str) or not algorithm:
-            raise self._unusable(f"key {safe_label(kid)} declares no 'alg'")
+            raise self._unusable(
+                f"key {safe_label(kid)} declares no 'alg'",
+                cause="one of its keys declares no 'alg'",
+            )
         loader = LOADERS.get(algorithm)
         if loader is None or algorithm not in self._algorithms or kid in keys:
             return True
@@ -411,8 +450,11 @@ class JwksClient:
             why,
         )
 
-    def _unusable(self, why: str) -> AuthServiceUnavailable:
-        return AuthServiceUnavailable(reason=f"jwks at {self._uri} is unusable: {why}")
+    def _unusable(self, why: str, *, cause: str | None = None) -> AuthServiceUnavailable:
+        """`cause` is given where `why` holds a label from the key set."""
+        return self._failed(
+            why if cause is None else cause, f"jwks at {self._uri} is unusable: {why}"
+        )
 
 
 def _loaded(loader: type[Algorithm], published: Mapping[str, Any]) -> Any | None:

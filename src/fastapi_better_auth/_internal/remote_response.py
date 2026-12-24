@@ -15,7 +15,8 @@ trustworthy document, never that it is *this* request's session.
 
 Every unreachable or unreadable outcome is an `AuthServiceUnavailable`. By default that is a 401
 on the wire, indistinguishable from every other refusal; a bridge built with
-`BetterAuth(unavailable_status=503)` answers it as a 503 instead.
+`BetterAuth(unavailable_status=503)` answers it as a 503 instead. Each is also said once in the log,
+through the caller's `UpstreamOutage`, except a `429`: that one has its line from the backoff latch.
 """
 
 from __future__ import annotations
@@ -25,7 +26,8 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from .errors import AuthServiceUnavailable, InvalidCredential, SessionRevoked
-from .reasons import safe_label
+from .reasons import safe_label, status_label
+from .remote_outage import UpstreamOutage
 from .stores.records import StoredSession
 from .stores.session_document import parse_session_document
 from .transport import TransportResponse
@@ -41,7 +43,12 @@ RATE_LIMITED = 429
 
 
 def session_document_from(
-    response: TransportResponse, *, uri: str, marker: str, signature_verified: bool
+    response: TransportResponse,
+    *,
+    uri: str,
+    marker: str,
+    signature_verified: bool,
+    outage: UpstreamOutage | None = None,
 ) -> StoredSession:
     """The `{session, user}` record this response carries, or the refusal it maps to.
 
@@ -53,6 +60,8 @@ def session_document_from(
             signature. It decides only the `200 + null` outcome: a verified null is a session
             that existed and is gone (`SessionRevoked`), an unverified one is a cookie whose
             existence was never established (`InvalidCredential`).
+        outage: Told of every answer this library cannot use, and of every one it can. `None`
+            logs nothing.
 
     Returns:
         The parsed record. The verifier still checks its token against the forwarded one, its
@@ -68,25 +77,35 @@ def session_document_from(
     try:
         status = response.status_code
         if status != 200:
-            raise _status_failure(response, uri)
+            raise _status_failure(response, uri, outage)
         media = _media_type(response)
         if media not in JSON_MEDIA_TYPES:
-            raise AuthServiceUnavailable(
-                reason=f"get-session at {uri} is served as {safe_label(media)}, not JSON"
+            raise _unusable(
+                outage,
+                "its answer is not served as JSON",
+                f"get-session at {uri} is served as {safe_label(media)}, not JSON",
             )
-        parsed = _decoded(response, uri)
+        parsed = _decoded(response, uri, outage)
         if parsed is None:
+            if outage is not None:
+                outage.completed()
             raise null_outcome(signature_verified, marker)
         if not isinstance(parsed, dict):
-            raise AuthServiceUnavailable(
-                reason=f"get-session at {uri} is unusable: it is not a JSON object"
+            raise _unusable(
+                outage,
+                "its answer is not a JSON object",
+                f"get-session at {uri} is unusable: it is not a JSON object",
             )
         document = cast("Mapping[str, Any]", parsed)
         record = parse_session_document(document, marker)
         if record is None:
-            raise AuthServiceUnavailable(
-                reason=f"get-session at {uri} answered a document this bridge cannot read [{marker}]"
+            raise _unusable(
+                outage,
+                "its answer is not a session this library can read",
+                f"get-session at {uri} answered a document this bridge cannot read [{marker}]",
             )
+        if outage is not None:
+            outage.completed()
         return record
     finally:
         # D-094: the answer names the session token, and every refusal above, or a warning a
@@ -132,22 +151,33 @@ def retry_after_seconds(headers: Mapping[str, str]) -> int:
     return DEFAULT_BACKOFF
 
 
-def _status_failure(response: TransportResponse, uri: str) -> AuthServiceUnavailable:
+def _unusable(outage: UpstreamOutage | None, cause: str, reason: str) -> AuthServiceUnavailable:
+    """The refusal for an answer this library cannot use, said in the log on the way.
+
+    `reason` can hold a label upstream chose, and `cause`, which the line prints, never does.
+    """
+    if outage is not None:
+        outage.failed(cause)
+    return AuthServiceUnavailable(reason=reason)
+
+
+def _status_failure(
+    response: TransportResponse, uri: str, outage: UpstreamOutage | None
+) -> AuthServiceUnavailable:
     status = response.status_code
     if status == RATE_LIMITED:
         backoff = retry_after_seconds(response.headers)
         return AuthServiceUnavailable(
             reason=f"get-session is rate-limited upstream (429); backing off {backoff}s"
         )
+    cause = f"it answered {status_label(status)}"
     if status in ROUTING_STATUSES:
-        return AuthServiceUnavailable(
-            reason=f"get-session answered {status} at {uri}; check base_path="
-        )
+        return _unusable(outage, cause, f"get-session answered {status} at {uri}; check base_path=")
     if 300 <= status < 400:
-        return AuthServiceUnavailable(
-            reason=f"get-session answered {status} from {uri}; redirects are never followed"
+        return _unusable(
+            outage, cause, f"get-session answered {status} from {uri}; redirects are never followed"
         )
-    return AuthServiceUnavailable(reason=f"get-session answered {status} from {uri}")
+    return _unusable(outage, cause, f"get-session answered {status} from {uri}")
 
 
 def _media_type(response: TransportResponse) -> str:
@@ -155,7 +185,7 @@ def _media_type(response: TransportResponse) -> str:
     return declared.split(";")[0].strip().lower()
 
 
-def _decoded(response: TransportResponse, uri: str) -> Any:
+def _decoded(response: TransportResponse, uri: str, outage: UpstreamOutage | None) -> Any:
     # Raised OUTSIDE the except so `__context__` does not chain the `JSONDecodeError`, whose
     # `.doc` is the raw body (the house pattern, D-181).
     parsed: Any = None
@@ -168,8 +198,10 @@ def _decoded(response: TransportResponse, uri: str) -> Any:
     finally:
         del response  # D-094: it names the session token, and the refusal below leaves here
     if unparseable:
-        raise AuthServiceUnavailable(
-            reason=f"get-session at {uri} is unusable: it is not JSON"
+        raise _unusable(
+            outage,
+            "its answer is not JSON",
+            f"get-session at {uri} is unusable: it is not JSON",
         ) from None
     return parsed
 

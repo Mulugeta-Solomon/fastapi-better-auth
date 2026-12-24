@@ -304,6 +304,7 @@ class _HttpxFamilyTransport:
     ) -> TransportResponse:
         timed_out = False
         failed = ""
+        client_error: type[BaseException] | None = None
         try:
             # Inside the outer `try` only: the cap's `ValueError` is the caller's mistake and
             # must reach it as itself, not as the `TransportFailure` the inner `except` makes.
@@ -335,6 +336,7 @@ class _HttpxFamilyTransport:
                 timed_out = True
             except Exception as exc:  # noqa: BLE001 - translated below so no request rides it out
                 failed = type(exc).__name__
+                client_error = type(exc)
         finally:
             # D-094: this frame is the one a locals-capturing reporter would blame us for. The
             # response keeps the request it answered, forwarded headers and all, and a
@@ -344,7 +346,7 @@ class _HttpxFamilyTransport:
             response = None
         if timed_out:
             raise TimeoutError(f"{method} {url} timed out after {self._timeout}s")
-        raise TransportFailure(reason=f"[{failed}] {url}")
+        raise TransportFailure(reason=f"[{failed}] {url}", client_error=client_error)
 
     async def get(
         self, url: str, *, headers: Mapping[str, str] | None = None, max_bytes: int

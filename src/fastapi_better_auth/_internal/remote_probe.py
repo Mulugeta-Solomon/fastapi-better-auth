@@ -49,6 +49,8 @@ the permissive posture's evidence whatever status sits beside it, so under `refu
 it takes precedence: a `503` that sets a cookie is the remembered `ConfigurationError`, not an
 outage. Every other status that is not `200` remains a contract failure. The transient line is logged at
 most once per `outage` latch the caller passes, naming the status and its class and never the body.
+A probe that got no answer at all is said by the caller's `UpstreamOutage` instead, and only where it
+refuses: the advisory rung's own failure refuses nobody.
 """
 
 from __future__ import annotations
@@ -62,6 +64,7 @@ from typing import Any, cast
 from .errors import AuthServiceUnavailable, BetterAuthError, ConfigurationError, SessionError
 from .once import Once
 from .reasons import safe_label
+from .remote_outage import UpstreamOutage
 from .remote_response import JSON_MEDIA_TYPES
 from .stores.session_document import parse_session_document
 from .transport import (
@@ -69,6 +72,7 @@ from .transport import (
     ResponseTooLarge,
     Transport,
     TransportResponse,
+    failure_name,
 )
 
 logger = logging.getLogger("fastapi_better_auth")
@@ -95,6 +99,7 @@ async def run_probe(
     max_bytes: int,
     refuse_unsigned_bearer: bool = False,
     outage: Once | None = None,
+    unreachable: UpstreamOutage | None = None,
 ) -> None:
     """Prove the deployment honours the 200-null contract, then check `requireSignature`.
 
@@ -108,6 +113,9 @@ async def run_probe(
         outage: The latch that decides whether a transient status is logged. The verifier passes
             one per instance, so an outage spanning many retry windows is one line; `None` (the
             raw one-shot `probe()`) logs nothing and leaves the raised error to its caller.
+        unreachable: Told why a probe that refuses got no answer. The verifier passes it when the
+            probe runs with a request, whose client learns nothing; `None` (`probe()` and
+            `prepare()`, which raise to the application) logs nothing.
 
     Raises:
         ConfigurationError: A contract failure - a redirect or a `4xx` other than `408`, `425`
@@ -118,7 +126,7 @@ async def run_probe(
             oversized or content-encoded answer, or a transient status (`408`, `425`, `429`, any
             `5xx`). Transient.
     """
-    response = await _probe_get(transport, uri, {"accept": ACCEPT_JSON}, max_bytes)
+    response = await _probe_get(transport, uri, {"accept": ACCEPT_JSON}, max_bytes, unreachable)
     try:
         _refuse_transient(response.status_code, uri, outage)
         _assert_null_contract(response, uri, transport)
@@ -127,7 +135,12 @@ async def run_probe(
         # and both refusals above, or the warning a broken log filter raises, leave through here.
         del response
     await _advise(
-        transport, uri=uri, max_bytes=max_bytes, refuse=refuse_unsigned_bearer, outage=outage
+        transport,
+        uri=uri,
+        max_bytes=max_bytes,
+        refuse=refuse_unsigned_bearer,
+        outage=outage,
+        unreachable=unreachable,
     )
 
 
@@ -196,7 +209,13 @@ def _assert_null_contract(response: TransportResponse, uri: str, transport: Tran
 
 
 async def _advise(
-    transport: Transport, *, uri: str, max_bytes: int, refuse: bool, outage: Once | None
+    transport: Transport,
+    *,
+    uri: str,
+    max_bytes: int,
+    refuse: bool,
+    outage: Once | None,
+    unreachable: UpstreamOutage | None,
 ) -> None:
     """The bearer posture rung: advisory by default, refusing under `refuse_unsigned_bearer`.
 
@@ -209,7 +228,9 @@ async def _advise(
     token = "".join(secrets.choice(TOKEN_ALPHABET) for _ in range(MANUFACTURED_TOKEN_LENGTH))
     headers = {"accept": ACCEPT_JSON, AUTHORIZATION: f"Bearer {token}"}
     try:
-        response = await _probe_get(transport, uri, headers, max_bytes)
+        response = await _probe_get(
+            transport, uri, headers, max_bytes, unreachable if refuse else None
+        )
     except (BetterAuthError, SessionError):
         if refuse:
             raise
@@ -254,7 +275,11 @@ def _unsigned_bearer_message(uri: str) -> str:
 
 
 async def _probe_get(
-    transport: Transport, uri: str, headers: dict[str, str], max_bytes: int
+    transport: Transport,
+    uri: str,
+    headers: dict[str, str],
+    max_bytes: int,
+    unreachable: UpstreamOutage | None,
 ) -> TransportResponse:
     """Fetch the probe, translating every reachability failure to `AuthServiceUnavailable`.
 
@@ -265,27 +290,41 @@ async def _probe_get(
     try:
         try:
             return await transport.get(uri, headers=headers, max_bytes=max_bytes)
+        except AuthServiceUnavailable as own:  # a custom transport's: its class, not its words
+            if unreachable is not None:
+                unreachable.failed(_could_not_reach(own))
+            raise
         except (BetterAuthError, SessionError):
             raise
         except TimeoutError:
+            cause = "the readiness probe timed out"
             failure = AuthServiceUnavailable(
                 reason=f"get-session readiness probe timed out [{uri}]"
             )
         except ResponseTooLarge:
+            cause = "the readiness probe's answer is over the byte cap"
             failure = AuthServiceUnavailable(
                 reason=f"get-session readiness probe answered a body over the {max_bytes}-byte cap"
             )
         except ContentEncodingRejected:
+            cause = "the readiness probe's answer has a content encoding"
             failure = AuthServiceUnavailable(
                 reason="get-session readiness probe answered a content encoding after identity"
             )
         except Exception as exc:  # noqa: BLE001 - a transport failure or a third-party error
+            cause = _could_not_reach(exc)
             failure = AuthServiceUnavailable(
-                reason=f"get-session readiness probe could not reach [{type(exc).__name__}] {uri}"
+                reason=f"get-session readiness probe could not reach [{failure_name(exc)}] {uri}"
             )
+        if unreachable is not None:
+            unreachable.failed(cause)  # outside the handler, where no client error is in flight
         raise failure from None
     finally:
         headers.clear()
+
+
+def _could_not_reach(error: Exception) -> str:
+    return f"the readiness probe could not reach it ({failure_name(error)})"
 
 
 def _status_message(status: int, uri: str) -> str:

@@ -9,11 +9,13 @@ the `reason` of the refusal beside it.
 
 from __future__ import annotations
 
+import contextlib
 import logging
-from collections.abc import Mapping
+from collections.abc import AsyncGenerator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+import anyio
 from starlette.requests import HTTPConnection
 
 from fastapi_better_auth import (
@@ -205,6 +207,37 @@ class Deployment:
             await self.ask()
         finally:
             self.upstream.answer = held
+
+
+QUEUE_REASON = "get-session outbound queue saturated after 0.1s"
+
+
+class Slow(Upstream):
+    """An auth server that has the request and does not answer it until `gate` opens."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.gate = anyio.Event()
+
+    async def get(
+        self, url: str, *, headers: Mapping[str, str] | None = None, max_bytes: int
+    ) -> TransportResponse:
+        answer = await super().get(url, headers=headers, max_bytes=max_bytes)
+        if self.calls:
+            await self.gate.wait()
+        return answer
+
+
+@contextlib.asynccontextmanager
+async def a_full_queue() -> AsyncGenerator[Deployment, None]:
+    """A deployment whose one outbound slot is taken, by a request that waits for upstream."""
+    upstream = Slow()
+    deployment = Deployment(upstream, concurrency=1, queue_timeout=0.1)
+    async with anyio.create_task_group() as group:
+        group.start_soon(deployment.ask)
+        await anyio.wait_all_tasks_blocked()
+        yield deployment
+        upstream.gate.set()
 
 
 def other_cookie(token: str) -> HTTPConnection:
