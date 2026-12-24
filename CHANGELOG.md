@@ -29,10 +29,27 @@ notes". The full release notes for each version are on the
   auth server's local time, so expiry and bans are wrong by the same amount. Once per store object,
   and a warning only: nobody is refused for it. See
   [Stored times](docs/stores.md#stored-times).
+- **`RemoteVerifier` logs a `WARNING` when it cannot use the auth server.** An auth server that
+  could not be reached, timed out, or answered an error or something that is no session refused every
+  request and left nothing in the log. So did a full outbound queue. The line names the address and
+  the cause, once per cause: it comes again only after a call has completed, and no more than once in
+  60 seconds. See
+  [When the auth server cannot be used](docs/mode-c-remote.md#when-the-auth-server-cannot-be-used).
+- **`JwtVerifier` logs a `WARNING` for every failed key-set fetch, also when no usable key set is
+  left.** Before, a first fetch that failed was silent, and in a long outage the line stopped once
+  the set on hand was older than `max_stale`, just when every token began to be refused. The line for
+  a set that is still served now ends with the cause, and a log filter or handler of yours that
+  raises on it no longer changes the answer. See
+  [Logging](docs/logging.md#what-is-logged).
 
 ### Changed
 
 - `VERIFIED_BETTER_AUTH` now ends with 1.7.32. The canary tests it as a pinned version.
+- **The `reason` of a failed fetch names the HTTP client's own error,** such as `[ConnectError]`,
+  where it said `[TransportFailure]` for every one of them. This is the `reason` of an
+  `AuthServiceUnavailable` from `RemoteVerifier` or `JwtVerifier` with `HttpxTransport` or
+  `Httpx2Transport`. If you search your logs for `[TransportFailure]`, search for the class names
+  instead. A timeout reads as before, and so does an error from a `Transport` of your own.
 
 ### Fixed
 

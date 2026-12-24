@@ -17,8 +17,8 @@ To log them, register an exception handler for `SessionError` and log `exc.reaso
 
 What it *does* log, all on the `fastapi_better_auth` logger, is the deployment telling on itself.
 At `WARNING`: a session-cache cookie it was not asked to read, a JWKS key it will not verify with or
-a refresh that failed while a usable key set was still on hand, a stored record or a database table
-it cannot use, a user model that declares a required field the upstream payload does not carry
+a key set it could not fetch, an auth server whose `get-session` it cannot use, a stored record or a
+database table it cannot use, a user model that declares a required field the upstream payload does not carry
 (once per process per model, naming the model and the missing wire keys), a `429` backoff latch
 opening (once per latch, never once per refused request), and the advisory `requireSignature`
 warning (once per process). Also at `WARNING`: a session-store lookup that could not complete — a
@@ -46,10 +46,23 @@ More lines at `WARNING`, and how often some of the lines named above are logged:
 - **Mode C readiness probe answered a temporary status** (`408`, `425`, `429` or any `5xx`). Once
   per `RemoteVerifier`, naming the status and its class and never the body. Every request is
   refused as `AuthServiceUnavailable` until a probe passes.
+- **Mode C `get-session` could not be used:** it could not be reached, timed out, answered a status
+  other than `200` and `429`, answered something that is no session, or no outbound slot came free
+  within `queue_timeout`. A readiness probe that runs with a request and gets no answer is logged
+  the same way. The line names the address and the cause, which is a phrase of this library's with
+  at most a status number or an error's class name in it. It comes once per cause for each
+  `RemoteVerifier`. The same cause is logged again only after a call has completed, and no more than
+  once in 60 seconds. A call completes when the auth server answers with a session, or with the
+  `null` that says there is none. Past eight distinct causes, one line says that further causes are
+  held back. A cancelled request logs nothing. `prepare()` and `probe()` raise these failures and do
+  not log them.
 - **Mode B key that will not load.** One line per skipped key each time the key set is fetched,
   naming its `kid`. The rest of the key set is still used. See [Mode B](mode-b-jwt.md#when-the-key-set-cannot-be-fetched).
-- **Mode B key-set refresh failed** while the set on hand was still within `max_stale`: one line
-  per failed refresh, which happens at most once per 10 seconds.
+- **Mode B key-set fetch failed.** One line per failed fetch, which happens at most once per 10
+  seconds, naming the address and the cause. While the set on hand is within `max_stale`, the line
+  says that it is still served. When there is no usable set, because the first fetch failed or the
+  set is older than `max_stale`, the line says that every token is refused until a fetch succeeds.
+  A cancelled fetch logs nothing.
 - **Mode A store lookups that passed `lookup_timeout`.** The kind is `LookupDeadlineExceeded`, with
   no SQLSTATE. It follows the once-per-kind rule above: one line, then nothing until a lookup
   completes. A lookup cancelled with its request logs nothing.

@@ -2,7 +2,8 @@
 
 After reading this page you can find the usual cause of a symptom and the page that fixes it.
 
-Refusals are not logged by default, and every `401` looks the same on the wire. If clients see a
+A refused credential is not logged by default, and every `401` looks the same on the wire. An auth
+server, a key set or a session store that cannot be used is logged; see [Logging](logging.md). If clients see a
 sign-in prompt while the auth service is down, see
 [the `503` opt-in](errors.md#answering-503-while-the-auth-service-is-down). To see why a request
 was refused, log `exc.reason` from an exception handler; see
@@ -60,10 +61,49 @@ stops startup but is not remembered: start again once the server answers. See
   the limit, and configure `secret=` so forged cookies are not forwarded. See
   [The shared rate-limit bucket](mode-c-remote.md#the-shared-rate-limit-bucket).
 
+## Mode C: a `WARNING` that `get-session` "could not be used"
+
+The auth server could not answer, or answered something that is no session, and the requests that
+met this were refused. The line names the cause:
+
+- "the fetch failed", or "the readiness probe could not reach it", with the class of the error.
+  `ConnectError`: no connection was made. Check that the auth server is running, `base_url`, DNS, the
+  firewall between the two and the server's TLS certificate. `ReadError` or `RemoteProtocolError`: the connection broke before a
+  whole answer arrived. Look at the auth server and at any proxy in front of it. With a `Transport`
+  of your own, it is the class of the error your transport raised.
+- "it timed out", or "the readiness probe timed out": the auth server is too slow or not reachable.
+  See the client's `timeout` in [HTTP clients](http-clients.md).
+- "it answered 404" or "405": `base_path` is probably wrong. "302" or another redirect: `base_url`
+  points at an address that redirects, and redirects are never followed. "401" or "403": something in
+  front of Better Auth asks for a sign-in of its own. "500" and above: the auth server failed, so look
+  at its own log.
+- "its answer is not served as JSON", "is not JSON", "is not a JSON object" or "is not a session this
+  library can read": something other than Better Auth answered, or its answer has another shape. For
+  the last one, a second `WARNING` ("stored session is unusable" or "stored user is unusable") says
+  what could not be read.
+- "its answer is over the byte cap": the session is larger than `max_bytes`.
+- "its answer has a content encoding": a proxy compresses the answer although the request asked for
+  none. Switch compression off for this route.
+- "no outbound slot came free within queue_timeout": more requests wait for the auth server than
+  `concurrency` lets through. The auth server is slow, or `concurrency` is too low for your traffic.
+
+The line is not repeated for each request, so do not count lines to measure an outage. See
+[Mode C](mode-c-remote.md#when-the-auth-server-cannot-be-used).
+
+## Mode B: every token is `401`, with a `WARNING` that no usable key set is on hand
+
+The key set could not be fetched, and there is none to fall back on. The line names the address and
+the cause, and comes with each failed fetch, at most every ten seconds. `ConnectError`: check
+`base_url` and that this service can reach the auth server. "it answered 404": the
+[JWT plugin](mode-b-jwt.md#quickstart) is not mounted, or `base_url` names another server.
+`TimeoutError`: the auth server is too slow or not reachable. Any other cause says what is wrong with
+the key set itself. Tokens verify as soon as one fetch succeeds.
+
 ## Mode B: every token is `401` after an auth-server outage
 
 The cached key set is older than `max_stale` (one day by default) and could not be refreshed. The
-reason names `max_stale`. Under
+`WARNING` changes from "serving the key set on hand" to "no usable key set is on hand", and the
+reason names `max_stale` or the failed fetch. Under
 [the `503` opt-in](errors.md#answering-503-while-the-auth-service-is-down) the same tokens get
 `503` instead. Tokens verify again as soon as one refresh succeeds. If your outages last longer,
 pass a longer `max_stale`. See

@@ -136,7 +136,8 @@ The probe sorts its failures into two kinds:
   or a `408`, `425`, `429` or any `5xx` status. These say the server could not answer *now*, for
   example while it restarts. At startup, `prepare()` raises `ConfigurationError` so the
   application does not take traffic, but nothing is remembered. One `WARNING` names a temporary
-  status, once per verifier.
+  status, once per verifier. The other temporary failures are not logged at startup: the error names
+  them.
 
 What the probe does **not** prove: that a real cookie will verify, that your secret matches, that
 the server will still be up on the next request. It proves the URI and the contract, once.
@@ -147,7 +148,8 @@ contract failure there is remembered permanently, and every later request raises
 (`AuthServiceUnavailable`, or a `503` under
 [the `503` opt-in](errors.md#answering-503-while-the-auth-service-is-down)) and the probe is
 retried at most once every ten seconds, so an auth service that comes up a moment after yours, or
-answers `503` while it restarts, recovers on its own.
+answers `503` while it restarts, recovers on its own. A `WARNING` says why the probe failed; see
+[When the auth server cannot be used](#when-the-auth-server-cannot-be-used).
 
 **What one request costs.** The order below is the design, and everything above the fetch makes zero
 outbound calls by construction:
@@ -175,6 +177,24 @@ outbound calls by construction:
 Then the answer is checked rather than trusted: the returned `session.token` must match the token
 that was forwarded, expiry is enforced here, and bans are enforced here. Anything else — a non-200,
 a timeout, a body that is not a usable session document — is a refusal, never a pass.
+
+## When the auth server cannot be used
+
+A request that meets an auth server that is down is refused as `AuthServiceUnavailable`, the uniform
+`401` (or the `503` under
+[the `503` opt-in](errors.md#answering-503-while-the-auth-service-is-down)). The client is not told
+why, so the log is. One `WARNING` names the address and the cause:
+
+```text
+get-session at https://auth.example.com/api/auth/get-session?… could not be used: the fetch failed (ConnectError). …
+```
+
+It comes once per cause, not once per request. The same cause is logged again only after a call has
+completed, and no more than once in 60 seconds. So an outage that never ends is one line, and a
+client that sends a cookie your auth server answers with a `500` cannot fill your log. A `429` has a
+line of its own instead; see [The shared rate-limit bucket](#the-shared-rate-limit-bucket).
+[Troubleshooting](troubleshooting.md#mode-c-a-warning-that-get-session-could-not-be-used) lists the
+causes and what to do about each.
 
 ## The shared rate-limit bucket
 
