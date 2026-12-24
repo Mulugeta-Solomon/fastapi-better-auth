@@ -7,8 +7,8 @@ the session cookie it changes nothing, and on its own it is a request without a 
 
 Every row runs in both cookie modes. The answers are read off a FastAPI app over HTTP, on
 `/optional` too, because on `/required` a missing and a refused cookie look the same by design.
-Every numbered cookie here holds a genuine, correctly signed session, so none is ignored for its
-value.
+The numbered cookies here hold a genuine, correctly signed value, whole or in halves, so none is
+ignored for what it holds.
 """
 
 from __future__ import annotations
