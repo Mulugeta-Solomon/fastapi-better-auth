@@ -10,6 +10,10 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.10.0] - 2026-12-24
+
 ### Upgrade notes
 
 - **The session cookie is read under its one name.** `CookieVerifier` and `RemoteVerifier` also
@@ -852,7 +856,8 @@ it.
 
 Name reservation on PyPI. Not usable.
 
-[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.9.5...main
+[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.10.0...main
+[0.10.0]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.10.0
 [0.9.5]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.5
 [0.9.4]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.4
 [0.9.3]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.3
