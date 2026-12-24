@@ -22,6 +22,10 @@ notes". The full release notes for each version are on the
   session cookie: `401` where a session is required, anonymous where it is optional, and
   `RemoteVerifier` sends nothing to the auth server.
 
+### Changed
+
+- `VERIFIED_BETTER_AUTH` now ends with 1.7.32. The canary tests it as a pinned version.
+
 ## [0.9.5] - 2026-12-24
 
 ### Security
