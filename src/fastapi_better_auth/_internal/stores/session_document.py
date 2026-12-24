@@ -89,9 +89,10 @@ def parse_session_document(document: Mapping[str, Any], subject: str) -> StoredS
     finally:
         # A warning a broken log filter raised propagates through here (`unusable`): the
         # document and the session in it carry the token, and a store key `subject` is built
-        # from it. The user half, raw and promoted, is the user's personal data.
+        # from it. The user half, raw and promoted, and the ids are the user's personal data.
         document = payload = {}
         session = stored_token = stored_user = user = recorded = None
+        user_id = expires_at = None
         subject = ""
         failure = None
 
@@ -140,9 +141,10 @@ def parse_stored_user(payload: Mapping[str, Any], subject: str) -> StoredUser | 
         BaseException.__dict__["__suppress_context__"].__set__(failure, False)
         raise failure
     finally:
-        # As `parse_session_document`; `payload` is the user's own data. Rebound, never cleared:
-        # the record built from it keeps its own copy.
+        # As `parse_session_document`; `payload` and the id are the user's personal data.
+        # Rebound, never cleared: the record built from it keeps its own copy.
         subject = ""
         payload = {}
+        identifier = banned = ban_expires = None
         recorded = None
         failure = None

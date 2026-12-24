@@ -641,6 +641,7 @@ def user_from(
         subject = ""
         payload = {}
         identifier = None
+        raw_banned = banned = None
         recorded = None
         failure = None
 
