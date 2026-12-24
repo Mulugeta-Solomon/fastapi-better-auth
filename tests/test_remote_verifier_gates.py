@@ -154,6 +154,23 @@ class TestZeroOutboundGates:
         assert transport.calls == 2, "the latch cleared by time and the next request went out"
 
     @pytest.mark.anyio
+    async def test_a_remembered_null_is_the_reason_given_while_the_latch_holds(self) -> None:
+        """The cache is asked first: what is known of this cookie comes before what is known of
+        upstream."""
+        transport = RecordingTransport(Reply(b"null"), Reply(b"", status=429))
+        v = verifier(transport)
+
+        with pytest.raises(InvalidCredential) as first:
+            await run(v, garbage())
+        with pytest.raises(AuthServiceUnavailable):
+            await run(v, with_cookie())
+        with pytest.raises(InvalidCredential) as again:
+            await run(v, garbage())
+
+        assert again.value.reason == first.value.reason
+        assert transport.calls == 2
+
+    @pytest.mark.anyio
     async def test_a_cold_csrf_failure_reaches_neither_probe_keyring_nor_cache(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

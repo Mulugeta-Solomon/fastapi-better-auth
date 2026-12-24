@@ -15,15 +15,17 @@ are read through `BaseException` (`slots_of`), never through the instance.
 
 "Nothing is built" is measured with `tracemalloc`: from the moment the peak is reset to the moment
 it is read, the only code that runs is the call, so any allocation it makes, freed or kept, raises
-the peak. With `drained` the free lists the interpreter hands small tuples from are emptied first,
-so a call that needs a tuple has to build one. The instrument is proved first, on a twin that
-builds one tuple and on a call that needs one. A `MemoryError` itself builds nothing; an instance
-of any other class costs one base-setter call at a time.
+the peak. `tracemalloc` counts every thread, so each reading is taken with the interpreter held
+(`tests/held_interpreter.py`). With `drained` the free lists the interpreter hands small tuples
+from are emptied first, so a call that needs a tuple has to build one. The instrument is proved
+first, on a twin that builds one tuple and on a call that needs one. A `MemoryError` itself builds
+nothing; an instance of any other class costs one base-setter call at a time.
 """
 
 from __future__ import annotations
 
 import ast
+import contextlib
 import gc
 import inspect
 import math
@@ -41,6 +43,8 @@ from exceptiongroup import ExceptionGroup
 import fastapi_better_auth._internal.frameless as helper_module
 from fastapi_better_auth._internal.containment import GROUP_TYPES
 from fastapi_better_auth._internal.frameless import frameless
+from tests import held_interpreter
+from tests.held_interpreter import Neighbour, allocating_beside, interpreter_held
 from tests.memory_sites import (
     DROPPING_KINDS,
     REFUSING_KINDS,
@@ -561,18 +565,19 @@ def peak_while(
         return _drained_peak(call, argument) - _drained_peak(_does_nothing, argument)
     tracing = tracemalloc.is_tracing()
     tracer = sys.gettrace()
-    if not tracing:
-        tracemalloc.start()
-    try:
-        call(argument)
-        sys.settrace(None)  # a coverage tracer records each line run, and that is not the call's
-        tracemalloc.reset_peak()
-        call(argument)
-        current, peak = tracemalloc.get_traced_memory()
-    finally:
-        sys.settrace(tracer)
+    with interpreter_held():
         if not tracing:
-            tracemalloc.stop()
+            tracemalloc.start()
+        try:
+            call(argument)
+            sys.settrace(None)  # a coverage tracer records each line run: not the call's
+            tracemalloc.reset_peak()
+            call(argument)
+            current, peak = tracemalloc.get_traced_memory()
+        finally:
+            sys.settrace(tracer)
+            if not tracing:
+                tracemalloc.stop()
     return peak - current
 
 
@@ -583,28 +588,26 @@ def _does_nothing(error: BaseException) -> None:
 def _drained_peak(call: Callable[[BaseException], object], argument: BaseException) -> int:
     """The peak above the level at the start while `call(argument)` ran, free lists drained.
 
-    The garbage collector is off from before the drain until after the reading.
+    The interpreter is held, and the garbage collector off, from before the drain until after the
+    reading: another thread could also hand a tuple back to a drained free list.
     """
     tracing = tracemalloc.is_tracing()
     tracer = sys.gettrace()
-    collecting = gc.isenabled()
-    gc.disable()
-    if not tracing:
-        tracemalloc.start()
-    try:
-        call(argument)
-        sys.settrace(None)
-        kept = [[tuple([i] * size) for i in range(6000)] for size in (1, 2, 3, 4)]
-        before = tracemalloc.get_traced_memory()  # kept alive: freed, it would feed the call
-        tracemalloc.reset_peak()
-        call(argument)
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        sys.settrace(tracer)
+    with interpreter_held():
         if not tracing:
-            tracemalloc.stop()
-        if collecting:
-            gc.enable()
+            tracemalloc.start()
+        try:
+            call(argument)
+            sys.settrace(None)
+            kept = [[tuple([i] * size) for i in range(6000)] for size in (1, 2, 3, 4)]
+            before = tracemalloc.get_traced_memory()  # kept alive: freed, it would feed the call
+            tracemalloc.reset_peak()
+            call(argument)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            sys.settrace(tracer)
+            if not tracing:
+                tracemalloc.stop()
     del kept
     return peak - before[0]
 
@@ -898,16 +901,17 @@ def kept_by(call: Callable[[BaseException], object], argument: BaseException) ->
     file = inspect.getsourcefile(call)
     assert file is not None
     tracer = sys.gettrace()
-    tracemalloc.start()
-    try:
-        call(argument)
-        sys.settrace(None)
-        call(argument)
-        sys.settrace(tracer)
-        snapshot = tracemalloc.take_snapshot()
-    finally:
-        sys.settrace(tracer)
-        tracemalloc.stop()
+    with interpreter_held():
+        tracemalloc.start()
+        try:
+            call(argument)
+            sys.settrace(None)
+            call(argument)
+            sys.settrace(tracer)
+            snapshot = tracemalloc.take_snapshot()
+        finally:
+            sys.settrace(tracer)
+            tracemalloc.stop()
     traces = snapshot.filter_traces([tracemalloc.Filter(True, file)]).traces
     return len(traces)
 
@@ -922,6 +926,145 @@ def test_the_second_instrument_sees_a_kept_allocation() -> None:
 @pytest.mark.parametrize("shape", list(ALL_SHAPES))
 def test_frameless_keeps_nothing(shape: str) -> None:
     assert kept_by(frameless, ALL_SHAPES[shape]()) == 0
+
+
+# ---------------------------------------------------------------- beside another thread
+
+BLOCK = 1 << 20
+"""What the neighbour allocates: far more than any call here builds."""
+
+
+def holds_a_block() -> None:
+    KEPT.append(bytearray(BLOCK))
+
+
+def drops_a_block() -> None:
+    bytearray(BLOCK)
+
+
+def builds_and_drops_a_page(error: BaseException) -> None:
+    """A call the undrained instrument reads in thousands of bytes, past any small change."""
+    del error
+    bytearray(4096)
+
+
+def meeting(
+    neighbour: Neighbour, first: Callable[[BaseException], object] = _does_nothing
+) -> Callable[[BaseException], None]:
+    """A call that runs `first` and then keeps the interpreter until `neighbour` has acted or a
+    while has passed. Each instrument runs its call twice; only the second, measured, run cues."""
+    turns = iter((False, True))
+
+    def call(error: BaseException) -> None:
+        first(error)
+        neighbour.meet(cue=next(turns))
+
+    return call
+
+
+def alone_and_beside(
+    read: Callable[[Neighbour], int], act: Callable[[], object]
+) -> tuple[int, int]:
+    """`read`'s answer with no other thread running, and beside a neighbour that runs `act`."""
+    try:
+        read(Neighbour(act))  # what a first run builds once is not the reading
+        alone = read(Neighbour(act))
+        with allocating_beside(act) as neighbour:
+            beside = read(neighbour)
+            neighbour.wait_until_it_acted()
+    finally:
+        KEPT.clear()
+    return alone, beside
+
+
+@pytest.mark.parametrize(
+    "slowed", ["the measured call", "the call that does nothing"], ids=["too much", "too little"]
+)
+def test_the_drained_instrument_reads_the_same_beside_an_allocating_thread(
+    slowed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The drained reading is a difference of two: the thread's block in the first reads too
+    much, and in the second too little, below zero."""
+
+    def read(neighbour: Neighbour) -> int:
+        call = sets_the_cause_through_the_base_class
+        if slowed == "the measured call":
+            call = meeting(neighbour, call)
+        else:
+            monkeypatch.setattr(sys.modules[__name__], "_does_nothing", meeting(neighbour))
+        return peak_while(call, raised(MemoryError()), drained=True)
+
+    alone, beside = alone_and_beside(read, holds_a_block)
+
+    assert beside == alone
+
+
+@pytest.mark.parametrize("act", [drops_a_block, holds_a_block], ids=["too much", "too little"])
+def test_the_undrained_instrument_reads_the_same_beside_an_allocating_thread(
+    act: Callable[[], None],
+) -> None:
+    """A block the thread drops raises the peak; one it keeps raises the level the peak is
+    measured from, and hides what the call built and freed."""
+
+    def read(neighbour: Neighbour) -> int:
+        return peak_while(meeting(neighbour, builds_and_drops_a_page), raised(MemoryError()))
+
+    alone, beside = alone_and_beside(read, act)
+
+    assert alone >= 4096
+    assert beside == alone
+
+
+def test_the_second_instrument_reads_the_same_beside_an_allocating_thread() -> None:
+    """It counts by the file of the call, so this is a thread that runs a line of that file."""
+
+    def read(neighbour: Neighbour) -> int:
+        return kept_by(meeting(neighbour), tree(1))
+
+    alone, beside = alone_and_beside(read, holds_a_block)
+
+    assert beside == alone
+
+
+@pytest.mark.parametrize("leaves", ["returns", "raises"])
+@pytest.mark.parametrize("seconds", [0.005, 0.1, 0.000057])
+def test_the_hold_puts_the_interval_and_the_collector_back(seconds: float, leaves: str) -> None:
+    """To the microsecond: CPython truncates, so the number read and set again can lose one."""
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(seconds)
+    before = sys.getswitchinterval()
+    try:
+        with contextlib.suppress(Interrupted), interpreter_held():
+            assert not gc.isenabled()
+            if leaves == "raises":
+                raise Interrupted("out of the block")
+
+        assert (sys.getswitchinterval(), gc.isenabled()) == (before, True)
+    finally:
+        sys.setswitchinterval(interval)
+
+
+def test_the_hold_leaves_a_collector_that_was_off_as_it_was() -> None:
+    gc.disable()
+    try:
+        with interpreter_held():
+            pass
+
+        assert not gc.isenabled()
+    finally:
+        gc.enable()
+
+
+def test_the_longest_reading_ends_before_a_waiting_thread_asks() -> None:
+    """At or past the interval, a reading with a neighbour in it would pass the clock."""
+    assert held_interpreter.LONGEST_READING_SECONDS < held_interpreter.HELD_SECONDS
+
+
+def test_the_hold_fails_a_reading_that_outlasts_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(held_interpreter, "LONGEST_READING_SECONDS", 0.0)
+
+    with pytest.raises(AssertionError, match="proves nothing"), interpreter_held():
+        pass
 
 
 # ---------------------------------------------------------------- the first call

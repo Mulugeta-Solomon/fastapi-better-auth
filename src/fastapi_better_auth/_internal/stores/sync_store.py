@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from functools import partial
+from functools import cached_property, partial
 from typing import TYPE_CHECKING, Any
 
 import anyio
@@ -101,7 +101,8 @@ class SyncStoreAdapter(CoreStore):
             only, as for `SqlAlchemySessionStore`: a transaction-local `statement_timeout`,
             rounded up to whole milliseconds, set before any read in every transaction the adapter
             opens - each lookup and the schema read, where a probe is set just before it. Keep it
-            below `CookieVerifier`'s `lookup_timeout`.
+            below `CookieVerifier`'s `lookup_timeout`: a verifier built with a bound that is not
+            logs a `WARNING`.
 
     Raises:
         ConfigurationError: If `sqlalchemy` is not installed, if `engine` is an `AsyncEngine` or
@@ -142,6 +143,12 @@ class SyncStoreAdapter(CoreStore):
             self._engine, _validated_concurrency(max_concurrency)
         )
         self._limiter: anyio.CapacityLimiter | None = None
+
+    @cached_property
+    def engine(self) -> Engine:
+        """The engine this adapter was given, the same object. Assigning to it changes nothing in
+        the adapter."""
+        return self._engine
 
     async def _columns(self) -> Discovered:
         return await run_in_worker(self._get_limiter(), self._inspected)

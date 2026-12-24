@@ -10,8 +10,8 @@ The pipeline order is the design, and every step through the fetch is pinned:
 
     isinstance -> resolve named cookie -> rung 1 (structural) -> CSRF -> rung 2 (keyring, only
     when a secret is configured) -> negative cache -> 429 latch -> _ready() (probe) -> limiter
-    acquire (bounded) -> GET get-session -> outcome (Q3) -> token compare -> expiry -> ban ->
-    parse_user
+    acquire (bounded) -> negative cache and 429 latch, again -> GET get-session -> outcome (Q3) ->
+    token compare -> expiry -> ban -> parse_user
 
 CSRF runs before the fetch and before rung 2 so a cross-site attacker cannot tell a 403 from a 401
 and use the difference as an oracle. Rung 1 runs before CSRF only because a `SignedDoubleSubmit`
@@ -19,17 +19,20 @@ policy binds the CSRF token to the session token, which rung 1 is what extracts.
 the 429 latch makes ZERO outbound calls by construction, so a cache hit, a latched instance, and
 every pre-fetch refusal are all answered without touching the network.
 
-The four gates before the fetch each buy one property. The **negative cache** collapses a
-forged-cookie flood to one upstream call per window. The **429 latch** stops hammering a bucket
-upstream said we exhausted. **`_ready()`** runs the boot probe once and fails closed until it passes
-- it sits after CSRF and every zero-outbound gate because the probe is itself outbound. The
-**limiter** bounds how much of this process one stalled auth service can occupy. The outbound
-request is built once at construction and never from anything on an incoming request (D-010): the
-URI is `self._uri`, and the headers are a closed set of exactly `cookie` and `accept` - never the
-inbound `Authorization`, `Host`, `Origin`, `X-Forwarded-*` or any other header. The header dict
-holds a live credential and is scrubbed in `finally` (D-094), and every transport failure is raised
-OUTSIDE the `except` with `from None`, because the underlying exception's `.request` carries the
-forwarded cookie.
+The four gates before the fetch each buy one property. The **negative cache** refuses a cookie
+upstream has just called dead without asking again. The **429 latch** stops hammering a bucket
+upstream said we exhausted. Both are asked before the wait for a slot and again after it, so what
+was learned meanwhile counts: of the requests that arrive together with one dead cookie, only those
+in a slot before the first null is in make a call. **`_ready()`** runs the boot probe once and fails
+closed until it passes - it sits after CSRF and every zero-outbound gate because the probe is itself
+outbound. The **limiter** bounds how much of this process one stalled auth service can occupy.
+
+The outbound request is built once at construction and never from anything on an incoming request
+(D-010): the URI is `self._uri`, and the headers are a closed set of exactly `cookie` and `accept` -
+never the inbound `Authorization`, `Host`, `Origin`, `X-Forwarded-*` or any other header. The
+header dict holds a live credential and is scrubbed in `finally` (D-094), and every transport failure
+is raised OUTSIDE the `except` with `from None`, because the underlying exception's `.request`
+carries the forwarded cookie.
 
 Internal module, public class: `RemoteVerifier` is exported from the package root (WP15), and
 `prepare()` makes it a `PreparedVerifier` an operator wires into startup.
@@ -203,9 +206,10 @@ class RemoteVerifier:
         queue_timeout: Seconds to wait for an outbound slot before refusing, 2.0 by default. Covers
             the acquire only; the whole exchange is bounded by `queue_timeout` plus the transport's
             own deadline.
-        negative_ttl: Seconds a `200 + null` verdict is remembered so a forged-cookie flood costs
-            one upstream call per window, 30.0 by default. `0.0` disables the cache - safe, never a
-            bypass.
+        negative_ttl: Seconds a `200 + null` verdict is remembered so that repeating a forged
+            cookie does not cost an upstream call per request, 30.0 by default. Of copies that
+            reach one worker process together, only those in a slot before the first null is in
+            make a call. `0.0` disables the cache - safe, never a bypass.
         max_remembered: The most forged-cookie verdicts held at once, 1024 by default.
         max_bytes: The largest get-session body this verifier will read, 64 KiB by default.
         refuse_unsigned_bearer: Whether the boot probe's bearer rung *refuses* a Better Auth server
@@ -507,7 +511,7 @@ class RemoteVerifier:
         """
         starved: MemoryError | None = None
         outbound: dict[str, str] | None = None
-        material = name = token = ""
+        material = name = token = decoded = ""
         try:
             try:
                 if not isinstance(credential, RemoteCredential):
@@ -515,22 +519,16 @@ class RemoteVerifier:
                         reason="remote credential snapshot is not this verifier's"
                     )
                 name, material = resolve_named_cookie(credential.pairs, self._base)
-                token = _rung_one(material)
+                token, decoded = _rung_one(material)
                 marker = fingerprint(token)
                 origin = enforce_policy(self._csrf, credential.facts, token)
                 verified = self._rung_two(material, marker)
-                if self._cache.holds(material):
-                    raise null_outcome(verified, marker)
-                if self._backoff.latched():
-                    raise AuthServiceUnavailable(
-                        reason="get-session is backing off after a recent rate-limit (429)"
-                        f" [{marker}]"
-                    )
+                self._refuse_if_known(decoded, marker, verified)
                 await self._ready()
                 outbound = self._outbound(name, material)
-                response = await self._fetched(outbound, marker)
+                response = await self._fetched(outbound, decoded, marker, verified)
                 self._backoff.observe(response)
-                record = self._document(response, material, marker, verified)
+                record = self._document(response, decoded, marker, verified)
                 return self._session(record, token, marker, user_model, (name, material), origin)
             except MemoryError as exc:
                 starved = exc
@@ -541,7 +539,7 @@ class RemoteVerifier:
             # every verify() exit - success, the D-094/180/210 refusals, and the WP15 cache/latch/
             # limiter/ready gates - routes through this finally, so all are cleared here (D-210).
             credential = None
-            material = name = token = ""
+            material = name = token = decoded = ""
             record = response = starved = None
             if outbound is not None:
                 outbound.clear()
@@ -563,6 +561,25 @@ class RemoteVerifier:
             material = ""
             parsed = None
         return True
+
+    def _refuse_if_known(self, decoded: str, marker: str, verified: bool) -> None:
+        """The two questions that need no call: is this value remembered as dead, is upstream
+        backing us off. Asked before the wait for a slot and again once it is over.
+
+        Raises:
+            InvalidCredential: A remembered null, and no secret is configured.
+            SessionRevoked: A remembered null for a signature the keyring verified.
+            AuthServiceUnavailable: The latch of an earlier 429 still holds.
+        """
+        try:
+            if self._cache.holds(decoded):
+                raise null_outcome(verified, marker)
+            if self._backoff.latched():
+                raise AuthServiceUnavailable(
+                    reason=f"get-session is backing off after a recent rate-limit (429) [{marker}]"
+                )
+        finally:
+            decoded = ""
 
     def _outbound(self, name: str, value: str) -> dict[str, str]:
         """The closed outbound header set: the cookie under the name the browser sent, and accept."""
@@ -635,20 +652,27 @@ class RemoteVerifier:
             self._limiter_instance = limiter
         return limiter
 
-    async def _fetched(self, outbound: dict[str, str], marker: str) -> TransportResponse:
-        """Acquire an outbound slot (bounded by `queue_timeout`), then fetch get-session.
+    async def _fetched(
+        self, outbound: dict[str, str], decoded: str, marker: str, verified: bool
+    ) -> TransportResponse:
+        """Acquire an outbound slot (bounded by `queue_timeout`), then fetch get-session, unless
+        what another request learned during the wait already answers this one.
 
-        The slot is held for the whole exchange and released on every path; the header dict is
-        scrubbed in `finally` whether the acquire, the fetch or the read raised (D-094).
+        The slot is held for the whole exchange and released on every path; the header dict and
+        the decoded value are dropped in `finally` whether the acquire, the refusal, the fetch or
+        the read raised (D-094). `verify` awaits nothing between the release and remembering the
+        answer, so the next request to get the slot sees it.
         """
         try:
             limiter = self._limiter()
             await self._acquire(limiter)
             try:
+                self._refuse_if_known(decoded, marker, verified)
                 return await self._get(outbound)
             finally:
                 limiter.release()
         finally:
+            decoded = ""
             outbound.clear()
 
     async def _acquire(self, limiter: anyio.CapacityLimiter) -> None:
@@ -692,24 +716,25 @@ class RemoteVerifier:
         raise failure from None
 
     def _document(
-        self, response: TransportResponse, material: str, marker: str, verified: bool
+        self, response: TransportResponse, decoded: str, marker: str, verified: bool
     ) -> StoredSession:
         """Map the response to a record, caching the one cacheable outcome on the way through.
 
         Only a `200 + null` is remembered, and only when that is what this response actually is -
         `is_cacheable_null` re-confirms it, so a token mismatch or an unreadable document (also an
-        `InvalidCredential`/`SessionRevoked` family, but not 200-null) is never cached. `material`
-        and `response` are dropped in `finally`: this frame holds the cookie and upstream's answer,
-        which names the session token, and every refusal of that answer unwinds through it.
+        `InvalidCredential`/`SessionRevoked` family, but not 200-null) is never cached. `decoded`
+        and `response` are dropped in `finally`: this frame holds the decoded cookie and
+        upstream's answer, which names the session token, and every refusal of that answer unwinds
+        through it.
         """
         try:
             if is_cacheable_null(response):
-                self._cache.remember(material)
+                self._cache.remember(decoded)
             return session_document_from(
                 response, uri=self._uri, marker=marker, signature_verified=verified
             )
         finally:
-            material = ""
+            decoded = ""
             del response
 
     def _session(
@@ -739,14 +764,15 @@ class RemoteVerifier:
             del record, stored
 
 
-def _rung_one(material: str) -> str:
+def _rung_one(material: str) -> tuple[str, str]:
     """The always-on structural rung: the loosest rule that still filters garbage, zero outbound.
 
-    Byte cap (cookie mode's `MAX_COOKIE_BYTES`), RFC 6265 cookie-octets, strict `unquote`, a
-    last-dot split into a non-empty token and a non-empty signature, and a token byte cap. The
-    32-alnum token rule is deliberately dropped: `advanced.database` makes token shape
-    operator-defined. One frame holds every credential local, scrubbed in `finally`; the returned
-    token is the caller's to scrub.
+    Byte cap (cookie mode's `MAX_COOKIE_BYTES`), RFC 6265 cookie-octets, one strict
+    percent-decoding (none if an escape is badly formed), a last-dot split into a non-empty token
+    and a non-empty signature, and a token byte cap. The 32-alnum token rule is deliberately
+    dropped: `advanced.database` makes token shape operator-defined. One frame holds every
+    credential local, scrubbed in `finally`. Returns the token and the decoded value it was split
+    from, both the caller's to scrub.
 
     The octet rule reads `material` as it arrived - still percent-encoded, which is exactly the
     form forwarded upstream - so it is a rule about what may enter the outbound `cookie:` header,
@@ -783,7 +809,7 @@ def _rung_one(material: str) -> str:
         length = len(token)
         if length > MAX_TOKEN_BYTES:
             raise InvalidCredential(reason=f"token is {length} bytes, over the cap [{marker}]")
-        result = token
+        result = (token, decoded)
     finally:
         material = decoded = token = signature = ""
     return result

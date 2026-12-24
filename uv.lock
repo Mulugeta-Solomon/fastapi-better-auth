@@ -687,7 +687,7 @@ wheels = [
 
 [[package]]
 name = "fastapi-better-auth-bridge"
-version = "0.9.3"
+version = "0.9.5"
 source = { editable = "." }
 dependencies = [
     { name = "anyio" },
@@ -744,7 +744,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anyio", specifier = ">=4.5" },
+    { name = "anyio", specifier = ">=4.15" },
     { name = "exceptiongroup", marker = "python_full_version < '3.11'", specifier = ">=1.2" },
     { name = "fastapi", specifier = ">=0.133" },
     { name = "httpx", marker = "extra == 'httpx'", specifier = ">=0.27" },
@@ -774,7 +774,7 @@ dev = [
     { name = "redis", specifier = ">=5.0.1" },
     { name = "ruff", specifier = ">=0.6" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.38" },
-    { name = "trio", specifier = ">=0.27" },
+    { name = "trio", specifier = ">=0.32" },
     { name = "typing-extensions", specifier = ">=4.12" },
 ]
 

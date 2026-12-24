@@ -50,6 +50,8 @@ class AuthServiceUnavailable503(AuthServiceUnavailable):
     a subclass still cannot answer 503 by a constant. The 503 lives on the instance, and every
     attribute a reader can take tells it: `status_code`, `detail`, `headers`, and the three
     `response_*` reads a house envelope uses. `repr` and pickling keep `retry_after`.
+
+    At run time it carries the public class's name and module (see below the class).
     """
 
     retry_after: int
@@ -76,6 +78,13 @@ class AuthServiceUnavailable503(AuthServiceUnavailable):
         self,
     ) -> tuple[Callable[..., AuthServiceUnavailable503], tuple[str, int]]:
         return (_rebuild_503, (self.reason, self.retry_after))
+
+
+# A log line, a traceback and a saved search must read the same with and without the opt-in.
+# So pickle cannot find this class by name: `__reduce__` is what carries an instance across.
+AuthServiceUnavailable503.__name__ = AuthServiceUnavailable.__name__
+AuthServiceUnavailable503.__qualname__ = AuthServiceUnavailable.__qualname__
+AuthServiceUnavailable503.__module__ = AuthServiceUnavailable.__module__
 
 
 def _rebuild_503(reason: str, retry_after: int) -> AuthServiceUnavailable503:

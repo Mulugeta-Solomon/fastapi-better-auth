@@ -30,6 +30,7 @@ from fastapi_better_auth import (
     SessionExpired,
     SessionRevoked,
 )
+from fastapi_better_auth._internal import errors
 
 REASON = "signature mismatch kid=iRAEH8dY tok_fp=9f3ab21c"
 SHIPPED_NAMES = frozenset(
@@ -60,7 +61,9 @@ def shipped_session_errors() -> tuple[type[SessionError], ...]:
             if subclass not in seen:
                 seen.append(subclass)
                 stack.append(subclass)
-    return tuple(cls for cls in seen if cls.__module__ == SessionError.__module__)
+    # By what the module binds, not by `__module__`: the private 503 form carries the public
+    # class's name and module, and is not a class of its own in the taxonomy.
+    return tuple(cls for cls in seen if vars(errors).get(cls.__name__) is cls)
 
 
 def every_request_time_error() -> tuple[type[SessionError], ...]:
