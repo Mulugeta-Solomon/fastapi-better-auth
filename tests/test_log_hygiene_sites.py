@@ -1,7 +1,7 @@
 """Every log line this library emits, driven, and the record it produced read for a credential.
 
 One scenario per `COVERED_BY` entry: the contained-verifier traceback, the two JWKS warnings, the
-four store-side lines, the cookie verifier's session-data and statement-bound warnings, the 429
+five store-side lines, the cookie verifier's session-data and statement-bound warnings, the 429
 latch, the advisory bearer probe and the probe's transient-status line. Each asserts that its own template fired - so the manifest is a record of what ran,
 not a declaration - and then that nothing a client chose, and no credential, reached the line.
 `test_the_manifest_names_tests_that_exist` pins that every name in the manifest resolves to a
@@ -18,6 +18,7 @@ import pathlib
 import sys
 import time
 from collections.abc import Iterator, Mapping
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import anyio
@@ -75,6 +76,10 @@ from tests.log_hygiene import (
     rendered,
 )
 from tests.stores import (
+    SESSION_ID,
+    SESSION_ROW,
+    TOKEN,
+    USER_ID,
     DeniedError,
     DriverFault,
     RecordingRedis,
@@ -454,6 +459,29 @@ def test_a_statement_bound_warning_carries_no_url_and_no_secret(
     said = next(site for site in COVERED_BY if site.template.startswith("CookieVerifier: "))
     assert_template_fired(records, said)
     assert_no_leak(records, LEAKY_SECRET, password)
+
+
+@pytest.mark.anyio
+async def test_a_stored_time_warning_carries_nothing_from_the_row(
+    records: list[logging.LogRecord], tmp_path: pathlib.Path
+) -> None:
+    """A SQL store's line about a session created in the future: the store's own threshold, and
+    neither the token, an id nor the time that made it speak."""
+    created = datetime.now(timezone.utc) + timedelta(hours=9)
+    path = tmp_path / "ahead.sqlite"
+    build_schema(path, sessions=({**SESSION_ROW, "createdAt": created},))
+    engine = sync_engine(path)
+    try:
+        found = await SyncStoreAdapter(engine=engine).fetch_session_by_token(TOKEN)
+    finally:
+        engine.dispose()
+
+    assert found is not None
+    site = manifest_site("a stored session's createdAt has no time zone")
+    assert_template_fired(records, site)
+    (line,) = [record for record in records if record.msg == site.template]
+    assert line.args == (30,)
+    assert_no_leak([line], TOKEN, SESSION_ID, USER_ID, created.date().isoformat())
 
 
 def test_a_session_data_observation_logs_no_cookie_value(

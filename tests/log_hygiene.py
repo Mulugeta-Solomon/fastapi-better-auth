@@ -296,6 +296,17 @@ COVERED_BY: Mapping[LogSite, str] = {
             " lookup_timeout, or raise lookup_timeout."
         ),
     ): "test_a_statement_bound_warning_carries_no_url_and_no_secret",
+    LogSite(
+        module="diagnostics",
+        level="warning",
+        template=(
+            "a stored session's createdAt has no time zone and, read as UTC, lies more than"
+            " %d minutes in the future. Expiry and bans are then wrong by the same amount. Run the"
+            " Better Auth server with TZ=UTC and, on MySQL, use the same time_zone on both"
+            " connections. Sessions stored before that change keep the old time. See"
+            ' "Stored times" in docs/stores.md.'
+        ),
+    ): "test_a_stored_time_warning_carries_nothing_from_the_row",
 }
 
 
