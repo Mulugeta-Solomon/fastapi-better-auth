@@ -197,7 +197,7 @@ jobs:
         run: |
           uv venv --python 3.13 "$WHEEL_VENV"
           python3 .github/scripts/install_published_wheel.py \
-            --python "$WHEEL_VENV/bin/python" --expect-version "$EXPECTED_WHEEL_VERSION" \
+            --python "$WHEEL_VENV/bin/python" --expect-version="$EXPECTED_WHEEL_VERSION" \
             "fastapi-better-auth-bridge[httpx,httpx2]" "pytest>=8" "trio>=0.32" \
             "sqlalchemy[asyncio]>=2.0" "asyncpg>=0.30" "redis>=5.0.1" "aiosqlite>=0.20" \
             "psycopg[binary]>=3.3.6" "psycopg2-binary>=2.9.13"
@@ -208,7 +208,7 @@ jobs:
           EXPECTED_WHEEL_VERSION: ${{ inputs.wheel-version }}
         run: |
           "$WHEEL_VENV/bin/python" .github/scripts/assert_published_wheel.py \
-            --expect-version "$EXPECTED_WHEEL_VERSION"
+            --expect-version="$EXPECTED_WHEEL_VERSION"
       - name: Conformance lane (published wheel)
         id: conformance
         run: |
@@ -373,7 +373,7 @@ jobs:
           --run-url "$RUN_URL" --upstream-watch "$UPSTREAM_WATCH"
           --head-job "$HEAD_JOB" --wheel-job "$WHEEL_JOB"
           --expected-versions "$EXPECTED_VERSIONS" --run-attempt "$GITHUB_RUN_ATTEMPT"
-          --expect-wheel-version "$EXPECTED_WHEEL_VERSION"
+          --expect-wheel-version="$EXPECTED_WHEEL_VERSION"
           --upstream-files "$UPSTREAM_FILES" --upstream-files-changed "$UPSTREAM_FILES_CHANGED"
           --upstream-watch-at "$UPSTREAM_WATCH_AT" --upstream-files-at "$UPSTREAM_FILES_AT"
           --dependabot-runs "$DEPENDABOT_RUNS" --dependabot-failed "$DEPENDABOT_FAILED"

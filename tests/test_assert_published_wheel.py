@@ -138,7 +138,7 @@ def test_the_guard_step_reads_the_input_through_env_and_passes_it() -> None:
     guard_step = text[text.index("id: guard") :].split("\n      - ", 1)[0]
 
     assert "EXPECTED_WHEEL_VERSION: ${{ inputs.wheel-version }}" in guard_step
-    assert '--expect-version "$EXPECTED_WHEEL_VERSION"' in guard_step
+    assert '--expect-version="$EXPECTED_WHEEL_VERSION"' in guard_step
 
 
 @pytest.mark.usefixtures("installed", "output")

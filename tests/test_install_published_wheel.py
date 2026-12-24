@@ -596,7 +596,7 @@ def test_the_install_step_calls_the_script_with_the_input_only_through_env() -> 
     assert 'uv venv --python 3.13 "$WHEEL_VENV"' in block
     assert "python3 .github/scripts/install_published_wheel.py" in block
     assert '--python "$WHEEL_VENV/bin/python"' in block
-    assert '--expect-version "$EXPECTED_WHEEL_VERSION"' in block
+    assert '--expect-version="$EXPECTED_WHEEL_VERSION"' in block
     assert "EXPECTED_WHEEL_VERSION: ${{ inputs.wheel-version }}" in step
     for requirement in (
         '"fastapi-better-auth-bridge[httpx,httpx2]"',
@@ -641,7 +641,7 @@ GUARD_STEP = """\
           EXPECTED_WHEEL_VERSION: ${{ inputs.wheel-version }}
         run: |
           "$WHEEL_VENV/bin/python" .github/scripts/assert_published_wheel.py \\
-            --expect-version "$EXPECTED_WHEEL_VERSION"
+            --expect-version="$EXPECTED_WHEEL_VERSION"
 """
 
 
