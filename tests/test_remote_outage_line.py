@@ -85,6 +85,7 @@ async def test_a_full_outbound_queue_is_one_line(records: list[logging.LogRecord
     async with a_full_queue() as deployment:
         for _ in range(3):
             refusal = await deployment.refused()
+            deployment.clock.advance(10 * MINUTE)
             assert type(refusal) is AuthServiceUnavailable
             assert refusal.reason == QUEUE_REASON
 
