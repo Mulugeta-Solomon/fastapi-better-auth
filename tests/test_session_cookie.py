@@ -6,10 +6,10 @@ the same bytes, and Starlette's parser makes it differently: the last duplicate 
 verifier refuses, and a planted blank survives where the verifier drops it. So the verifier hands
 over what it decided on, and nothing else.
 
-The name is the base it read under, prefix included; the value is still percent-encoded and, when
-the browser sent it in chunks, reassembled - byte for byte what Mode C already forwards. It is a
-`SecretStr`, so every rendering masks it. No local in this file ever holds the plain value: the
-constants are module globals, and a failure rendered with `--tb=long -l` shows only masks.
+The name is the base it read under, prefix included; the value is still percent-encoded - byte for
+byte what Mode C already forwards. It is a `SecretStr`, so every rendering masks it. No local in
+this file ever holds the plain value: the constants are module globals, and a failure rendered with
+`--tb=long -l` shows only masks.
 """
 
 from __future__ import annotations
@@ -44,7 +44,6 @@ ENCODED = urllib.parse.quote(sign(CAPTURED_TOKEN), safe="")
 """The signed cookie as Better Auth sets it: `encodeURIComponent`, so `+ / =` are escaped."""
 OTHER_TOKEN = "Qb8Xm2vTz6Lp1RkYd9Wn4Hs7Cj3Fg5Ae"
 OTHER_ENCODED = urllib.parse.quote(sign(OTHER_TOKEN), safe="")
-HALF = len(ENCODED) // 2
 MASK = "**********"
 
 ACCEPTED = SecretStr(ENCODED)
@@ -226,12 +225,12 @@ class TestTheAcceptedPair:
 
     @pytest.mark.anyio
     @pytest.mark.parametrize(("label", "settings", "name"), POSTURES, ids=POSTURE_IDS)
-    async def test_a_chunked_cookie_is_reassembled_under_the_base_name(
+    async def test_a_numbered_cookie_beside_the_real_one_is_not_the_pair(
         self, mode: str, label: str, settings: dict[str, Any], name: str
     ) -> None:
         built = built_for(mode, **settings)
 
-        session = await accepted_by(built, f"{name}.1={ENCODED[HALF:]}; {name}.0={ENCODED[:HALF]}")
+        session = await accepted_by(built, f"{name}.0={OTHER_ENCODED}; {name}={ENCODED}")
 
         assert session.cookie == (name, ACCEPTED), label
 
@@ -259,21 +258,12 @@ class TestTheAcceptedPair:
         assert "more than once" in caught.value.reason
 
     @pytest.mark.anyio
-    async def test_a_whole_cookie_beside_a_chunk_is_refused(self, mode: str) -> None:
-        with pytest.raises(InvalidCredential) as caught:
-            await accepted_by(
-                built_for(mode, secure_cookies=False), f"{PLAIN}={ENCODED}; {PLAIN}.0={ENCODED}"
-            )
-
-        assert "both whole and chunked" in caught.value.reason
-
-    @pytest.mark.anyio
     async def test_mode_c_forwards_exactly_the_pair_it_hands_over(self) -> None:
         transport = remote.RecordingTransport(json_reply(remote.document()))
         built = remote.verifier(transport, secure_cookies=True, secure_prefix="__Host-")
 
         session = await accepted_by(
-            built, f"__Host-{PLAIN}.0={ENCODED[:HALF]}; __Host-{PLAIN}.1={ENCODED[HALF:]}"
+            built, f"__Host-{PLAIN}={ENCODED}; __Host-{PLAIN}.0={OTHER_ENCODED}"
         )
 
         assert session.cookie is not None

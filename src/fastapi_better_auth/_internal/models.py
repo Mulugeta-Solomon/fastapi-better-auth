@@ -216,11 +216,10 @@ class Session(BaseModel, Generic[UserT]):
             id, and it is never read as this one.
         cookie: The session cookie the verifier accepted, as `(name, value)`: the name it read,
             `__Secure-` or `__Host-` prefix included, and the value exactly as accepted - still
-            percent-encoded, and reassembled if it arrived in chunks. Sent on as
-            `Cookie: {name}={value}` it is what Better Auth's own routes read. Set in Modes A and
-            C once every check has passed; `None` in Mode B. The value is a live credential held
-            as a `SecretStr`: masked in reprs, JSON dumps and `jsonable_encoder`, and read with
-            `.get_secret_value()`.
+            percent-encoded. Sent on as `Cookie: {name}={value}` it is what Better Auth's own
+            routes read. Set in Modes A and C once every check has passed; `None` in Mode B. The
+            value is a live credential held as a `SecretStr`: masked in reprs, JSON dumps and
+            `jsonable_encoder`, and read with `.get_secret_value()`.
         origin: The `allowed_origins` entry the CSRF check matched - the configured string, never
             the request's `Origin` header - on an unsafe method or a WebSocket handshake in Modes A
             and C under `OriginCheck` or `SignedDoubleSubmit`. `None` everywhere else: a safe

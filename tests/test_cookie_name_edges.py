@@ -155,11 +155,10 @@ def test_the_bytes_python_trims_and_a_browser_does_not_are_among_those_swept() -
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("edge", ["before", "behind"])
-@pytest.mark.parametrize("chunk", [b"", b".0"], ids=["whole", "chunk"])
 async def test_a_name_with_any_other_byte_at_its_edge_is_not_extracted(
-    lane: Lane, chunk: bytes, edge: str
+    lane: Lane, edge: str
 ) -> None:
-    name = lane.name + chunk
+    name = lane.name
     assert await outcome(lane, name + b"=" + lane.value) == "accepted"
     lane.upstream.sent.clear()
 
@@ -174,12 +173,9 @@ async def test_a_name_with_any_other_byte_at_its_edge_is_not_extracted(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("edge", ["before", "behind"])
-@pytest.mark.parametrize("chunk", [b"", b".0"], ids=["whole", "chunk"])
-async def test_an_app_answers_an_odd_name_as_it_answers_no_cookie(
-    lane: Lane, chunk: bytes, edge: str
-) -> None:
+async def test_an_app_answers_an_odd_name_as_it_answers_no_cookie(lane: Lane, edge: str) -> None:
     """On `/required` absent and refused look the same, by design; `/optional` tells them apart."""
-    app, name = lane.app(), lane.name + chunk
+    app, name = lane.app(), lane.name
     real, malformed = name + b"=" + lane.value, name + b"=malformed"
     without = {path: await answer(app, path, None) for path in ("/required", "/optional")}
     assert [status for status, _, _ in without.values()] == [401, 200]
@@ -202,9 +198,9 @@ async def test_an_app_answers_an_odd_name_as_it_answers_no_cookie(
 # ---------------------------------------------------------------- an odd name beside the real one
 
 
-def beside(lane: Lane, real: bytes, odd: bytes) -> list[tuple[bytes, bytes]]:
+def beside(lane: Lane, odd: bytes) -> list[tuple[bytes, bytes]]:
     """`(odd name, header)`: the real cookie and a planted one, each byte, edge and order."""
-    own = lane.name + real + b"=" + lane.value
+    own = lane.name + b"=" + lane.value
     headers: list[tuple[bytes, bytes]] = []
     for byte in [*PYTHON_WHITESPACE, b"\x00", b"x", b"\xff"]:
         for edge in ("before", "behind"):
@@ -217,18 +213,17 @@ def beside(lane: Lane, real: bytes, odd: bytes) -> list[tuple[bytes, bytes]]:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("odd", [b"", b".0", b".1"], ids=["odd-whole", "odd-.0", "odd-.1"])
-@pytest.mark.parametrize("real", [b"", b".0"], ids=["real-whole", "real-.0"])
 async def test_the_real_cookie_beside_an_odd_one_is_accepted_as_if_alone(
-    lane: Lane, real: bytes, odd: bytes
+    lane: Lane, odd: bytes
 ) -> None:
     app = lane.app()
-    own = lane.name + real + b"=" + lane.value
+    own = lane.name + b"=" + lane.value
     alone = await answer(app, "/required", own)
     assert alone[0] == 200
     lane.upstream.sent.clear()
 
     refused: list[bytes] = []
-    for name, header in beside(lane, real, odd):
+    for name, header in beside(lane, odd):
         if await outcome(lane, header) != "accepted":
             refused.append(name)
             continue
@@ -255,23 +250,23 @@ def lookalikes(name: bytes) -> dict[str, bytes]:
         "suffix in upper case": name.replace(b"session_token", b"SESSION_TOKEN"),
         "double-quoted": b'"' + name + b'"',
     }
-    prefix, base, chunk = name.partition(BASE.encode())
+    prefix, base, number = name.partition(BASE.encode())
     if prefix:
-        found["prefix in upper case"] = prefix.upper() + base + chunk
-        found["prefix in lower case"] = prefix.lower() + base + chunk
+        found["prefix in upper case"] = prefix.upper() + base + number
+        found["prefix in lower case"] = prefix.lower() + base + number
     assert name not in found.values()
     return found
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("chunk", [b"", b".0"], ids=["whole", "chunk"])
+@pytest.mark.parametrize("number", [b"", b".0"], ids=["whole", "numbered"])
 async def test_a_name_is_compared_as_it_is_and_never_decoded_folded_or_unquoted(
-    lane: Lane, chunk: bytes
+    lane: Lane, number: bytes
 ) -> None:
     app = lane.app()
     without = await answer(app, "/optional", None)
     outcomes: dict[str, str] = {}
-    for what, name in lookalikes(lane.name + chunk).items():
+    for what, name in lookalikes(lane.name + number).items():
         header = name + b"=" + lane.value
         outcomes[what] = await outcome(lane, header)
         assert await answer(app, "/optional", header) == without, what
@@ -281,13 +276,13 @@ async def test_a_name_is_compared_as_it_is_and_never_decoded_folded_or_unquoted(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("chunk", [b"", b".0"], ids=["whole", "chunk"])
+@pytest.mark.parametrize("number", [b"", b".0"], ids=["whole", "numbered"])
 async def test_the_real_cookie_beside_one_that_resembles_it_is_accepted(
-    lane: Lane, chunk: bytes
+    lane: Lane, number: bytes
 ) -> None:
     own = lane.name + b"=" + lane.value
     outcomes: dict[tuple[str, str], str] = {}
-    for what, name in lookalikes(lane.name + chunk).items():
+    for what, name in lookalikes(lane.name + number).items():
         planted = name + b"=" + lane.planted
         outcomes[what, "last"] = await outcome(lane, own + b"; " + planted)
         outcomes[what, "first"] = await outcome(lane, planted + b"; " + own)
@@ -303,11 +298,10 @@ async def test_the_real_cookie_beside_one_that_resembles_it_is_accepted(
 @pytest.mark.anyio
 @pytest.mark.parametrize("pad", [b" ", b"\t", b" \t ", b"\t \t"], ids=repr)
 @pytest.mark.parametrize("edge", ["before", "behind"])
-@pytest.mark.parametrize("chunk", [b"", b".0"], ids=["whole", "chunk"])
 async def test_spaces_and_tabs_around_the_name_are_still_trimmed(
-    lane: Lane, chunk: bytes, edge: str, pad: bytes
+    lane: Lane, edge: str, pad: bytes
 ) -> None:
-    name = at_edge(lane.name + chunk, edge, pad)
+    name = at_edge(lane.name, edge, pad)
     for header in (name + b"=" + lane.value, b"theme=dark;" + name + b"=" + lane.value):
         session = await verified(lane, header)
 

@@ -55,7 +55,6 @@ from .cookie_parsing import (
     MAX_COOKIE_BYTES,
     MAX_COOKIE_HEADER_BYTES,
     MAX_COOKIE_PAIRS,
-    acceptable_names,
     accepted_cookie,
     cookie_pairs,
     parse_signed_value,
@@ -194,8 +193,9 @@ class RemoteVerifier:
             this and `secrets`; neither is legal.
         secrets: A keyring of `SharedSecret`s for a rotation. At most one of this and `secret`.
         cookie_name: The unprefixed cookie name Better Auth sets. Exactly one name is read - the
-            `__Secure-`-prefixed form or this plain one, per `secure_cookies` - with its chunk names,
-            and that one name is the cookie `/docs` shows an Authorize field for.
+            `__Secure-`-prefixed form or this plain one, per `secure_cookies` - and that one name
+            is the cookie `/docs` shows an Authorize field for. Better Auth never splits this
+            cookie, so `${name}.0` is another cookie: it is neither read nor forwarded.
         secure_prefix: The prefix on the hardened cookie name, used only when `secure_cookies`.
         secure_cookies: Whether the single accepted name is the `__Secure-`-prefixed one. `True` by
             default, matching Better Auth's production default; never both names.
@@ -276,7 +276,6 @@ class RemoteVerifier:
             if self._secure_cookies
             else self._cookie_name
         )
-        self._acceptable = acceptable_names(self._base)
         self._base_path = validated_base_path(base_path)
         self._concurrency = validated_concurrency(concurrency)
         self._queue_timeout = validated_queue_timeout(queue_timeout)
@@ -292,9 +291,8 @@ class RemoteVerifier:
             clock=self._clock,
         )
         self._backoff = BackoffLatch(clock=self._clock)
-        # anyio.CapacityLimiter binds to the running backend at construction and raises
-        # AsyncLibraryNotFoundError if built outside a loop (D-198), so it is built lazily on
-        # first use; the count is stored here.
+        # Built on first use (D-198), though anyio would allow it here too. Either way it stays
+        # on the first backend that uses it.
         self._limiter_instance: anyio.CapacityLimiter | None = None
         self._probe_lock = NewestThenOldestLock()
         self._probed_ok = False
@@ -442,8 +440,8 @@ class RemoteVerifier:
         """Return this verifier's cookie material and CSRF snapshot, or `None` if it is absent.
 
         Reads the raw joined Cookie header (never `request.cookies`, which collapses duplicates).
-        Presence is an acceptable name carrying a non-blank value; a blank reads as absent. A header
-        over the cap, or one parsing into too many pairs, reads as absent and is never walked.
+        Presence is the one accepted name carrying a non-blank value; a blank reads as absent. A
+        header over the cap, or one parsing into too many pairs, reads as absent and is never walked.
 
         Synchronous, non-raising, and - unlike Mode A - it observes nothing about `session_data`:
         Mode C never parses that cookie and never forwards it.
@@ -460,11 +458,7 @@ class RemoteVerifier:
                 if len(pairs) > MAX_COOKIE_PAIRS:
                     return None
                 matched = tuple(
-                    [
-                        (name, value)
-                        for name, value in pairs
-                        if name in self._acceptable and value.strip()
-                    ]
+                    [(name, value) for name, value in pairs if name == self._base and value.strip()]
                 )
                 if not matched:
                     return None

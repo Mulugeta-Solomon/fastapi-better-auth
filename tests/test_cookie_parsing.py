@@ -26,7 +26,6 @@ from fastapi_better_auth._internal.cookie_parsing import (
     MAX_COOKIE_BYTES,
     SIGNATURE_LENGTH,
     ParsedCookie,
-    acceptable_names,
     cookie_pairs,
     parse_signed_value,
     resolve_named_cookie,
@@ -77,26 +76,10 @@ class TestCookiePairs:
         assert cookie_pairs("   ") == ()
 
 
-# ---------------------------------------------------------------- the acceptable name sets
+# ---------------------------------------------------------------- the session_data name
 
 
-class TestAcceptableNames:
-    def test_the_single_base_and_its_chunk_names_are_accepted(self) -> None:
-        """D1: exactly one base's names, never both. The base is whatever the verifier resolved."""
-        names = acceptable_names(SECURE)
-
-        assert SECURE in names
-        assert f"{SECURE}.0" in names
-        assert f"{SECURE}.99" in names
-        # The plain name is another cookie's now, not this verifier's second base.
-        assert COOKIE not in names
-
-    def test_a_chunk_index_past_the_cap_is_not_a_name(self) -> None:
-        names = acceptable_names(COOKIE)
-
-        assert f"{COOKIE}.100" not in names
-        assert "" not in names
-
+class TestSessionDataNames:
     def test_the_session_data_name_matches_the_secure_choice(self) -> None:
         """One session_data name, tracking the token cookie's secure/plain choice (D-189)."""
         secure = session_data_names(COOKIE, PREFIX, True)
@@ -131,37 +114,18 @@ class TestResolveNamedCookie:
 
         assert "more than once" in caught.value.reason
 
-    def test_a_whole_and_a_chunked_cookie_for_one_base_is_refused(self) -> None:
+    @pytest.mark.parametrize("number", ["0", "1", "99"])
+    def test_a_numbered_name_beside_the_base_is_not_read(self, number: str) -> None:
+        numbered = (f"{COOKIE}.{number}", "numbered")
+
+        assert resolve_named_cookie(pairs((COOKIE, "own"), numbered), COOKIE) == (COOKIE, "own")
+        assert resolve_named_cookie(pairs(numbered, (COOKIE, "own")), COOKIE) == (COOKIE, "own")
+
+    def test_numbered_names_alone_are_no_material(self) -> None:
         with pytest.raises(InvalidCredential) as caught:
-            resolve_named_cookie(pairs((COOKIE, "whole"), (f"{COOKIE}.0", "chunk")), COOKIE)
+            resolve_named_cookie(pairs((f"{COOKIE}.0", "AA"), (f"{COOKIE}.1", "BB")), COOKIE)
 
-        assert "both whole and chunked" in caught.value.reason
-
-    def test_contiguous_chunks_are_reassembled_in_index_order(self) -> None:
-        resolved = resolve_named_cookie(
-            pairs((f"{COOKIE}.1", "BB"), (f"{COOKIE}.0", "AA"), (f"{COOKIE}.2", "CC")),
-            COOKIE,
-        )
-
-        assert resolved == (COOKIE, "AABBCC")
-
-    def test_a_gap_in_the_chunk_sequence_is_refused(self) -> None:
-        with pytest.raises(InvalidCredential) as caught:
-            resolve_named_cookie(pairs((f"{COOKIE}.0", "AA"), (f"{COOKIE}.2", "CC")), COOKIE)
-
-        assert "contiguous" in caught.value.reason
-
-    def test_a_duplicate_chunk_index_is_refused(self) -> None:
-        with pytest.raises(InvalidCredential) as caught:
-            resolve_named_cookie(pairs((f"{COOKIE}.0", "AA"), (f"{COOKIE}.0", "BB")), COOKIE)
-
-        assert "contiguous" in caught.value.reason
-
-    def test_chunks_that_do_not_start_at_zero_are_refused(self) -> None:
-        with pytest.raises(InvalidCredential) as caught:
-            resolve_named_cookie(pairs((f"{COOKIE}.1", "AA"), (f"{COOKIE}.2", "BB")), COOKIE)
-
-        assert "contiguous" in caught.value.reason
+        assert "no session cookie material" in caught.value.reason
 
     def test_no_material_at_all_is_refused_defensively(self) -> None:
         """Unreachable through extract, which only dispatches when a name matched; refused so a
@@ -170,14 +134,6 @@ class TestResolveNamedCookie:
             resolve_named_cookie(pairs(("unrelated", "x")), COOKIE)
 
         assert "no session cookie material" in caught.value.reason
-
-    def test_a_reassembled_run_over_the_byte_cap_is_refused(self) -> None:
-        half = MAX_COOKIE_BYTES // 2 + 1
-        chunked = pairs((f"{COOKIE}.0", "a" * half), (f"{COOKIE}.1", "b" * half))
-        with pytest.raises(InvalidCredential) as caught:
-            resolve_named_cookie(chunked, COOKIE)
-
-        assert "over the cap" in caught.value.reason
 
 
 # ---------------------------------------------------------------- parsing the signed value
@@ -316,8 +272,7 @@ MARK = "ZZmaterialZZ"
 class TestFrameLocalsHygiene:
     """Every frame that holds cookie material must scrub it before a raise puts it on a traceback -
     the guarantee both parse modules claim (D-094). Covers the parse pipeline AND the resolution
-    helpers (the non-contiguous-chunk raise, the duplicate raise, the whole+chunked raise), which
-    hold the raw `pairs`/`ordered` on their frames."""
+    (the duplicate raise and the no-material raise), which holds the raw `pairs` on its frame."""
 
     def test_a_parse_failure_leaves_no_material_in_a_library_frame(self) -> None:
         with pytest.raises(InvalidCredential) as caught:
@@ -325,8 +280,8 @@ class TestFrameLocalsHygiene:
 
         assert MARK not in _rendered_frames(caught.value)
 
-    def test_a_non_contiguous_chunk_run_leaves_no_material_in_a_library_frame(self) -> None:
-        crafted = pairs((f"{COOKIE}.0", MARK + "A"), (f"{COOKIE}.2", MARK + "C"))
+    def test_a_request_without_the_base_leaves_no_material_in_a_library_frame(self) -> None:
+        crafted = pairs((f"{COOKIE}.0", MARK + "A"), (f"{COOKIE}.1", MARK + "B"))
         with pytest.raises(InvalidCredential) as caught:
             resolve_named_cookie(crafted, COOKIE)
 
@@ -334,13 +289,6 @@ class TestFrameLocalsHygiene:
 
     def test_a_duplicate_cookie_leaves_no_material_in_a_library_frame(self) -> None:
         crafted = pairs((COOKIE, MARK + "one"), (COOKIE, MARK + "two"))
-        with pytest.raises(InvalidCredential) as caught:
-            resolve_named_cookie(crafted, COOKIE)
-
-        assert MARK not in _rendered_frames(caught.value)
-
-    def test_a_whole_and_chunked_cookie_leaves_no_material_in_a_library_frame(self) -> None:
-        crafted = pairs((COOKIE, MARK + "whole"), (f"{COOKIE}.0", MARK + "chunk"))
         with pytest.raises(InvalidCredential) as caught:
             resolve_named_cookie(crafted, COOKIE)
 

@@ -10,6 +10,18 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **The session cookie is read under its one name.** `CookieVerifier` and `RemoteVerifier` also
+  accepted it in numbered parts, `<name>.0`, `<name>.1` and so on, and joined them. Better Auth
+  splits its `session_data` and `account_data` cookies that way, but never the session cookie, so
+  every session cookie it sets is read as before. If something of your own splits the session
+  cookie, such as a proxy, send it whole: a numbered name is now another cookie's, and it is
+  ignored. Beside the session cookie it no longer makes the request a `401`, and beside another
+  credential, such as a bearer token, no longer a `400`. On its own it is a request without a
+  session cookie: `401` where a session is required, anonymous where it is optional, and
+  `RemoteVerifier` sends nothing to the auth server.
+
 ### Added
 
 - **`SqlAlchemySessionStore` and `SyncStoreAdapter` log one `WARNING` when a session seems to have
@@ -17,6 +29,10 @@ notes". The full release notes for each version are on the
   auth server's local time, so expiry and bans are wrong by the same amount. Once per store object,
   and a warning only: nobody is refused for it. See
   [Stored times](docs/stores.md#stored-times).
+
+### Changed
+
+- `VERIFIED_BETTER_AUTH` now ends with 1.7.32. The canary tests it as a pinned version.
 
 ### Fixed
 

@@ -99,7 +99,7 @@ def plant(owner: object, name: str, function: str | None = None) -> Arrange:
 
 
 class PairThatBreaks:
-    """A `(name, value)` pair, or an `(index, value)` one, that unpacks `times` times and then raises."""
+    """A `(name, value)` pair that unpacks `times` times and then raises."""
 
     def __init__(self, first: object, times: int) -> None:
         self._first = first
@@ -333,11 +333,6 @@ async def deployment(
     pair = f"{cookies.COOKIE}={SIGNED}"
     if mode == "cookie":
         yield cookie(cookies.http(cookie=pair))
-    elif mode == "cookie in chunks":
-        chunks = f"{cookies.COOKIE}.0={SIGNED[:30]}; {cookies.COOKIE}.1={SIGNED[30:]}"
-        made = cookie(cookies.http(cookie=chunks))
-        needles = (*made.needles, SIGNED[:30], SIGNED[30:])
-        yield Deployment(made.ask, needles, made.ignore, made.message)
     elif mode == "cookie with a CSRF token":
         sent = {"origin": cookies.APP, "x_csrf_token": CSRF.token_for(cookies.CAPTURED_TOKEN)}
         yield cookie(cookies.http("POST", cookie=pair, **sent), csrf=CSRF)
