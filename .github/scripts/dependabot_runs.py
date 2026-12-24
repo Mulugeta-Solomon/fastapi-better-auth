@@ -9,8 +9,9 @@ and it checks everything. A per-dependency run, `<ecosystem> in <directory> for 
 #<n>`, is never judged: it cannot hide a failed scheduled run, however many follow it. Of a key's
 scheduled runs the latest completed one decides (by `created_at`, then by id): `success` passed,
 any other conclusion failed. A run that has not completed is ignored, and the root directory is
-written `/.` and `/`, one key. Every key `.github/dependabot.yml` configures (`EXPECTED_KEYS`) must
-have one: an ecosystem that stopped running has no run to judge, so the others cannot show it.
+written `/.` and `/`, one key. A key `.github/dependabot.yml` configures (`EXPECTED_KEYS`) with
+none is answered as failed, with `none` for its run id: an ecosystem that stopped running has no
+run to judge, so the others cannot show it, and it must not hide theirs.
 
 Every run is read before any is used, and a run whose fields or title are not exactly what is
 expected fails the whole read: a title format GitHub changed must never read as "nothing failed".
@@ -18,10 +19,9 @@ A title is text from package registries, so no title, name or other byte of the 
 printed or written; a run is named by its id. Anything that cannot be answered is one `::error::`
 line and exit 1, with no output written: no workflow at the generated path (or two), `gh` failing
 three times, an answer that is not the JSON expected or is too large, fewer runs than the total
-names, no completed scheduled run in the window (Dependabot has stopped, or the read is wrong), none
-for one configured key (after each key's line, so the log still holds the others' results), or
-more keys than the reporter reads. An answer exits 0 whatever it found and writes `failed`
-(`ecosystem:directory=run_id` entries), `passed` (`ecosystem:directory` entries) and, last, `at`.
+names, no completed scheduled run for any key in the window (Dependabot has stopped, or the read
+is wrong), or more keys than the reporter reads. An answer exits 0 whatever it found and writes `failed`
+(`ecosystem:directory=run_id` or `=none` entries), `passed` (`ecosystem:directory` entries) and, last, `at`.
 
 Standard library only. `gh` finds its own credentials; nothing here handles them.
 """
@@ -39,7 +39,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TypeGuard, cast
 
-from canary_results import Rejected, parse_timestamp
+from canary_results import NO_RUN, Rejected, parse_timestamp
 from upstream_release_watch import emit_answer_time, emit_output, fail, report
 
 GhRunner = Callable[[Sequence[str]], tuple[int, str]]
@@ -83,7 +83,7 @@ EXPECTED_KEYS: tuple[Key, ...] = (
     ("uv", "/"),
 )
 """One key per block of `.github/dependabot.yml`, the ecosystem spelled as a run's title spells it.
-A test holds the two equal. A new block's first run has to complete before the job passes."""
+A test holds the two equal. A new block reads as quiet until its first run has completed."""
 
 
 @dataclass(frozen=True)
@@ -263,9 +263,9 @@ def latest_scheduled(runs: Sequence[Run]) -> dict[Key, Run]:
     return decided
 
 
-def report_keys(decided: dict[Key, Run], unjudged: Sequence[Run]) -> None:
-    """One line per key, then one for the per-dependency runs left unjudged. Ids and the words
-    this script wrote only: nothing of a title."""
+def report_keys(decided: dict[Key, Run], quiet: Sequence[Key], unjudged: Sequence[Run]) -> None:
+    """One line per key, the quiet ones after the others, then one for the per-dependency runs
+    left unjudged. Ids and the words this script wrote only: nothing of a title."""
     for key in sorted(decided):
         run = decided[key]
         what = f"{key[0]} in {key[1]}"
@@ -273,6 +273,8 @@ def report_keys(decided: dict[Key, Run], unjudged: Sequence[Run]) -> None:
             report(f"{what}: success")
         else:
             report(f"{what}: {run.conclusion or 'unknown'}, run {run.run_id}")
+    for ecosystem, directory in quiet:
+        report(f"{ecosystem} in {directory}: no completed scheduled run in the window")
     unsuccessful = sorted(
         run.run_id for run in unjudged if run.completed and run.conclusion != "success"
     )
@@ -319,14 +321,13 @@ def main(
         )
     failed = [key for key in sorted(decided) if decided[key].conclusion != "success"]
     passed = [key for key in sorted(decided) if decided[key].conclusion == "success"]
-    if len(failed) > MAX_KEYS or len(passed) > MAX_KEYS:
-        fail(f"more than {MAX_KEYS} keys failed or passed, more than the reporter reads")
-    report_keys(decided, [run for run in runs if not run.scheduled])
     quiet = sorted(set(expected) - set(decided))
-    if quiet:
-        named = ", ".join(f"{ecosystem} in {directory}" for ecosystem, directory in quiet)
-        fail(f"no completed scheduled run in the window for {named}, which is configured")
-    emit_output("failed", " ".join(sorted(f"{k[0]}:{k[1]}={decided[k].run_id}" for k in failed)))
+    if len(failed) + len(quiet) > MAX_KEYS or len(passed) > MAX_KEYS:
+        fail(f"more than {MAX_KEYS} keys failed or passed, more than the reporter reads")
+    report_keys(decided, quiet, [run for run in runs if not run.scheduled])
+    entries = [f"{k[0]}:{k[1]}={decided[k].run_id}" for k in failed]
+    entries += [f"{ecosystem}:{directory}={NO_RUN}" for ecosystem, directory in quiet]
+    emit_output("failed", " ".join(sorted(entries)))
     emit_output("passed", " ".join(sorted(f"{k[0]}:{k[1]}" for k in passed)))
     emit_answer_time(now_clock)
     return 0

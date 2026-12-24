@@ -277,11 +277,12 @@ jobs:
     # This reads that workflow's runs through the Actions API, read-only, and answers which
     # ecosystem-and-directory keys have a failed or a passed latest scheduled run. Only a
     # scheduled run speaks for its key: a per-dependency run is never judged and cannot hide a
-    # failed scheduled run. A key that cannot be read, or a key .github/dependabot.yml configures
-    # with no completed scheduled run, fails this job rather than reading as nothing failed. It
-    # runs on every trigger and needs no other job; the report job files one issue per failed key
-    # from its outputs, and closes it only if it was last updated before the `at` output, the time
-    # this job answered.
+    # failed scheduled run. A key .github/dependabot.yml configures with no completed scheduled
+    # run counts as failed, with `none` for its run id. A run that cannot be read, or no completed
+    # scheduled run for any key, fails this job rather than reading as nothing failed. It runs on
+    # every trigger and needs no other job; the report job files one issue per failed key from its
+    # outputs, and closes it only if it was last updated before the `at` output, the time this job
+    # answered.
     name: Dependabot's own runs
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -363,8 +364,9 @@ jobs:
           UPSTREAM_WATCH_AT: ${{ needs.upstream-check.outputs.at }}
           UPSTREAM_FILES_AT: ${{ needs.upstream-files.outputs.at }}
           # The Dependabot job's result and answer: the keys whose latest scheduled run failed,
-          # as `ecosystem:directory=run_id`, the keys whose latest passed, and when it answered.
-          # Checked again by the reporter before anything is planned.
+          # as `ecosystem:directory=run_id`, or `=none` for a configured key with no completed
+          # one, the keys whose latest passed, and when it answered. Checked again by the reporter
+          # before anything is planned.
           DEPENDABOT_RUNS: ${{ needs.dependabot-runs.result }}
           DEPENDABOT_FAILED: ${{ needs.dependabot-runs.outputs.failed }}
           DEPENDABOT_PASSED: ${{ needs.dependabot-runs.outputs.passed }}

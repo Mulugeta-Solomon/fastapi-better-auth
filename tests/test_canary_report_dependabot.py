@@ -1026,6 +1026,35 @@ def test_what_the_script_writes_for_the_real_rows_is_what_the_reporter_accepts(
     assert sorted(numbers(gh.of("close"))) == ["41", "42"]
 
 
+def test_what_the_script_writes_for_a_quiet_key_is_what_the_reporter_files(
+    script: Report,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    files = point_the_workflow_files_at(monkeypatch, tmp_path)
+    outcome = run_script(
+        load_dependabot_runs(), FakeGh([page(real_rows())]), files, capsys,
+        expected=[("pip", "/quiet")],
+    )  # fmt: skip
+    values = outcome.outputs()
+    monkeypatch.delenv("GITHUB_OUTPUT")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY")
+    gh = Gh({})
+
+    code = report(
+        script, tmp_path / "never-downloaded", gh, dependabot="success",
+        dependabot_failed=values["failed"], dependabot_passed=values["passed"],
+        dependabot_at=values["at"], now=NOW + MINUTE,
+    )  # fmt: skip
+
+    assert code == 0
+    assert capsys.readouterr().err == ""
+    quiet = key_title("pip", "/quiet")
+    assert sorted(created_titles(gh)) == sorted([quiet, UV])
+    assert "/actions/runs/" not in body_of(gh, quiet)
+
+
 def test_the_most_the_script_writes_is_what_the_reporter_accepts(
     script: Report,
     tmp_path: pathlib.Path,

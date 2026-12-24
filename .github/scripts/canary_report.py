@@ -508,8 +508,8 @@ def plan_dependabot(context: Context) -> list[Action]:
             cause = (
                 "The canary could not check Dependabot's own update runs: the generated "
                 '"Dependabot Updates" workflow was not found, its runs could not be read, an '
-                "answer was not what it must be, or no scheduled run completed in the window, "
-                "at all or for one configured ecosystem and directory. The job's error says which."
+                "answer was not what it must be, or no scheduled run completed in the window. "
+                "The job's error says which."
             )
         body = (
             f"{cause} Until it can, a failed Dependabot update run is not reported. "

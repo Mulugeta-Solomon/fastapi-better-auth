@@ -82,7 +82,7 @@ def without_docker(replacement: list[Row]) -> list[Row]:
     ],
     ids=["no-run", "only-a-per-dependency-run", "only-an-unfinished-run"],
 )
-def test_a_configured_key_with_no_completed_scheduled_run_cannot_be_answered(
+def test_a_configured_key_with_no_completed_scheduled_run_is_answered_beside_the_others(
     script: Script,
     workflow: Workflow,
     capsys: pytest.CaptureFixture[str],
@@ -90,18 +90,43 @@ def test_a_configured_key_with_no_completed_scheduled_run_cannot_be_answered(
 ) -> None:
     gh = FakeGh([page(without_docker(instead))])
 
+    code = script.main(["--repo", "acme/bridge"], gh=gh, clock=lambda: NOW)
+
+    assert code == 0
+    values = dict(
+        line.split("=", 1) for line in workflow.output.read_text(encoding="utf-8").splitlines()
+    )
+    assert values["failed"] == "docker:/harness/auth-server=none uv:/=46366856786"
+    assert "docker:/harness/auth-server" not in values["passed"]
+    printed = capsys.readouterr()
+    assert f"{DOCKER}: no completed scheduled run in the window\n" in printed.out
+    assert "::error::" not in printed.out + printed.err
+
+
+def test_no_completed_scheduled_run_for_any_key_still_cannot_be_answered(
+    script: Script, workflow: Workflow, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gh = FakeGh([page([row(7, f"{DOCKER} for node - Update #7")])])
+
     with pytest.raises(SystemExit) as exited:
         script.main(["--repo", "acme/bridge"], gh=gh, clock=lambda: NOW)
 
-    printed = capsys.readouterr()
     assert exited.value.code == 1
     assert workflow.output.read_text(encoding="utf-8") == ""
-    (error,) = [
-        line for line in (printed.out + printed.err).splitlines() if line.startswith("::error::")
-    ]
-    assert DOCKER in error
-    assert "uv" not in error, "only the quiet key is named"
-    assert "uv in /: failure, run 46366856786" in printed.out, "the others are still in the log"
+    assert "::error::" in capsys.readouterr().err
+
+
+def test_quiet_keys_count_toward_the_most_the_reporter_reads(
+    script: Script, workflow: Workflow, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gh = FakeGh([page([row(7, "uv in / - Update #7", "failure")])])
+    expected = [("pip", f"/{number}") for number in range(100)]
+
+    with pytest.raises(SystemExit):
+        script.main(["--repo", "acme/bridge"], gh=gh, clock=lambda: NOW, expected=expected)
+
+    assert workflow.output.read_text(encoding="utf-8") == ""
+    assert "more than 100 keys" in capsys.readouterr().err
 
 
 def test_a_run_for_a_key_that_is_not_expected_is_still_judged(
