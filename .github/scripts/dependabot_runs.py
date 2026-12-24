@@ -231,7 +231,7 @@ def read_runs(
     in the same second can change places between pages, so a repeat is not a new run and the
     total of the latest page is the one to reach."""
     # `created` takes a date, so the window opens at the start of that UTC day: 21 days and up to
-    # one day more. Chosen: the window only bounds the read, and nothing depends on its edge.
+    # one day more. Chosen: its edge decides only on which day a key with no run is reported.
     since = (now.astimezone(dt.timezone.utc) - WINDOW).strftime("%Y-%m-%d")
     base = f"repos/{repo}/actions/workflows/{workflow_id}/runs?per_page={PER_PAGE}"
     held: dict[int, Run] = {}
