@@ -55,6 +55,9 @@ def configured_keys(text: str) -> list[tuple[str, str]]:
         directory = re.search(r"^    directory: (/\S*)$", block, re.MULTILINE)
         assert directory is not None, f"a block with no single `directory:` line: {block}"
         found.append((TITLE_NAMES[block.split("\n", 1)[0]], directory.group(1)))
+    assert len(found) == text.count("package-ecosystem:"), (
+        "a block that does not begin with `  - package-ecosystem: ` was not read"
+    )
     return found
 
 
