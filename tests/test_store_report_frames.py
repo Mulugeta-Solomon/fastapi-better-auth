@@ -101,6 +101,10 @@ REDIS_RECORDS: Mapping[str, tuple[str, dict[str, str]]] = {
         "redis_store.py:_record",
         {TOKEN: stored(session=wire_session(token=OTHER_TOKEN))},
     ),
+    "a session and a user naming two people": (
+        "redis_store.py:_record",
+        {TOKEN: stored(session=wire_session(userId="another-user-id"))},
+    ),
     "an unreadable expiry": (
         "session_document.py:parse_session_document",
         {TOKEN: stored(session=wire_session(expiresAt="soon"))},
