@@ -2,6 +2,7 @@
 
 The race behind the report is too rare to wait for, so each test makes the report happen. It is
 made at a fixture's teardown, through anyio's own test runner: that is where it fails a test.
+`tests/windows_loop.py` says what the report is.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import pytest
 from anyio.pytest_plugin import get_runner
 
 from tests.skips import platform_lacks_if
+from tests.windows_loop import is_aborted_self_pipe_read
 
 MESSAGE = "Error on reading from the event loop self pipe"
 ABORTED = 995
@@ -62,6 +64,39 @@ async def raise_in_a_callback(loop: asyncio.AbstractEventLoop, error: Exception)
 
     loop.call_soon(fail)
     await asyncio.sleep(0)
+
+
+def test_the_report_of_an_aborted_read_is_the_one_recognised() -> None:
+    aborted = os_error(ConnectionResetError, ABORTED)
+
+    assert is_aborted_self_pipe_read(report(MESSAGE, aborted))
+
+
+class NarrowerReset(ConnectionResetError):
+    """Not the type CPython raises."""
+
+
+@pytest.mark.parametrize(("message", "kind", "winerror"), STILL_REPORTED)
+def test_a_report_that_differs_in_one_thing_is_not_recognised(
+    message: str, kind: type[OSError], winerror: int
+) -> None:
+    assert not is_aborted_self_pipe_read(report(message, os_error(kind, winerror)))
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        pytest.param(report(MESSAGE, ConnectionResetError("reset")), id="no-winerror"),
+        pytest.param(report(MESSAGE, os_error(NarrowerReset, ABORTED)), id="subclass"),
+        pytest.param({"message": MESSAGE}, id="no-exception"),
+        pytest.param({"exception": os_error(ConnectionResetError, ABORTED)}, id="no-message"),
+        pytest.param({}, id="empty"),
+    ],
+)
+def test_a_report_with_something_missing_or_narrower_is_not_recognised(
+    context: dict[str, Any],
+) -> None:
+    assert not is_aborted_self_pipe_read(context)
 
 
 @windows_only
