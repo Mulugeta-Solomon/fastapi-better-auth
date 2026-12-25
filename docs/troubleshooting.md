@@ -5,9 +5,9 @@ After reading this page you can find the usual cause of a symptom and the page t
 A refused credential is not logged by default, and every `401` looks the same on the wire. An auth
 server, a key set or a session store that cannot be used is logged; see [Logging](logging.md). If clients see a
 sign-in prompt while the auth service is down, see
-[the `503` opt-in](errors.md#answering-503-while-the-auth-service-is-down). To see why a request
-was refused, log `exc.reason` from an exception handler; see
-[Errors](errors.md#why-the-401s-are-identical).
+[the `503` opt-in](errors.md#answering-503-while-the-auth-service-is-down). To be told when an
+outage begins and when it is over, see [Outages](outages.md). To see why a request was refused, log
+`exc.reason` from an exception handler; see [Errors](errors.md#why-the-401s-are-identical).
 
 ## Every cookie request is `401`
 
@@ -93,7 +93,8 @@ met this were refused. The line names the cause:
 - "no outbound slot came free within queue_timeout": more requests wait for the auth server than
   `concurrency` lets through. The auth server is slow, or `concurrency` is too low for your traffic.
 
-The line is not repeated for each request, so do not count lines to measure an outage. See
+The line is not repeated for each request, so do not count lines to measure an outage; ask
+`auth.outages()`, see [Outages](outages.md). More on the line itself:
 [Mode C](mode-c-remote.md#when-the-auth-server-cannot-be-used).
 
 ## Mode B: every token is `401`, with a `WARNING` that no usable key set is on hand

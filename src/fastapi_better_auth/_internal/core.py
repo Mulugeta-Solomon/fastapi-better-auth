@@ -18,6 +18,7 @@ from .construction import validate_user_model, validated_verifiers
 from .containment import caught_as, starved_leaf, unwrapped
 from .errors import (
     AmbiguousCredentials,
+    AuthServiceUnavailable,
     BetterAuthError,
     ConfigurationError,
     InvalidCredential,
@@ -27,6 +28,7 @@ from .errors import (
 from .frameless import frameless
 from .models import Session, User
 from .openapi import declaring, schemes_for
+from .outages import Outage, OutageState
 from .own_frames import empty_own_frames
 from .unavailable import UNAUTHORIZED, UnavailablePolicy, unavailable_policy
 from .verifiers import PreparedVerifier, Verifier
@@ -51,7 +53,7 @@ GrantT = TypeVar("GrantT")
 
 Resolver = Callable[[HTTPConnection], Awaitable["Session[Any] | None"]]
 Dependency = Callable[..., Awaitable[Any]]
-Presented = list["tuple[Verifier, Any]"]
+Presented = list["tuple[Verifier, OutageState, Any]"]
 
 
 class _NotADependency:
@@ -158,6 +160,9 @@ class BetterAuth:
     ) -> None:
         self._unavailable = unavailable_policy(unavailable_status, unavailable_retry_after)
         self._verifiers = validated_verifiers(verifiers)
+        self._watched = tuple(
+            [(each, OutageState(each.credential_source)) for each in self._verifiers]
+        )
         self._nothing = _nothing_presented(self._verifiers)
         self._declared = declaring(schemes_for(self._verifiers))
         self._resolvers: dict[type[User], Resolver] = {}
@@ -208,6 +213,34 @@ class BetterAuth:
     def verifiers(self) -> tuple[Verifier, ...]:
         """The verifiers, in declared extraction order. A snapshot taken at construction."""
         return self._verifiers
+
+    def outages(self) -> tuple[Outage, ...]:
+        """The verifiers that keep refusing because a service they need cannot answer.
+
+        A verifier is listed once it has refused with `AuthServiceUnavailable` at least three times
+        one after another, over at least 30 seconds, with no session verified in between. It stays
+        listed until it verifies one:
+
+            for outage in auth.outages():
+                print(outage.credential_source, outage.since, outage.last)
+
+        Ask when you like: from a task of your own, or for a private metrics page. The answer is
+        read from memory, so nothing is awaited and no service is called. **Empty means "no lasting
+        refusals", not "healthy"**: a service that nobody has asked anything has refused nobody.
+
+        Every dependency of this bridge counts, and only what its verifiers answer. An
+        `AuthServiceUnavailable` raised by a `require` rule or a `require_membership` lookup does
+        not. Each process has a state of its own, and so has each bridge.
+
+        Not for a readiness or liveness check: an instance taken out of traffic is asked for no
+        session, so its entry would never end. `docs/outages.md` has a recipe for one alert and one
+        all-clear, and lists what is not seen here.
+
+        Returns:
+            One `Outage` for each verifier listed, in the order the verifiers were declared.
+        """
+        found = [state.outage() for _verifier, state in self._watched]
+        return tuple([each for each in found if each is not None])
 
     async def startup(self) -> None:
         """Run every verifier's optional `prepare()`, in declared order.
@@ -556,31 +589,43 @@ class BetterAuth:
         presented: Presented = []
         credential: object | None = None
         answer: Any = None
+        refusal: AuthServiceUnavailable | None = None
         try:
             try:
                 try:
-                    for verifier in self._verifiers:
+                    for verifier, state in self._watched:
                         credential = _extracted(verifier, connection)
                         if credential is not None:
-                            presented.append((verifier, credential))
+                            presented.append((verifier, state, credential))
                     credential = None
                     if len(presented) > 1:
-                        names = [_named(each) for each, _credential in presented]
+                        names = [_named(each) for each, _state, _credential in presented]
                         raise AmbiguousCredentials(reason=_ambiguity(names))
                     if not presented:
                         return None
-                    chosen, credential = presented[0]
-                    answer = await _verified(chosen, credential, user_model, self._unavailable)
+                    chosen, asked, credential = presented[0]
+                    noted = asked.version
+                    try:
+                        answer = await _verified(chosen, credential, user_model, self._unavailable)
+                    except AuthServiceUnavailable as caught:
+                        refusal = caught
                 finally:
                     credential = None
                     presented.clear()
-                return _checked(answer, chosen, user_model)
+                # Counted for `outages()` here: the credential is dropped, and nothing is in flight.
+                # The refusal is raised again as itself, once the handler that caught it is left.
+                if refusal is not None:
+                    asked.answered(noted, refused=True)
+                    raise refusal
+                answer = _checked(answer, chosen, user_model)
+                asked.answered(noted, refused=False)
+                return answer
             except MemoryError as exc:
                 starved = exc
             frameless(starved)
             raise starved
         finally:
-            answer = starved = None
+            answer = refusal = starved = None
 
 
 def _extracted(verifier: Verifier, connection: HTTPConnection) -> object | None:

@@ -685,6 +685,7 @@ EXEMPT: dict[tuple[str, str], str] = {
     ("core.py", "BetterAuth.require"): "builds a dependency; no request, no credential",
     ("core.py", "BetterAuth.require_membership"): "builds a dependency; no request, no credential",
     ("core.py", "BetterAuth.lifespan"): "its one call is `startup`, a site",
+    ("core.py", "BetterAuth.outages"): "reads counts and times; no request, no credential",
     ("csrf.py", "CsrfDisabled.check"): "`del session_token` and nothing else: nothing beneath it",
     ("redis_store.py", "RedisSessionStore.fetch_user_by_id"): "`return None`: nothing beneath it",
     ("redis_store.py", "RedisSessionStore.aclose"): "closes a client; holds no credential",
