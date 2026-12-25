@@ -31,8 +31,8 @@ refuses is still accepted here for as long as the old secret is in the list, unt
 ends. **After a leak, do not list the old secret at all:** whoever has it can sign a cookie for any
 session token they know.
 
-That is Mode A. In Mode C, Better Auth is asked on every request, so a cookie it refuses is a `401`
-whatever the list says, and that user signs in again.
+That is Mode A. In Mode C, Better Auth decides: a cookie it refuses is a `401` whatever the list says,
+and that user signs in again.
 
 **A CSRF token ends with the secret that signed it.** If `SignedDoubleSubmit` uses this secret too, a
 token made before the change is a `403` on an unsafe request until your front end asks for a new one.
