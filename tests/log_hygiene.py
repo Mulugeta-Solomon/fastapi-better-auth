@@ -343,9 +343,9 @@ COVERED_BY: Mapping[LogSite, str] = {
         module="diagnostics",
         level="warning",
         template=(
-            "two columns of table %s hold the same thing, %s and %s. This store reads the first,"
-            " which is wrong if Better Auth now writes the second. Remove the one it no longer"
-            " writes."
+            "two columns of table %s may hold the same thing, %s and %s. This store reads the first"
+            " and takes the second for a column of your own. If Better Auth writes the second,"
+            " remove the first."
         ),
     ): "test_a_second_spelling_warning_carries_only_names",
 }

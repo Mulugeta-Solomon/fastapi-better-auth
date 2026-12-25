@@ -1,23 +1,24 @@
 """The column a SQL store reads for each of Better Auth's fields.
 
 Better Auth's own migration and its Prisma schema name a column as the field, `expiresAt`. Its
-Drizzle generator names it `expires_at`, unless it is told `camelCase`. A field is read from the
-column of its own name or, where the table has none, from the snake-case one; everything past the
-statement knows it by its own name. Every other column keeps the name it has in the table.
+Drizzle generator names it `expires_at`, unless it is told `camelCase`. One table has one way of
+naming, and `names_in` finds which:
 
-The choice is made for each table on its own: `created_at` can be Better Auth's on one of the two
-tables and the application's own on the other.
+- **Better Auth's own names.** Every column is read under the name it has, and a snake-case one is
+  the application's own.
+- **Snake-case names.** A field is read from the column of its own name or, where the table has
+  none, from the snake-case one; everything past the statement knows it by its own name.
 
-No SQLAlchemy import, as in `sql_ids`: a table is the tuple of its column names here.
+Every other column keeps the name it has in the table. No SQLAlchemy import, as in `sql_ids`: a
+table is the tuple of its column names here.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..errors import ConfigurationError
-from .diagnostics import spelled_twice
 
 SNAKE_CASE: Mapping[str, str] = {
     "expiresAt": "expires_at",
@@ -33,19 +34,33 @@ SNAKE_CASE: Mapping[str, str] = {
 }
 """The fields with a second spelling. `id`, `token` and `banned` are one word, and have none."""
 
+FROM_THE_PLUGIN = frozenset({"impersonatedBy", "banReason", "banExpires"})
+"""The admin plugin's fields. They do not say how a table is named: without the plugin a
+`ban_expires` is the application's own, whatever it holds."""
+
 DECISIVE = frozenset({"expiresAt", "userId", "banExpires"})
-"""The fields a verdict rests on. Of two columns for one of them, one is no longer written, and
-nothing in the table says which. Read from the wrong one, a session Better Auth ended early still
-runs, a session belongs to another user, or a ban has lapsed that Better Auth still enforces."""
+"""The fields a verdict rests on. Nothing in a table says which of two columns for one of them
+Better Auth writes. Read from the wrong one, a session Better Auth ended early still runs, a session
+belongs to another user, or a ban has lapsed that Better Auth still enforces."""
 
-REPORTED = frozenset({"impersonatedBy"})
-"""Better Auth refuses nobody by this one, so two columns for it are a warning. The application
-reads it from the session, though, and the wrong one can hide who is acting."""
+REPORTED = frozenset({"impersonatedBy", "emailVerified"})
+"""Better Auth refuses nobody by these, so two columns for one are a warning. The application reads
+them, though: the wrong one can hide who is acting, or call an address verified."""
 
-TWO_SPELLINGS = (
-    "table {table} has both {pairs}. One of the two is left from another schema and no longer"
-    " written, and this store cannot tell which: the wrong one could let in what Better Auth"
-    " refuses. Remove the one Better Auth no longer writes."
+TWO_COLUMNS = (
+    "table {table} has both {pairs}, and this store cannot tell which one Better Auth writes: the"
+    " wrong one could let in what Better Auth refuses. Remove the one that Better Auth does not"
+    " write, or give it another name."
+)
+UNSEEN_BAN = (
+    "table {table} has {ends} and no column named banned. Better Auth's admin plugin declares the"
+    " two together, so banned has another name there, and this store would not see a ban. Give the"
+    ' store a SQL view that names that column banned: see "Which schemas the SQL stores read" in'
+    " docs/stores.md. If Better Auth no longer uses the admin plugin, remove {ends}."
+)
+MIXED = (
+    " It has {snake}, but {own} there has Better Auth's own name, and one table has one way of"
+    " naming: beside Better Auth's own names, a snake-case column is taken for the application's."
 )
 
 
@@ -53,43 +68,69 @@ TWO_SPELLINGS = (
 class TableNames:
     """One table's columns, with Better Auth's under its own names.
 
-    `columns` keeps the table's order. `stored` has the table's name for each field that is read
-    from its snake-case column, and `fields` the field each snake-case name can stand for.
+    `columns` keeps the table's order, and `in_the_table` is the same under the table's names.
+    `stored` has the table's name for each field that is read from its snake-case column, and
+    `twice` the other column of each field that is only reported (`REPORTED`). `own` is a field that
+    shows the table to have Better Auth's own names, or `None`.
     """
 
     columns: tuple[str, ...]
-    stored: Mapping[str, str]
-    fields: Mapping[str, str]
+    in_the_table: frozenset[str]
+    stored: Mapping[str, str] = field(default_factory=dict[str, str])
+    twice: Mapping[str, str] = field(default_factory=dict[str, str])
+    own: str | None = None
 
     def in_table(self, name: str) -> str:
         return self.stored.get(name, name)
 
-    def has(self, name: str) -> bool:
-        """Whether an allow-list may give this name: a column's own, or a field's other spelling."""
-        return name in self.columns or self.fields.get(name) in self.columns
+    def can_list(self, name: str) -> bool:
+        """Whether an allow-list may give this name: one the table has, or Better Auth's own name
+        for a column that is read from its snake-case one."""
+        return name in self.in_the_table or name in self.stored
+
+    def missing(self, fields: tuple[str, ...]) -> tuple[str, str] | None:
+        """The fields the table has no column for, and what to add about its names, for a message."""
+        absent = [name for name in fields if name not in self.columns]
+        if not absent:
+            return None
+        if self.own is None:
+            named = [
+                f"{name} (or {SNAKE_CASE[name]})" if name in SNAKE_CASE else name for name in absent
+            ]
+            return ", ".join(named), ""
+        beside = [SNAKE_CASE[name] for name in absent if SNAKE_CASE.get(name) in self.in_the_table]
+        about = MIXED.format(snake=" and ".join(beside), own=self.own) if beside else ""
+        return ", ".join(absent), about
 
 
 def names_in(table: str, columns: tuple[str, ...], fields: tuple[str, ...]) -> TableNames:
-    """Which of `columns` holds each of `fields`, or a `ConfigurationError` for one held twice."""
+    """How this table is named, or a `ConfigurationError` for two columns a verdict could rest on.
+
+    `fields` are Better Auth's for a table of this kind.
+    """
     spelled = {name: SNAKE_CASE[name] for name in fields if name in SNAKE_CASE}
-    twice = {own: snake for own, snake in spelled.items() if own in columns and snake in columns}
-    undecided = [f"{own} and {snake}" for own, snake in twice.items() if own in DECISIVE]
+    both = {own: snake for own, snake in spelled.items() if own in columns and snake in columns}
+    undecided = [f"{own} and {snake}" for own, snake in both.items() if own in DECISIVE]
     if undecided:
-        raise ConfigurationError(TWO_SPELLINGS.format(table=table, pairs=", ".join(undecided)))
-    for own, snake in twice.items():
-        if own in REPORTED:
-            spelled_twice(table, own, snake)
+        raise ConfigurationError(TWO_COLUMNS.format(table=table, pairs=", ".join(undecided)))
+    twice = {own: snake for own, snake in both.items() if own in REPORTED}
+    there = frozenset(columns)
+    telling = [own for own in spelled if own not in FROM_THE_PLUGIN]
+    alone = [own for own in telling if own in there and own not in both]
+    if alone:
+        return TableNames(columns, there, twice=twice, own=alone[0])
+    if there.isdisjoint([spelled[own] for own in telling]):
+        return TableNames(columns, there, twice=twice)
     stored = {
         own: snake for own, snake in spelled.items() if own not in columns and snake in columns
     }
     fields_by_column = {snake: own for own, snake in stored.items()}
-    return TableNames(
-        columns=tuple([fields_by_column.get(name, name) for name in columns]),
-        stored=stored,
-        fields={snake: own for own, snake in spelled.items()},
-    )
+    renamed = tuple([fields_by_column.get(name, name) for name in columns])
+    return TableNames(renamed, there, stored, twice)
 
 
-def both_spellings(name: str) -> str:
-    """A field for a message: `expiresAt (or expires_at)`, or its one name."""
-    return f"{name} (or {SNAKE_CASE[name]})" if name in SNAKE_CASE else name
+def refuse_an_unseen_ban(table: str, names: TableNames) -> None:
+    """A `user` table with the end of a ban and no `banned`: a `ConfigurationError`."""
+    if "banExpires" in names.columns and "banned" not in names.columns:
+        ends = names.in_table("banExpires")
+        raise ConfigurationError(UNSEEN_BAN.format(table=table, ends=ends))

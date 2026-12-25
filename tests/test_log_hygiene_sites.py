@@ -525,7 +525,7 @@ async def test_a_second_spelling_warning_carries_only_names(
         engine.dispose()
 
     assert found is not None
-    site = manifest_site("two columns of table %s hold the same thing")
+    site = manifest_site("two columns of table %s may hold the same thing")
     assert_template_fired(records, site)
     (line,) = [record for record in records if record.msg == site.template]
     assert line.args == ("<redacted>", "impersonatedBy", "impersonated_by")

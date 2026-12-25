@@ -16,8 +16,8 @@ not there and the admin plugin's fields are surfaced only where they exist.
 Identifiers are camelCase and one table is called `user`, which is a reserved word in Postgres.
 SQLAlchemy quotes both for us because it quotes anything that is not a plain lowercase
 non-reserved name - the statements are asserted against, so the day that changes is a red test
-and not a syntax error in production. Where a schema has the snake-case names Better Auth's Drizzle
-generator gives, only the column's name in the statement changes: `sql_names` decides that.
+and not a syntax error in production. Where a table has the snake-case names Better Auth's Drizzle
+generator gives, only the columns' names in the statement change: `sql_names` decides that.
 
 The one *type* read from the live database is that of the id columns (`session.id`,
 `session.userId`, `session.impersonatedBy`, `user.id`), from the same reflection call: a
@@ -62,10 +62,10 @@ from sqlalchemy.types import TypeEngine
 from ..errors import AuthServiceUnavailable, ConfigurationError
 from ..once import Once
 from ..reasons import fingerprint
-from .diagnostics import created_ahead, drifted, unusable
+from .diagnostics import created_ahead, drifted, spelled_twice, unusable
 from .records import StoredSession, StoredUser
 from .sql_ids import INT64_RANGE, IdKind, IntegerRange, bind_id, read_id
-from .sql_names import TableNames, both_spellings, names_in
+from .sql_names import TableNames, names_in, refuse_an_unseen_ban
 from .sql_widths import integer_range
 from .sqlalchemy_bound import (
     bounded_engine,
@@ -150,7 +150,7 @@ MISSING_REQUIRED = (
     " here. Point the store at the table Better Auth writes, or bring that table up to date with"
     " the schema your Better Auth server uses: its own migration's, Drizzle's or Prisma's. A name"
     " changed with Better Auth's `fields` option is not looked for: see \"Which schemas the SQL"
-    ' stores read" in docs/stores.md.'
+    ' stores read" in docs/stores.md.{names}'
 )
 UNKNOWN_COLUMN = (
     "table {table} has no column {columns}, which the allow-list passed for it names. Every name"
@@ -415,9 +415,10 @@ def plan_for(
 
     An allow-list narrows exactly that tail and nothing else; `_extras` carries that rule.
 
-    `present` and `types` have the tables' own names. `sql_names` finds Better Auth's columns among
-    them, for each table on its own, and refuses a table with two columns for one a verdict rests
-    on. The plan then knows them by Better Auth's names alone.
+    `present` and `types` have the tables' own names. `sql_names` finds how each table is named and
+    which of its columns are Better Auth's, and refuses a table with two columns for one a verdict
+    rests on. The plan then knows them by Better Auth's names alone. What it only reports is written
+    once both tables are accepted: a refused table is read again on every lookup.
 
     `types` is what reflection said about each column's type, read for the id columns alone;
     without it (or for a column it does not name) an id is text, the default Better Auth id.
@@ -437,6 +438,9 @@ def plan_for(
     user_columns = _accepted(
         user_table, user_names, USER_REQUIRED, USER_OPTIONAL, USER_ADMIN, allowed=user_allowed
     )
+    for table, names in ((session_table, session_names), (user_table, user_names)):
+        for own, snake in names.twice.items():
+            spelled_twice(table, own, snake)
     reflected_types = types or {}
     session_types = reflected_types.get(session_table, {})
     session_ids = _id_columns(session_types, SESSION_IDS, session_names, dialect)
@@ -485,11 +489,14 @@ def _accepted(
     allowed: tuple[str, ...] | None = None,
 ) -> tuple[str, ...]:
     columns = names.columns
-    absent = tuple(both_spellings(name) for name in required if name not in columns)
-    if absent:
-        raise ConfigurationError(MISSING_REQUIRED.format(table=table, columns=", ".join(absent)))
+    missing = names.missing(required)
+    if missing is not None:
+        absent, about = missing
+        raise ConfigurationError(MISSING_REQUIRED.format(table=table, columns=absent, names=about))
+    if "banExpires" in admin:
+        refuse_an_unseen_ban(table, names)
     if allowed is not None:
-        unknown = tuple(name for name in allowed if not names.has(name))
+        unknown = tuple(name for name in allowed if not names.can_list(name))
         if unknown:
             raise ConfigurationError(UNKNOWN_COLUMN.format(table=table, columns=", ".join(unknown)))
     drift = tuple(name for name in optional if name not in columns)

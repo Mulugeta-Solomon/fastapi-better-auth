@@ -117,20 +117,18 @@ def bound_not_below_deadline(bound: float, lookup_timeout: float) -> None:
 
 
 def spelled_twice(table: str, read: str, other: str) -> None:
-    """Two columns of one table for the same field of Better Auth's, neither of which refuses
-    anybody: one of them is no longer written, and the application may be reading that one.
+    """Two columns of one table that may be the same field of Better Auth's, which refuses nobody.
 
-    Once per store, when the schema is read. Three names of columns and tables, nothing from a row,
-    and no `Exception` of the logging leaves here.
+    The second may be left over, a copy, or the application's own, and nothing in the table says
+    which, so the line does not either. Once per store, when the schema is read and both tables are
+    accepted. Three names of tables and columns, nothing from a row.
     """
-    try:
+    with best_effort:
         logger.warning(
-            "two columns of table %s hold the same thing, %s and %s. This store reads the first,"
-            " which is wrong if Better Auth now writes the second. Remove the one it no longer"
-            " writes.",
+            "two columns of table %s may hold the same thing, %s and %s. This store reads the first"
+            " and takes the second for a column of your own. If Better Auth writes the second,"
+            " remove the first.",
             safe_label(table),
             safe_label(read),
             safe_label(other),
         )
-    except Exception:  # noqa: BLE001, S110 - reporting may not change the answer (`report_once`)
-        pass
