@@ -118,13 +118,14 @@ def _insert(table: str, row: Mapping[str, Any], columns: Sequence[tuple[str, str
 
 
 SQLITE_DATETIME = "%Y-%m-%d %H:%M:%S.%f"
-"""Exactly what SQLAlchemy's SQLite `DATETIME` writes, and the only thing its reader parses.
+"""Exactly what SQLAlchemy's SQLite `DATETIME` writes. Better Auth writes `iso` instead, which
+`test_sqlite_dates.py` seeds.
 
 Seeded as a string rather than as a `datetime`, because binding one through the DBAPI would go
 through `sqlite3`'s *default datetime adapter* - deprecated since Python 3.12, and this project
 turns warnings into errors, so the fixture would be red on every interpreter from 3.12 up. The
-value is normalized to UTC first: SQLite columns carry no offset, better-auth writes UTC into
-them, and that is the trap the store is being tested against.
+value is normalized to UTC first: this text carries no offset, and that is the trap the store is
+being tested against.
 """
 
 
@@ -641,11 +642,11 @@ def wire_session(**overrides: Any) -> dict[str, Any]:
         "id": SESSION_ID,
         "ipAddress": "",
         "userAgent": "python-httpx/0.28.1",
-        "expiresAt": _iso(EXPIRES_AT),
+        "expiresAt": iso(EXPIRES_AT),
         "userId": USER_ID,
         "token": TOKEN,
-        "createdAt": _iso(NOW),
-        "updatedAt": _iso(NOW),
+        "createdAt": iso(NOW),
+        "updatedAt": iso(NOW),
     }
     payload.update(overrides)
     return payload
@@ -657,8 +658,8 @@ def wire_user(**overrides: Any) -> dict[str, Any]:
         "email": "seed@example.com",
         "emailVerified": False,
         "image": None,
-        "createdAt": _iso(NOW),
-        "updatedAt": _iso(NOW),
+        "createdAt": iso(NOW),
+        "updatedAt": iso(NOW),
         "role": None,
         "banned": False,
         "banReason": None,
@@ -669,7 +670,7 @@ def wire_user(**overrides: Any) -> dict[str, Any]:
     return payload
 
 
-def _iso(moment: datetime) -> str:
+def iso(moment: datetime) -> str:
     """`Date.prototype.toISOString()`: always UTC, always a `Z`, always three fractional digits."""
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + (
         f"{moment.microsecond // 1000:03d}Z"

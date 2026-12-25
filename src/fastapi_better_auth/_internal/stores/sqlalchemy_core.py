@@ -32,6 +32,7 @@ import hmac
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, cast
 
 from sqlalchemy import (
@@ -40,6 +41,7 @@ from sqlalchemy import (
     Column,
     Connection,
     DateTime,
+    Dialect,
     Engine,
     Integer,
     MetaData,
@@ -51,6 +53,7 @@ from sqlalchemy import (
     inspect,
     select,
 )
+from sqlalchemy.dialects import sqlite
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.types import TypeEngine
@@ -74,7 +77,7 @@ from .sqlalchemy_bound import (
     timeout_statement,
 )
 from .stored_times import AHEAD_MINUTES, is_ahead
-from .upstream import as_db_flag, as_moment, as_text
+from .upstream import UTC_SUFFIXES, as_db_flag, as_moment, as_text
 
 # Re-exported so the two store modules can name the exception class in an `except` without
 # importing `sqlalchemy` itself - they have to import cleanly when the extra is absent (D-146). The
@@ -149,6 +152,7 @@ UNKNOWN_COLUMN = (
     " on an allow-list has to exist on the table it belongs to - check the spelling against the"
     " live schema, or take the name off the list."
 )
+NO_INSTANT = "a stored date has a zone and no time, which names no instant"
 BLANK_NAME = "{parameter} must be a non-empty table name; got {value!r}."
 SAME_NAME = "session_table and user_table are both {value!r}; they name two different tables."
 NOT_A_SEQUENCE = (
@@ -311,6 +315,39 @@ def _id_columns(
     return found
 
 
+class _SqliteMoment(sqlite.DATETIME):
+    """SQLite's date text, with the `Z` Better Auth ends it with read on every Python.
+
+    SQLAlchemy's own type hands the text to `datetime.fromisoformat`, which takes that suffix only
+    since Python 3.11. It is rewritten first, as `as_moment` does, and SQLAlchemy still reads
+    everything, so Python 3.10 reads what a newer one reads. That includes one oddity of the parser:
+    it passes over a stray digit before the suffix, and `10:04:175Z` is 10:04:17.
+    """
+
+    def result_processor(self, dialect: Dialect, coltype: object) -> Any:
+        read = super().result_processor(dialect, coltype)
+        if read is None:
+            return None
+
+        def process(value: Any) -> datetime | None:
+            if not isinstance(value, str) or not value.endswith(UTC_SUFFIXES):
+                return read(value)
+            # The parser passes over one stray character before an offset: 3.10 reads `17Z+00:00`.
+            if not value[-2:-1].isdigit():
+                return read(value)
+            moment = read(f"{value[:-1]}+00:00")
+            # After a day alone the parser takes the `+` for its separator, and drops the zone.
+            if moment is None or moment.tzinfo is None:
+                raise ValueError(NO_INSTANT)
+            return moment
+
+        return process
+
+
+STORED_MOMENT = DateTime(timezone=True).with_variant(_SqliteMoment(), "sqlite")
+"""A date column. A dialect other than SQLite never sees the variant, and reads as it always did."""
+
+
 def _column(name: str, id_column: IdColumn = TEXT_ID) -> Column[Any]:
     """Typed where this library knows the type, and deliberately untyped where it does not.
 
@@ -327,7 +364,7 @@ def _column(name: str, id_column: IdColumn = TEXT_ID) -> Column[Any]:
     if id_column.kind is not IdKind.TEXT:
         return Column(name)
     if name in MOMENTS:
-        return Column(name, DateTime(timezone=True))
+        return Column(name, STORED_MOMENT)
     if name in TYPED_BOOL:
         return Column(name, Boolean)
     if name in KNOWN and name not in RAW_FLAGS:

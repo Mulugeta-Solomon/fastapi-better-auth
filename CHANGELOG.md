@@ -53,6 +53,9 @@ notes". The full release notes for each version are on the
 
 ### Fixed
 
+- **On Python 3.10, `SqlAlchemySessionStore` and `SyncStoreAdapter` could not read the dates Better
+  Auth writes into SQLite.** Every session there was a `401`, with a `WARNING` that the lookup could
+  not complete. Python 3.11 and later, and other databases, were not affected.
 - **The warning about Better Auth's `session_data` cookie did not know that cookie in numbered
   parts,** which is how Better Auth writes it when the value is long. It now knows both forms. The
   cookie was never read, in either form.

@@ -302,11 +302,12 @@ class SqlAlchemySessionStore(CoreStore):
     type: a SQLAlchemy `Uuid` column there reflects as `CHAR(32)` and is read as its stored text.
 
     **Timestamps.** Postgres `timestamptz` answers an aware `datetime` and is the tested path.
-    SQLite, MySQL and a Postgres `timestamp` column answer a naive one, because those columns
-    carry no offset - it is read as UTC. That is right for SQLite. For the other two, run Better
-    Auth with `TZ=UTC`: it can write its server's local time there, and every expiry and ban is
-    then wrong by that server's offset. The store logs one WARNING when a session seems to have
-    been created in the future, and refuses nobody for it. See "Stored times" in `docs/stores.md`.
+    SQLite answers one too, for the text Better Auth writes there, which ends in `Z`. SQLite text
+    with no zone, MySQL and a Postgres `timestamp` column answer a naive one, and it is read as UTC.
+    That is right for SQLite. For the other two, run Better Auth with `TZ=UTC`: it can write its
+    server's local time there, and every expiry and ban is then wrong by that server's offset. The
+    store logs one WARNING when a session seems to have been created in the future, and refuses
+    nobody for it. See "Stored times" in `docs/stores.md`.
 
     **Every column of the two tables is read by default**, including a deployment's own
     `additionalFields`, so they reach the record's `payload` the same way they reach the Redis
