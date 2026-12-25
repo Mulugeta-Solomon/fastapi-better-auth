@@ -88,13 +88,16 @@ def written(
     }
 
 
-async def status(store: Store) -> int:
-    """What a request with the seeded session's cookie is answered."""
+async def status(store: Store, *, times: int = 1) -> int:
+    """What a request with the seeded session's cookie is answered: the last of `times`."""
     app = session_app(BetterAuth(verifiers=[verifier(store, lookup_timeout=LONG)]))
     transport = httpx.ASGITransport(app=app)
+    answers: list[int] = []
     async with httpx.AsyncClient(transport=transport, base_url="https://api.example.com") as http:
-        answer = await http.get("/required", headers={"cookie": f"{COOKIE}={sign(TOKEN)}"})
-    return answer.status_code
+        for _ in range(times):
+            answer = await http.get("/required", headers={"cookie": f"{COOKIE}={sign(TOKEN)}"})
+            answers.append(answer.status_code)
+    return answers[-1]
 
 
 def outages(records: list[logging.LogRecord]) -> list[str]:
@@ -276,10 +279,11 @@ NO_DATE: dict[str, object] = {
     "the small suffix twice": "2999-12-31T10:04:17zz",
     "a letter before the suffix": "2999-12-31T10:04:17xz",
     "a day and no time": "2999-12-31Z",
-    "a number": 32_503_636_800_000,
+    "a number of seconds": 32_503_636_800,
+    "a letter before the large suffix": "2999-12-31T10:04:17xZ",
 }
 """Each would still be ahead of any clock if a part of it were read, so a store that reads one
-accepts the session. A plain rewrite of the suffix lets four of them in. In `2999-12-31+00:00` the
+accepts the session. A plain rewrite of the suffix lets five of them in. In `2999-12-31+00:00` the
 parser takes the `+` for the separator and reads a midnight with no zone; and it passes over one
 stray character before an offset, on Python 3.10 a `Z` too."""
 

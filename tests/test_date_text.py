@@ -2,8 +2,8 @@
 
 Better Auth writes `Date.toISOString()`: a day, a time and a `Z`. `datetime.fromisoformat` reads
 more than that, and not the same on every Python: it passes over one stray character before an
-offset, it takes the `+` after a day alone for the separator, and since 3.11 it reads a run of
-digits as a day. `as_moment` (Redis and `get-session` documents) and the SQLite date type of the
+offset, it takes the `+` after a day alone for the separator, and since 3.11 it reads a
+number as a day. `as_moment` (Redis and `get-session` documents) and the SQLite date type of the
 SQL stores follow one rule about it, so each row here is asked of both.
 """
 
@@ -56,6 +56,7 @@ NO_INSTANT: dict[str, str] = {
     "a small two": "2999-12-31 10:04:17.415000\u00b2Z",
     "milliseconds, as text": "2999123110417",
     "milliseconds, as text, with the suffix": "2999123110417Z",
+    "a float, as text": "2999123110417.0",
     "a day, as digits": "29991231",
     "only the suffix": "Z",
     "nothing": "",
@@ -106,7 +107,7 @@ def test_an_offset_is_kept(read: Reader) -> None:
 @pytest.mark.parametrize("text", list(NO_INSTANT.values()), ids=list(NO_INSTANT))
 async def test_a_stored_session_whose_expiry_names_no_instant_is_a_miss(text: str) -> None:
     value = stored(session=wire_session(expiresAt=text))
-    store = RedisSessionStore(client=RecordingRedis({TOKEN: value}))  # type: ignore[arg-type]
+    store = RedisSessionStore(client=RecordingRedis({TOKEN: value}))
 
     assert await store.fetch_session_by_token(TOKEN) is None
 
@@ -115,7 +116,7 @@ async def test_a_stored_session_whose_expiry_names_no_instant_is_a_miss(text: st
 @pytest.mark.parametrize("text", list(NO_INSTANT.values()), ids=list(NO_INSTANT))
 async def test_a_user_whose_ban_end_names_no_instant_is_refused(text: str) -> None:
     value = stored(user=wire_user(banned=True, banExpires=text))
-    store = RedisSessionStore(client=RecordingRedis({TOKEN: value}))  # type: ignore[arg-type]
+    store = RedisSessionStore(client=RecordingRedis({TOKEN: value}))
 
     assert await store.fetch_session_by_token(TOKEN) is None
 
@@ -123,7 +124,7 @@ async def test_a_user_whose_ban_end_names_no_instant_is_refused(text: str) -> No
 @pytest.mark.anyio
 async def test_a_stored_session_with_the_text_better_auth_writes_is_found() -> None:
     value = stored(session=wire_session(expiresAt="2999-12-31T10:04:17.000Z"))
-    store = RedisSessionStore(client=RecordingRedis({TOKEN: value}))  # type: ignore[arg-type]
+    store = RedisSessionStore(client=RecordingRedis({TOKEN: value}))
 
     found = await store.fetch_session_by_token(TOKEN)
 

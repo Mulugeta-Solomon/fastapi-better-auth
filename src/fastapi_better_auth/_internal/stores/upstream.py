@@ -3,13 +3,30 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .records import has_usable_offset
 
 UTC_SUFFIXES = ("Z", "z")
 NO_INSTANT = "a stored date is text that names no instant"
+
+EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+FIRST_MILLISECOND = 100_000_000_000
+LAST_MILLISECOND = 253_402_300_799_999
+"""March 1973 and the end of the year 9999. Seconds up to the year 5138 lie below the first."""
+NOT_MILLISECONDS = (
+    "a stored date is a number, but not a whole number of milliseconds since 1970 that lies"
+    " between the years 1973 and 9999"
+)
+
+
+class NotMillisecondsSince1970(ValueError):
+    """A stored number that is no date.
+
+    The line about a lookup that could not complete names the error's class and never its text, so
+    the class says what the column should have held.
+    """
 
 
 def as_moment(value: Any) -> datetime | None:
@@ -47,16 +64,17 @@ def text_moment(text: str, parse: Callable[[str], datetime]) -> datetime:
 
     `parse` is `datetime.fromisoformat`, or SQLAlchemy's own reader in front of it. That parser
     takes the `Z` Better Auth ends a date with only since Python 3.11, so the suffix is rewritten
-    as an offset. It also reads text that is no date, and what differs by version:
+    as an offset. It also reads text that is no date, and not the same text on every version:
 
     - it passes over one stray character before an offset. An ASCII digit there is left to it, so
       `10:04:175Z` is 10:04:17 on every Python; anything else is refused;
     - after a day alone it takes the `+` for its separator and drops the zone;
-    - since 3.11 a run of digits is a day, and milliseconds stored as text can be one long past.
+    - since 3.11 it takes eight digits for a day, and a number of milliseconds kept as text can
+      then be a day long past. Text that is a number is refused.
     """
     marked = text.endswith(UTC_SUFFIXES)
     body = text[:-1] if marked else text
-    if body.isdigit():
+    if body.replace(".", "", 1).isdigit():
         raise ValueError(NO_INSTANT)
     if not marked:
         return parse(text)
@@ -67,6 +85,19 @@ def text_moment(text: str, parse: Callable[[str], datetime]) -> datetime:
     if moment.tzinfo is None:
         raise ValueError(NO_INSTANT)
     return moment
+
+
+def millisecond_moment(value: float) -> datetime:
+    """The instant a whole number of milliseconds names, or `NotMillisecondsSince1970`.
+
+    Seconds are never guessed from the size of a number: Better Auth reads a number of seconds in
+    such a column as January 1970, and a store that read it as today would honour a session Better
+    Auth has expired.
+    """
+    # `type`, not `isinstance`: a `bool` is an `int` too, and is no date.
+    if type(value) is not int or not FIRST_MILLISECOND <= value <= LAST_MILLISECOND:
+        raise NotMillisecondsSince1970(NOT_MILLISECONDS)
+    return EPOCH + timedelta(milliseconds=value)
 
 
 def _instant(value: datetime) -> datetime | None:

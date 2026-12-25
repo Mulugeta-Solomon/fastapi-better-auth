@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import hmac
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, cast
@@ -77,7 +77,7 @@ from .sqlalchemy_bound import (
     timeout_statement,
 )
 from .stored_times import AHEAD_MINUTES, is_ahead
-from .upstream import as_db_flag, as_moment, as_text, text_moment
+from .upstream import as_db_flag, as_moment, as_text, millisecond_moment, text_moment
 
 # Re-exported so the two store modules can name the exception class in an `except` without
 # importing `sqlalchemy` itself - they have to import cleanly when the extra is absent (D-146). The
@@ -315,15 +315,22 @@ def _id_columns(
 
 
 class _SqliteMoment(sqlite.DATETIME):
-    """SQLite's date text, read by `text_moment`'s rule: the `Z` Better Auth ends it with on every
-    Python, and no text that names no instant. SQLAlchemy's own reader still parses it."""
+    """A date as SQLite keeps it, which has no type for one: text, or whole milliseconds.
+
+    Better Auth's own migration and Prisma's driver adapters write text; its Drizzle schema and
+    Prisma's own engine write numbers, and one column can hold both. `text_moment` has the rule for
+    text, and SQLAlchemy's own reader still parses it.
+    """
 
     def result_processor(self, dialect: Dialect, coltype: object) -> Any:
-        read = super().result_processor(dialect, coltype)
-        if read is None:
+        stock = super().result_processor(dialect, coltype)
+        if stock is None:
             return None
+        read = cast("Callable[[Any], datetime]", stock)
 
         def process(value: Any) -> datetime | None:
+            if isinstance(value, (int, float)):
+                return millisecond_moment(value)
             return text_moment(value, read) if isinstance(value, str) else read(value)
 
         return process
