@@ -1,9 +1,9 @@
 """Every log call in `src/` stands inside `with best_effort:`, or is listed here with its reason.
 
 `logging` lets the error of a deployment's own filter or handler out of `logger.warning(...)`. A
-line may not change an answer, so the library drops such an error, in one place. This file reads
-`src/` by its syntax tree and fails on a new log call that is outside that place, on a new caller of
-a line listed here, and on a way of logging that the reading would not see.
+line may not change an answer, so the library drops such an error. This file reads `src/` by its
+syntax tree and fails on a new log call that is outside `with best_effort:`, on a new caller of a
+line listed here, and on a way of logging that the reading would not see.
 """
 
 from __future__ import annotations
@@ -115,9 +115,9 @@ def caller_problems(
         return []
     said = (
         f"`{name}` is read at {dict(found)} and listed at {dict(listed)}. Its line stands outside"
-        f" `with {GUARD}:` and is safe only because of who calls it: a new caller must drop what"
-        " the line raises, as the listed ones do, or the line must get the guard. Then list the"
-        " caller in `CALLERS_OF_UNGUARDED`"
+        f" `with {GUARD}:`, so only another guard drops what the logging raises there: `failed` has"
+        " its own, and each other line has its listed caller's. Without one the error changes the"
+        " answer. See to that, then list the caller in `CALLERS_OF_UNGUARDED`"
     )
     return [said]
 
@@ -313,7 +313,7 @@ def test_a_new_caller_of_a_listed_line_is_found(writer: str, source: str) -> Non
     (problem,) = caller_problems([(tree, PLANTED)], writer, {})
 
     assert "'planted.py:later': 1" in problem
-    assert "safe only because of who calls it" in problem
+    assert "Without one the error changes the answer" in problem
 
 
 def test_a_caller_by_an_import_s_alias_is_found() -> None:

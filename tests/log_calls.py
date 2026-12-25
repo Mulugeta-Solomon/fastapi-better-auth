@@ -1,6 +1,6 @@
 """Every log call in `src/`, read by its syntax tree: which function makes it, and what guards it.
 
-A call is guarded when it is written inside `with best_effort:`, the one place that drops what a
+A call is guarded when it is written inside `with best_effort:`, which drops what a
 deployment's log filter or handler raises. The block may hold log calls, and an `if` that chooses
 between them and calls nothing: whatever else stood there would have its own errors dropped too,
 and so would an error of what a line's arguments call, unless `ALLOWED_IN_ARGUMENTS` names it.
