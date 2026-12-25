@@ -131,22 +131,45 @@ Both SQL stores read the tables these make, and need no setting to tell them apa
 
 With `usePlural`, pass `session_table="sessions"` and `user_table="users"`.
 
-**Whatever a column is called, `session.raw` and your user model get Better Auth's own names**, such
-as `expiresAt`. Your own columns keep the name they have in the table, so a field that Drizzle calls
-`phone_number` arrives as `phone_number`. `session_columns=` and `user_columns=` take the names in
-the table, and a Better Auth column under either of its two names.
+**One table has one way of naming.** Most of Better Auth's columns are named in one of two ways, and
+the store decides once for each table:
+
+- **Better Auth's own names**, when the `session` table has one of `expiresAt`, `userId`,
+  `createdAt`, `updatedAt`, `ipAddress` and `userAgent` without its snake-case form beside it. For
+  the `user` table it is one of `emailVerified`, `createdAt` and `updatedAt`. A snake-case column in
+  such a table is yours: it keeps its name and its value, and the store gives it no meaning, also
+  when it is called `ban_expires`.
+- **Snake-case names**, otherwise.
+
+`session.raw` and your user model get Better Auth's own names either way, such as `expiresAt`. That
+holds for its core fields and the admin plugin's. Your own columns, and those of another plugin, keep
+the name they have in the table: Drizzle's `two_factor_enabled` arrives as `two_factor_enabled`.
+`session_columns=` and `user_columns=` take the names in the table, or Better Auth's own name for a
+column that the store reads in snake case.
 
 **A table with two columns for `expiresAt`, `userId` or `banExpires` stops the store**, for example
-one with both `banExpires` and `ban_expires`. One of them is left from another schema, and the store
-cannot tell which: read from the old one, a running ban could look like one that is over.
-`connect()` raises a `ConfigurationError` that names both. Remove the one Better Auth no longer
-writes. Two columns for `impersonatedBy` are one `WARNING`, and `impersonatedBy` is read. Beside any
-other Better Auth column, the snake-case one is taken for your own and passed on.
+one with both `banExpires` and `ban_expires`. The second may be left over, a copy, or your own, and
+the store cannot tell which one Better Auth writes: read from the wrong one, a running ban could look
+like one that is over. `connect()` raises a `ConfigurationError` that names both. Remove the one that
+Better Auth does not write, or give it another name. A generated `"expiresAt"` column that only
+copies `expires_at` for this library is not needed: remove it.
+
+Two columns for `impersonatedBy` or `emailVerified` are one `WARNING`, and the one with Better Auth's
+own name is read. Beside any other Better Auth column, the snake-case one is taken for your own and
+passed on.
+
+**A `user` table with `banExpires` and no `banned` stops the store.** Better Auth's admin plugin
+declares the two together, so `banned` has another name there, and the store would not see a ban.
+Give the store a view that names it `banned`, as below.
 
 **The SQL stores do not read these two:**
 
-- **A column renamed with Better Auth's `fields` option.** The store looks for Better Auth's own
-  name and its snake-case form, and for no other.
+- **A column renamed with Better Auth's `fields` option.** The store looks for no other names than
+  those above, and in a table with Better Auth's own names a snake-case one is such another name. A
+  renamed `expiresAt` or `userId` stops the store, and so does a renamed `banned` beside
+  `banExpires`. **If `banned` and `banExpires` are both renamed, the store takes the table for one
+  without the admin plugin: it sees no ban, refuses nobody for one, and logs nothing.** If only
+  `banExpires` is renamed, a ban that has ended is still refused.
 - **SQLite dates in seconds.** Better Auth's Drizzle generator declared dates
   `{ mode: "timestamp" }`, which is seconds, before 1.3.24. Such a session is a miss (a `401`), and
   a `WARNING` on every lookup names the column and says that it "is a number, but not whole
@@ -176,7 +199,11 @@ FROM "user";
 
 Pass `session_table="auth_session"` and `user_table="auth_user"`. For a renamed column, write
 `is_banned AS banned` in the same place. Without the admin plugin, leave its columns out:
-`impersonated_by`, `role`, `banned`, `ban_reason` and `ban_expires`.
+`impersonated_by`, `role`, `banned`, `ban_reason` and `ban_expires`. A view has one way of naming
+too, so name all of its columns the same way.
+
+**Add your own columns to the view,** and those of other plugins. A column the view leaves out does
+not reach `session.raw` or your user model.
 
 ### Stored times
 

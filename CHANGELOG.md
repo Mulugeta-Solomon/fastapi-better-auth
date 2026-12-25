@@ -28,9 +28,28 @@ notes". The full release notes for each version are on the
   number would stand. From `RemoteVerifier`'s startup probe it is a `ConfigurationError`, which is
   remembered until the application restarts. `HttpxTransport` and `Httpx2Transport` always give an
   `int`.
+- **A SQL store does not start on a table with two columns for `expiresAt`, `userId` or
+  `banExpires`,** such as `expiresAt` beside `expires_at`: it cannot tell which one Better Auth
+  writes. Remove the one that Better Auth does not write, or give it another name. That includes a
+  generated `"expiresAt"` column that only copies `expires_at` for this library: the store reads
+  `expires_at` itself.
+- **A SQL store does not start on a `user` table with `banExpires` and no `banned`.** Better Auth's
+  admin plugin declares the two together, so `banned` has another name there and the store would not
+  see a ban. Give the store a view that names it `banned`; see
+  [Which schemas the SQL stores read](docs/stores.md#which-schemas-the-sql-stores-read).
+- **A `user` table with snake-case names, beside a `session` table with Better Auth's own, is read as
+  Better Auth's.** Your user model gets `emailVerified`, `createdAt` and `updatedAt` where it got
+  `email_verified`, `created_at` and `updated_at`, so a field with
+  `validation_alias="email_verified"` falls back to its default: change the alias. Dates arrive as
+  `datetime`, and a ban ends at its `ban_expires`. In a table with Better Auth's own names, a
+  snake-case column is still yours.
 
 ### Added
 
+- **The SQL stores read the tables that Better Auth generates for Drizzle and Prisma,** without a
+  setting: snake-case column names, and on SQLite dates in whole milliseconds. Two columns for
+  `impersonatedBy` or `emailVerified` in one table are a `WARNING`. See
+  [Which schemas the SQL stores read](docs/stores.md#which-schemas-the-sql-stores-read).
 - **`RemoteVerifier` logs a `WARNING` when it cannot use the auth server.** An auth server that
   could not be reached, timed out, or answered an error or something that is no session refused every
   request and left nothing in the log. So did a full outbound queue. The line names the address and
@@ -56,6 +75,10 @@ notes". The full release notes for each version are on the
 - **One stored session is one user.** `RedisSessionStore` read the revocation time by
   `session.userId` and handed on the user in the same document, without comparing the two. It now
   compares them and answers a miss when they differ. `RemoteVerifier` does not compare them.
+- **A stored SQLite date that cannot be read is a miss,** with a `WARNING` that names the column. The
+  request is a `401`, also with `unavailable_status=503`: the database did answer.
+- **Text that names no instant is no date,** in every store and in remote mode: a day with no time, a
+  stray character before the `Z`, or a number written as text. Better Auth writes none of these.
 
 ### Fixed
 

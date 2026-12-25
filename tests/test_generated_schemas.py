@@ -18,7 +18,13 @@ from typing import Any
 import pytest
 from sqlalchemy import Uuid
 
-from fastapi_better_auth import AdminUser, SqlAlchemySessionStore, SyncStoreAdapter, User
+from fastapi_better_auth import (
+    AdminUser,
+    ConfigurationError,
+    SqlAlchemySessionStore,
+    SyncStoreAdapter,
+    User,
+)
 from fastapi_better_auth._internal.stores import sqlalchemy_core
 from fastapi_better_auth._internal.stores.sqlalchemy_core import Discovered
 from fastapi_better_auth._internal.stores.upstream import NOT_MILLISECONDS
@@ -230,6 +236,36 @@ async def test_dates_in_seconds_are_refused_and_read_through_the_documented_view
     assert found.expires_at == now + PEOPLE[person].expires
     assert await status(store, token=token_of(person)) == PEOPLE[person].answer
     assert said(records) == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("person", ["banned", "banned for good", "ban over", "live"])
+async def test_a_renamed_banned_and_an_own_column_are_read_through_the_documented_view(
+    build: StoreFixture, person: str
+) -> None:
+    """The page says how: `is_banned AS banned` in the same place, and your own columns added."""
+    path = build.fresh_path()
+    make_database(path, replace(GENERATED["drizzle"], written=seconds), this_second())
+    session_view, user_view = documented_views()
+    assert " banned," in user_view
+    run_sql(
+        path,
+        'ALTER TABLE "user" RENAME COLUMN banned TO is_banned',
+        session_view,
+        user_view.replace(" banned,", " is_banned AS banned, phone_number,"),
+    )
+    plain, _ = build.over(path)
+    with pytest.raises(ConfigurationError, match="no column named banned"):
+        await plain.connect()
+    store, _ = build.over(path, session_table="auth_session", user_table="auth_user")
+
+    found = await store.fetch_session_by_token(token_of(person))
+
+    assert found is not None
+    assert found.user is not None
+    assert found.user.banned is PEOPLE[person].banned
+    assert found.user.payload["phone_number"] == "+100"
+    assert await status(store, token=token_of(person)) == PEOPLE[person].answer
 
 
 # ---------------------------------------------------------------- ids the database makes

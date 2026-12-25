@@ -105,8 +105,8 @@ class CoreStore(ABC):
         what the first lookup would have done anyway.
 
         Raises:
-            ConfigurationError: If a table is absent, is missing a column every lookup reads, or
-                has two columns for one a verdict rests on.
+            ConfigurationError: If a table is absent, is missing a column every lookup reads, has
+                two columns for one a verdict rests on, or has a ban's end and no `banned`.
             SQLAlchemyError: A database error while reading, as SQLAlchemy raised it (a
                 `DBAPIError`, the driver's own error under `.orig`) - one a
                 `statement_timeout=` bound ended included. Nothing is kept: the next call, or
@@ -293,10 +293,12 @@ class SqlAlchemySessionStore(CoreStore):
     better-auth column that is missing is a loud warning naming it; a missing admin column is
     silence, because that plugin is optional upstream.
 
-    **Better Auth's own column names, or the snake-case ones its Drizzle generator makes.** A field
-    is read from `expiresAt` or, where the table has no such column, from `expires_at`; records
-    carry Better Auth's names either way. A table with both, for a field a verdict rests on, is a
-    `ConfigurationError`. See "Which schemas the SQL stores read" in `docs/stores.md`.
+    **Better Auth's own column names, or the snake-case ones its Drizzle generator makes.** One table
+    has one way of naming, `expiresAt` or `expires_at`, and records carry Better Auth's names either
+    way. In a table with Better Auth's own names, a snake-case column is the application's. A table
+    with two columns for a field a verdict rests on is a `ConfigurationError`, and so is a `user`
+    table with `banExpires` and no `banned`. See "Which schemas the SQL stores read" in
+    `docs/stores.md`.
 
     **Ids the database generates.** Discovery also reads the type of the id columns
     (`session.id`, `session.userId`, `session.impersonatedBy`, `user.id`). Where a deployment lets
@@ -396,7 +398,8 @@ class SqlAlchemySessionStore(CoreStore):
             a positive, finite number of seconds within what Postgres accepts or is set on an
             engine that is not PostgreSQL, or - from `connect()` or the first lookup - if the
             schema cannot answer a lookup at all, if a table has two columns for a field a verdict
-            rests on, if an allow-list names a column the table does not have, or if
+            rests on, if a `user` table has the end of a ban and no `banned`, if an allow-list
+            names a column the table does not have, or if
             `statement_timeout` is set on an engine in `AUTOCOMMIT` (from a lookup too, when the
             engine was switched after `connect()`).
     """
