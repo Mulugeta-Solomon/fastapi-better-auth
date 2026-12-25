@@ -397,6 +397,13 @@ ANSWERS: dict[str, Answer] = {
     "an interrupt at the 429 warning": Answer(
         _whole(status=429), KeyboardInterrupt, "", "remote_backoff.py:observe", interrupted=True
     ),
+    "an interrupt at the warning that the call could not be used": Answer(
+        _whole(status=500),
+        KeyboardInterrupt,
+        "",
+        "remote_response.py:_status_failure",
+        interrupted=True,
+    ),
     "an interrupt at the session warning": Answer(
         _shaped(lambda document: {"session": document["session"]}),
         KeyboardInterrupt,
