@@ -36,6 +36,7 @@ COMPOSE = (
 SERVICES = (
     "auth",
     "auth-redis",
+    "auth-preserve",
     "auth-strict",
     "auth-throttled",
     "auth-cookies",

@@ -65,6 +65,14 @@ const useSecureCookies = switchSetting("USE_SECURE_COOKIES");
 const cookiePrefix = setting("COOKIE_PREFIX");
 const crossSubDomainDomain = setting("CROSS_SUBDOMAIN_DOMAIN");
 const generateId = idMode("GENERATE_ID");
+// The kept-rows server (:3107): each variable sets one upstream `session` option, and with neither
+// set there is no `session` key at all, so the other servers keep upstream's defaults.
+const storeSessionInDatabase = switchSetting("STORE_SESSION_IN_DATABASE");
+const preserveSessionInDatabase = switchSetting("PRESERVE_SESSION_IN_DATABASE");
+const session = {
+  ...(storeSessionInDatabase !== undefined && { storeSessionInDatabase }),
+  ...(preserveSessionInDatabase !== undefined && { preserveSessionInDatabase }),
+};
 const advanced = {
   ...(useSecureCookies !== undefined && { useSecureCookies }),
   ...(cookiePrefix !== undefined && { cookiePrefix }),
@@ -88,6 +96,7 @@ export const auth = betterAuth({
   plugins: [jwt(), bearer({ requireSignature }), admin()],
   ...(rateLimit && { rateLimit }),
   ...(Object.keys(advanced).length > 0 && { advanced }),
+  ...(Object.keys(session).length > 0 && { session }),
   ...(redis && {
     // All five methods the interface declares, identically at 1.7.1 and 1.7.3
     // (@better-auth/core/dist/db/type.d.mts:148-193). EXPIRE ... NX is what makes

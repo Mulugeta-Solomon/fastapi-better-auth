@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { auth, pool } from "./auth.mjs";
@@ -29,8 +30,14 @@ async function seed() {
   console.log(`promoted ${ADMIN_EMAIL} to admin`);
 }
 
+// Read from the file: `better-auth/package.json` is not in the package's `exports`. The live
+// lane asks for it where what a test expects differs between versions.
+const installed = new URL("../node_modules/better-auth/package.json", import.meta.url);
+const betterAuth = JSON.parse(readFileSync(installed, "utf8")).version;
+
 const app = new Hono();
 app.get("/healthz", (c) => c.json({ ok: true }));
+app.get("/version", (c) => c.json({ betterAuth }));
 app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
 
 await seed();
