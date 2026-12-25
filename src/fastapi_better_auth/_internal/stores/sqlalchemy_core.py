@@ -320,7 +320,8 @@ class _SqliteMoment(sqlite.DATETIME):
 
     SQLAlchemy's own type hands the text to `datetime.fromisoformat`, which takes that suffix only
     since Python 3.11. It is rewritten first, as `as_moment` does, and SQLAlchemy still reads
-    everything: any other text, and a value that is no date, gets the answer it always had.
+    everything, so Python 3.10 reads what a newer one reads. That includes one oddity of the parser:
+    it passes over a stray digit before the suffix, and `10:04:175Z` is 10:04:17.
     """
 
     def result_processor(self, dialect: Dialect, coltype: object) -> Any:
@@ -331,12 +332,12 @@ class _SqliteMoment(sqlite.DATETIME):
         def process(value: Any) -> datetime | None:
             if not isinstance(value, str) or not value.endswith(UTC_SUFFIXES):
                 return read(value)
-            # The parser lets one stray character pass before an offset: `17Z+00:00` is read on 3.10.
+            # The parser passes over one stray character before an offset: 3.10 reads `17Z+00:00`.
             if not value[-2:-1].isdigit():
                 return read(value)
             moment = read(f"{value[:-1]}+00:00")
             # After a day alone the parser takes the `+` for its separator, and drops the zone.
-            if moment is None or moment.tzinfo is None:
+            if moment.tzinfo is None:
                 raise ValueError(NO_INSTANT)
             return moment
 
