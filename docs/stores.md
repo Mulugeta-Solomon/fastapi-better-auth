@@ -212,8 +212,8 @@ until the key is corrected or expires.
 `user.id` differ, the lookup is a miss and a `WARNING` is logged, because the first names the
 revocation time and the second is who the request would be. Better Auth writes one id into both.
 Code of your own can make them differ: a hook that gives a session another `userId`, or an id handed
-to Better Auth in another spelling, such as an upper-case uuid from the passkey plugin's
-`resolveUser`.
+to Better Auth in a spelling that only your database takes for the same one, such as an upper-case
+uuid from the passkey plugin's `resolveUser`.
 
 **The two deadlines apply to a client built from `url`.** An option of the same name in the URL's
 query string, such as `?socket_timeout=5`, wins over the argument. Either way the value must be a

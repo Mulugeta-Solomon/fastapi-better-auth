@@ -15,14 +15,13 @@ notes". The full release notes for each version are on the
 - **Do not use a SQL store while Better Auth's `preserveSessionInDatabase` is on.** Together with
   `secondaryStorage` and `storeSessionInDatabase`, that option keeps the database row of a session
   that was signed out or revoked. Before Better Auth 1.7.0, `SqlAlchemySessionStore` and
-  `SyncStoreAdapter` accept such a session's cookie until its `expiresAt`. That is not new in
-  this release, but the documentation did not say it. [Stores](docs/stores.md) now says what to use
-  instead, and what to do about rows that were already kept.
+  `SyncStoreAdapter` accept such a session's cookie until its `expiresAt`.
+  [Stores](docs/stores.md) says what to use instead, and what to do about rows that were already kept.
 - **`RedisSessionStore` refuses a stored session whose `session.userId` and `user.id` differ.** Better
   Auth writes one id into both. Code of your own can make them differ: a hook that gives a session
-  another `userId`, or an id handed to Better Auth in another spelling, such as an upper-case uuid
-  from the passkey plugin's `resolveUser`. Such a session is now answered as signed out, with a
-  `WARNING`.
+  another `userId`, or an id handed to Better Auth in a spelling that only your database takes for
+  the same one, such as an upper-case uuid from the passkey plugin's `resolveUser`. Such a session is
+  now answered as signed out, with a `WARNING`.
 
 ### Added
 

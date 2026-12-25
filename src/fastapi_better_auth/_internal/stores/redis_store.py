@@ -446,7 +446,7 @@ class RedisSessionStore:
             if record.user is None or not hmac.compare_digest(
                 record.user_id.encode("utf-8"), record.user.id.encode("utf-8")
             ):
-                unusable(SESSION_KEY, "its session and its user name two different users", key)
+                unusable(SESSION_KEY, "its session and its user carry two different user ids", key)
                 return None
             return record
         finally:
