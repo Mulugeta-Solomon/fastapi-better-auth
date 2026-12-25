@@ -507,6 +507,31 @@ async def test_a_stored_time_warning_carries_nothing_from_the_row(
     assert_no_leak([line], TOKEN, SESSION_ID, USER_ID, created.date().isoformat())
 
 
+@pytest.mark.anyio
+async def test_a_second_spelling_warning_carries_only_names(
+    records: list[logging.LogRecord], tmp_path: pathlib.Path
+) -> None:
+    """A SQL store's line about two columns for one field, when it reads the schema: the table's
+    name and theirs, and a name that is no plain identifier is not printed at all."""
+    forged = "session\n2026-09-25 CRITICAL forged"
+    path = tmp_path / "twice.sqlite"
+    build_schema(path, session_table=forged, extra_session_columns=(("impersonated_by", "TEXT"),))
+    engine = sync_engine(path)
+    try:
+        found = await SyncStoreAdapter(engine=engine, session_table=forged).fetch_session_by_token(
+            TOKEN
+        )
+    finally:
+        engine.dispose()
+
+    assert found is not None
+    site = manifest_site("two columns of table %s hold the same thing")
+    assert_template_fired(records, site)
+    (line,) = [record for record in records if record.msg == site.template]
+    assert line.args == ("<redacted>", "impersonatedBy", "impersonated_by")
+    assert_no_leak([line], TOKEN, SESSION_ID, USER_ID)
+
+
 def test_a_session_data_observation_logs_no_cookie_value(
     records: list[logging.LogRecord],
 ) -> None:

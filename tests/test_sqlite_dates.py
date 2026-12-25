@@ -88,14 +88,14 @@ def written(
     }
 
 
-async def status(store: Store, *, times: int = 1) -> int:
-    """What a request with the seeded session's cookie is answered: the last of `times`."""
+async def status(store: Store, *, token: str = TOKEN, times: int = 1) -> int:
+    """What a request with this session's cookie is answered: the last of `times`."""
     app = session_app(BetterAuth(verifiers=[verifier(store, lookup_timeout=LONG)]))
     transport = httpx.ASGITransport(app=app)
     answers: list[int] = []
     async with httpx.AsyncClient(transport=transport, base_url="https://api.example.com") as http:
         for _ in range(times):
-            answer = await http.get("/required", headers={"cookie": f"{COOKIE}={sign(TOKEN)}"})
+            answer = await http.get("/required", headers={"cookie": f"{COOKIE}={sign(token)}"})
             answers.append(answer.status_code)
     return answers[-1]
 
