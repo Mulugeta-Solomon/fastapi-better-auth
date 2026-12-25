@@ -16,7 +16,7 @@ from jwt.algorithms import Algorithm, ECAlgorithm, OKPAlgorithm, RSAAlgorithm
 from .best_effort import best_effort
 from .errors import AuthServiceUnavailable, BetterAuthError, ConfigurationError, SessionError
 from .newest_first import NewestThenOldestLock
-from .reasons import safe_label, status_label
+from .reasons import safe_label, status_label, status_number
 from .transport import Transport, TransportResponse, failure_name
 
 logger = logging.getLogger("fastapi_better_auth")
@@ -380,11 +380,10 @@ class JwksClient:
         return keys
 
     def _check_answer(self, response: TransportResponse) -> None:
-        if response.status_code != 200:
-            status = response.status_code
-            raise self._failed(
-                f"it answered {status_label(status)}", f"jwks answered {status} from {self._uri}"
-            )
+        status = status_number(response.status_code)
+        if status != 200:
+            label = status_label(status)
+            raise self._failed(f"it answered {label}", f"jwks answered {label} from {self._uri}")
         declared = response.headers.get("content-type", "")
         media = declared.split(";")[0].strip().lower()
         if media not in JSON_MEDIA_TYPES:

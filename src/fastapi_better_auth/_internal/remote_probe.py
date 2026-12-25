@@ -47,8 +47,10 @@ for the bearer rung when it refuses, because there a transient status leaves the
 but only for an answer with no `set-cookie`. A `set-cookie` on the manufactured-bearer request is
 the permissive posture's evidence whatever status sits beside it, so under `refuse_unsigned_bearer`
 it takes precedence: a `503` that sets a cookie is the remembered `ConfigurationError`, not an
-outage. Every other status that is not `200` remains a contract failure. The transient line is logged at
-most once per `outage` latch the caller passes, naming the status and its class and never the body.
+outage. Every other status that is not `200` remains a contract failure, one that is no number
+included: a transport that hands one over is a fault of the deployment. The transient line is
+logged at most once per `outage` latch the caller passes, naming the status and its class and never
+the body.
 A probe that got no answer at all is said by the caller's `UpstreamOutage` instead, and only where it
 refuses: the advisory rung's own failure refuses nobody.
 """
@@ -64,7 +66,7 @@ from typing import Any, cast
 from .best_effort import best_effort
 from .errors import AuthServiceUnavailable, BetterAuthError, ConfigurationError, SessionError
 from .once import Once
-from .reasons import safe_label
+from .reasons import safe_label, status_label, status_number
 from .remote_outage import UpstreamOutage
 from .remote_response import JSON_MEDIA_TYPES
 from .stores.session_document import parse_session_document
@@ -129,7 +131,7 @@ async def run_probe(
     """
     response = await _probe_get(transport, uri, {"accept": ACCEPT_JSON}, max_bytes, unreachable)
     try:
-        _refuse_transient(response.status_code, uri, outage)
+        _refuse_transient(status_number(response.status_code), uri, outage)
         _assert_null_contract(response, uri, transport)
     finally:
         # D-094: an answer to a bare request can still name a session token (a replayed jar),
@@ -152,13 +154,14 @@ def transient_class(status: int) -> str | None:
     return TRANSIENT_STATUSES.get(status)
 
 
-def _refuse_transient(status: int, uri: str, outage: Once | None) -> None:
+def _refuse_transient(status: int | None, uri: str, outage: Once | None) -> None:
     """Raise `AuthServiceUnavailable` for a transient status, reporting it once per `outage`.
 
+    `None`, a status that was no number, is not transient: the caller judges the answer.
     Only the status and the class this module names reach the reason and the line - never the
     body, which is whatever an overloaded proxy or a crashing server chose to send.
     """
-    status_class = transient_class(status)
+    status_class = None if status is None else transient_class(status)
     if status_class is None:
         return
     if outage is not None and outage.fire():
@@ -179,7 +182,7 @@ def _refuse_transient(status: int, uri: str, outage: Once | None) -> None:
 def _assert_null_contract(response: TransportResponse, uri: str, transport: Transport) -> None:
     parsed: Any = None
     try:
-        status = response.status_code
+        status = status_number(response.status_code)
         if status != 200:
             raise ConfigurationError(_status_message(status, uri))
         media = _media_type(response)
@@ -224,8 +227,9 @@ async def _advise(
     Advisory, it swallows every failure of its own and warns once per process. Refusing, it is a
     rung like the four before it: its own failures propagate (so a reachability failure or a
     transient status stays an `AuthServiceUnavailable` the caller can retry - an unproven posture
-    must not pass the probe) and a `set-cookie` is a `ConfigurationError`. The `set-cookie` is
-    judged first: with it, the status class is irrelevant and the answer is never retried away.
+    must not pass the probe) and a `set-cookie` is a `ConfigurationError`, as is an answer whose
+    status is no number, which proves neither posture. The `set-cookie` is judged first: with it,
+    the status class is irrelevant and the answer is never retried away.
     """
     token = "".join(secrets.choice(TOKEN_ALPHABET) for _ in range(MANUFACTURED_TOKEN_LENGTH))
     headers = {"accept": ACCEPT_JSON, AUTHORIZATION: f"Bearer {token}"}
@@ -242,7 +246,7 @@ async def _advise(
         token = ""
     try:
         cookie_set = SET_COOKIE in response.headers
-        status = response.status_code
+        status = status_number(response.status_code)
     finally:
         # D-094: what upstream answered can name a session token, and every refusal below, or an
         # interrupt while the line is written, leaves with this frame on the traceback.
@@ -252,6 +256,8 @@ async def _advise(
         # whatever status sits beside it, so it is judged below and never retried away.
         if refuse:
             _refuse_transient(status, uri, outage)
+            if status is None:
+                raise ConfigurationError(_unknown_posture_message(uri))
         return
     if refuse:
         raise ConfigurationError(_unsigned_bearer_message(uri))
@@ -274,6 +280,13 @@ def _unsigned_bearer_message(uri: str) -> str:
         " leak. RemoteVerifier(refuse_unsigned_bearer=True) makes that a refusal rather than a"
         " warning: fix it upstream with bearer({ requireSignature: true }), or drop the flag to go"
         " back to the advisory warning."
+    )
+
+
+def _unknown_posture_message(uri: str) -> str:
+    return (
+        f"get-session answered {status_label(None)} at {uri} to a manufactured bearer token; an"
+        " answer whose status is no number does not show whether an unsigned bearer is accepted."
     )
 
 
@@ -339,14 +352,15 @@ def _could_not_reach(error: Exception) -> str:
     return f"the readiness probe could not reach it ({failure_name(error)})"
 
 
-def _status_message(status: int, uri: str) -> str:
+def _status_message(status: int | None, uri: str) -> str:
+    label = status_label(status)
     if status in ROUTING_STATUSES:
         return (
-            f"get-session answered {status} at {uri}; check that base_path= names where Better"
+            f"get-session answered {label} at {uri}; check that base_path= names where Better"
             " Auth is mounted."
         )
     return (
-        f"get-session answered {status} at {uri}; an anonymous request must answer 200 with a"
+        f"get-session answered {label} at {uri}; an anonymous request must answer 200 with a"
         " null body for Mode C to read it."
     )
 

@@ -26,7 +26,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from .errors import AuthServiceUnavailable, InvalidCredential, SessionRevoked
-from .reasons import safe_label, status_label
+from .reasons import safe_label, status_label, status_number
 from .remote_outage import UpstreamOutage
 from .stores.records import StoredSession
 from .stores.session_document import parse_session_document
@@ -75,7 +75,7 @@ def session_document_from(
     parsed: Any = None
     document: Mapping[str, Any] = {}
     try:
-        status = response.status_code
+        status = status_number(response.status_code)
         if status != 200:
             raise _status_failure(response, uri, outage)
         media = _media_type(response)
@@ -122,7 +122,7 @@ def is_cacheable_null(response: TransportResponse) -> bool:
     already fetched, so a refusal that came from a token mismatch, an expiry, a ban or an
     unreadable document - none of which are 200-null - is never remembered.
     """
-    if response.status_code != 200:
+    if status_number(response.status_code) != 200:
         return False
     if _media_type(response) not in JSON_MEDIA_TYPES:
         return False
@@ -166,7 +166,7 @@ def _status_failure(
 ) -> AuthServiceUnavailable:
     backoff = 0
     try:
-        status = response.status_code
+        status = status_number(response.status_code)
         if status == RATE_LIMITED:
             backoff = retry_after_seconds(response.headers)
     finally:
@@ -177,14 +177,15 @@ def _status_failure(
         return AuthServiceUnavailable(
             reason=f"get-session is rate-limited upstream (429); backing off {backoff}s"
         )
-    cause = f"it answered {status_label(status)}"
+    label = status_label(status)
+    cause = f"it answered {label}"
     if status in ROUTING_STATUSES:
-        return _unusable(outage, cause, f"get-session answered {status} at {uri}; check base_path=")
-    if 300 <= status < 400:
+        return _unusable(outage, cause, f"get-session answered {label} at {uri}; check base_path=")
+    if status is not None and 300 <= status < 400:
         return _unusable(
-            outage, cause, f"get-session answered {status} from {uri}; redirects are never followed"
+            outage, cause, f"get-session answered {label} from {uri}; redirects are never followed"
         )
-    return _unusable(outage, cause, f"get-session answered {status} from {uri}")
+    return _unusable(outage, cause, f"get-session answered {label} from {uri}")
 
 
 def _media_type(response: TransportResponse) -> str:

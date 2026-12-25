@@ -19,6 +19,7 @@ import logging
 from collections.abc import Callable
 
 from .best_effort import best_effort
+from .reasons import status_number
 from .remote_response import RATE_LIMITED, retry_after_seconds
 from .transport import TransportResponse
 
@@ -56,7 +57,7 @@ class BackoffLatch:
         does not extend an existing window; only a 429 seen while unlatched sets a fresh one.
         """
         try:
-            if response.status_code != RATE_LIMITED:
+            if status_number(response.status_code) != RATE_LIMITED:
                 return
             backoff = retry_after_seconds(response.headers)
         finally:
