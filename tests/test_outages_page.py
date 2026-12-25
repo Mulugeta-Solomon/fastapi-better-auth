@@ -215,6 +215,29 @@ def test_an_all_clear_that_was_not_sent_outlives_the_next_outage(recipe: Recipe)
     on_asyncio(row)
 
 
+def test_an_all_clear_that_is_never_taken_silences_no_alert(recipe: Recipe) -> None:
+    async def picky(text: str) -> None:
+        if "verifies again" in text:
+            raise Undelivered
+        recipe.sent.append(text)
+
+    recipe.module["send"] = picky
+
+    async def row() -> None:
+        told: dict[str, Outage] = {}
+        await recipe.down()
+        await recipe.look(told)
+        await recipe.up()
+        await recipe.look(told)
+        await recipe.down_again()
+        for _ in range(3):
+            await recipe.look(told)
+
+        assert recipe.sent == [ALERT, SECOND_ALERT]
+
+    on_asyncio(row)
+
+
 def test_two_outages_with_no_look_between_them_are_two(recipe: Recipe) -> None:
     async def row() -> None:
         told: dict[str, Outage] = {}
@@ -289,6 +312,30 @@ def test_the_task_goes_on_after_a_failed_send_and_ends_with_the_application(
 
     assert recipe.sent == [ALERT, ALL_CLEAR]
     assert set(lines(caplog)) == {(logging.ERROR, Undelivered)}
+
+
+def test_the_task_goes_on_after_an_error_that_is_not_from_send(
+    recipe: Recipe, caplog: pytest.LogCaptureFixture
+) -> None:
+    recipe.module["LOOK_EVERY"] = 0
+    asked = recipe.asked.auth
+    errors: list[Exception] = [LookupError("one bad look")]
+
+    def outages() -> tuple[Outage, ...]:
+        if errors:
+            raise errors.pop()
+        return asked.outages()
+
+    recipe.module["auth"] = SimpleNamespace(outages=outages, startup=asked.startup)
+
+    async def row() -> None:
+        await recipe.down()
+        async with recipe.module["lifespan"](FastAPI()):
+            await until(lambda: recipe.sent == [ALERT])
+
+    on_asyncio(row)
+
+    assert lines(caplog) == [(logging.ERROR, LookupError)]
 
 
 def test_the_lifespan_runs_the_start_up_work_before_it_serves(recipe: Recipe) -> None:

@@ -86,7 +86,7 @@ async def tell_changes(told: dict[str, Outage]) -> None:
         if await delivered(text):
             del told[source]
     for source, outage in listed.items():
-        if source not in told:
+        if source not in told or told[source].since != outage.since:
             text = f"{source}: refusing, no session since {outage.since:%Y-%m-%d %H:%M} UTC"
             if await delivered(text):
                 told[source] = outage
@@ -96,7 +96,10 @@ async def watch() -> None:
     told: dict[str, Outage] = {}
     while True:
         await asyncio.sleep(LOOK_EVERY)
-        await tell_changes(told)
+        try:
+            await tell_changes(told)
+        except Exception:
+            logger.exception("a look for outages failed; the next one is made as usual")
 
 
 def ended(task: asyncio.Task[None]) -> None:
@@ -122,16 +125,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 app = FastAPI(lifespan=lifespan)
 ```
 
-- **A message that cannot be sent is not lost.** `told` changes only after `send` has returned. If
-  `send` raises, or takes longer than `SEND_WITHIN`, that is logged and the same message is tried at
-  the next look, so one that did arrive can arrive twice. Messages about other verifiers do not wait
-  for it. If the outage is over before its alert was taken, nothing more is sent, not even an
-  all-clear.
+- **A message that cannot be sent is tried again.** A message counts as sent only when `send` has
+  returned. If `send` raises, or takes longer than `SEND_WITHIN`, that is logged and the same message
+  is tried at the next look, so one that did arrive can arrive twice. The other messages of this look
+  are still sent, each after at most `SEND_WITHIN` for the one before it. If the outage is over
+  before its alert was taken, nothing more is sent, not even an all-clear.
 - **Every outage has its own pair.** An outage is told from the next one by its `since`. If an
-  all-clear cannot be sent and the verifier fails again, the all-clear is sent first and the new
-  alert after it.
-- **The task does not die unseen.** If it ends before the application stops, `ended` logs one
-  `CRITICAL` line, and the application goes on serving.
+  all-clear cannot be sent and the verifier fails again, both messages are tried, the all-clear
+  first. Once the new alert was taken, the old all-clear is given up: it would no longer be true.
+- **The task does not die unseen.** An error in a look is logged, and the task goes on. If the task
+  ends in some other way, `ended` logs one `CRITICAL` line, and the application goes on serving.
 - **The application stops cleanly.** The lifespan cancels the task and waits for it.
 - **`told` is lost with the process.** After a restart during an outage, the alert comes a second
   time. If the outage ends while the application restarts, no all-clear comes. Do not hand `told` over
