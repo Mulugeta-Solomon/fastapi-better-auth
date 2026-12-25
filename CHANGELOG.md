@@ -66,8 +66,8 @@ notes". The full release notes for each version are on the
 ### Documentation
 
 - [Shared secret](docs/shared-secret.md) now says when the old secret has to leave `secrets=[...]` in a
-  rotation, and [Mode B](docs/mode-b-jwt.md) that other tokens signed with the same keys need another
-  `aud`.
+  rotation, and what a rotation does in Mode C and to CSRF tokens. [Mode B](docs/mode-b-jwt.md) now says
+  that other tokens signed with the same keys need another `aud`.
 - [Stores](docs/stores.md) said that Better Auth puts no prefix in front of its Redis keys. Its own
   package, `@better-auth/redis-storage`, uses `better-auth:` unless told otherwise, and
   `RedisSessionStore(key_prefix="better-auth:")` reads those keys.

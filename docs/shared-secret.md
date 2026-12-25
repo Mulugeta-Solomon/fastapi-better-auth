@@ -22,14 +22,21 @@ It never prints its value. `repr()`, `str()` and `%s` show only `SharedSecret(to
 pickling is refused. `get_secret_value()` is the one way to read the value.
 
 **Rotation.** Pass `secrets=[...]` instead of `secret=` to `CookieVerifier` or `RemoteVerifier`. A
-cookie signed with any of them is accepted. Every entry is compared in constant time, with no early
-return.
+cookie signed with any of them passes the signature check. Every entry is compared in constant time,
+with no early return.
 
 **Keep the old secret in the list only while the two deployments change over, then remove it.**
 Better Auth accepts session cookies signed with the first of its `secrets` only. A cookie it already
 refuses is still accepted here for as long as the old secret is in the list, until that session
 ends. **After a leak, do not list the old secret at all:** whoever has it can sign a cookie for any
 session token they know.
+
+That is Mode A. In Mode C, Better Auth is asked on every request, so a cookie it refuses is a `401`
+whatever the list says, and that user signs in again.
+
+**A CSRF token ends with the secret that signed it.** If `SignedDoubleSubmit` uses this secret too, a
+token made before the change is a `403` on an unsafe request until your front end asks for a new one.
+Give the policy a `SharedSecret` of its own, and rotating this one does not touch it.
 
 ## Is it the same secret? Fingerprint both sides at boot
 
