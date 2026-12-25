@@ -25,6 +25,11 @@ notes". The full release notes for each version are on the
 
 ### Added
 
+- **`BetterAuth.outages()` tells your application when a verifier keeps refusing because a service it
+  needs cannot answer.** It lists each verifier that has refused with `AuthServiceUnavailable` at
+  least three times one after another, over at least 30 seconds, until it verifies a session. Each
+  entry is an `Outage` with `credential_source`, `since`, `last` and `refusals`.
+  [Outages](docs/outages.md) has a recipe for one alert and one all-clear, and says what is not seen.
 - **`RemoteVerifier` logs a `WARNING` when it cannot use the auth server.** An auth server that
   could not be reached, timed out, or answered an error or something that is no session refused every
   request and left nothing in the log. So did a full outbound queue. The line names the address and
