@@ -81,13 +81,25 @@ class TestCookiePairs:
 
 class TestSessionDataNames:
     def test_the_session_data_name_matches_the_secure_choice(self) -> None:
-        """One session_data name, tracking the token cookie's secure/plain choice (D-189)."""
+        """The whole name and the first numbered part's, both tracking the token cookie's
+        secure/plain choice (D-189)."""
         secure = session_data_names(COOKIE, PREFIX, True)
         plain = session_data_names(COOKIE, PREFIX, False)
 
-        assert secure == frozenset({"__Secure-better-auth.session_data"})
-        assert plain == frozenset({"better-auth.session_data"})
+        assert secure == frozenset(
+            {"__Secure-better-auth.session_data", "__Secure-better-auth.session_data.0"}
+        )
+        assert plain == frozenset({"better-auth.session_data", "better-auth.session_data.0"})
         assert COOKIE not in secure and COOKIE not in plain
+
+    def test_a_renamed_or_unsuffixed_cookie_name_still_gives_the_pair(self) -> None:
+        renamed = session_data_names("shop.session_token", PREFIX, False)
+        unsuffixed = session_data_names("sid", PREFIX, True)
+
+        assert renamed == frozenset({"shop.session_data", "shop.session_data.0"})
+        assert unsuffixed == frozenset(
+            {"__Secure-better-auth.session_data", "__Secure-better-auth.session_data.0"}
+        )
 
 
 # ---------------------------------------------------------------- resolving the cookie value

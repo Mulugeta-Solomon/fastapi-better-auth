@@ -1,4 +1,5 @@
-"""What an operator-facing `reason` may carry: a fingerprint, and a label nobody else wrote."""
+"""What an operator-facing `reason` or log line may carry: a fingerprint, a label nobody else wrote,
+a status number and a class name."""
 
 from __future__ import annotations
 
@@ -9,6 +10,9 @@ FINGERPRINT_LENGTH = 8
 LABEL_PATTERN = re.compile(r"[A-Za-z0-9_.:+-]{1,64}")
 ORIGIN_PATTERN = re.compile(r"[A-Za-z0-9_.:/\[\]+-]{1,128}")
 REDACTED = "<redacted>"
+
+UNNAMED = "UnnamedError"
+"""The class name a line carries when an exception's class name cannot be read as text."""
 
 
 def fingerprint(credential: str) -> str:
@@ -53,3 +57,17 @@ def safe_origin(value: object) -> str:
     if not isinstance(value, str) or not ORIGIN_PATTERN.fullmatch(value):
         return REDACTED
     return value
+
+
+def class_name(kind: type) -> str:
+    """The name of an exception's class, as plain text, or `UNNAMED` when it cannot be read."""
+    try:
+        name: object = getattr(kind, "__name__", None)
+    except Exception:  # noqa: BLE001 - a metaclass can make the name itself raise
+        return UNNAMED
+    return str.__str__(name) if isinstance(name, str) else UNNAMED
+
+
+def status_label(status: object) -> str:
+    """A status as a number, or `<redacted>`: a custom `Transport` can put any object there."""
+    return int.__repr__(status) if isinstance(status, int) else REDACTED

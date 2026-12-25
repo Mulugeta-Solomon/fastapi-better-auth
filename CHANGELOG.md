@@ -10,7 +10,39 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **`RemoteVerifier` logs a `WARNING` when it cannot use the auth server.** An auth server that
+  could not be reached, timed out, or answered an error or something that is no session refused every
+  request and left nothing in the log. So did a full outbound queue. The line names the address and
+  the cause, once per cause: it comes again only after a call has completed, and no more than once in
+  60 seconds. See
+  [When the auth server cannot be used](docs/mode-c-remote.md#when-the-auth-server-cannot-be-used).
+- **`JwtVerifier` logs a `WARNING` when the key set cannot be fetched, also when no usable key set is
+  left.** Before, a first fetch that failed was silent, and in a long outage the line stopped once
+  the set on hand was older than `max_stale`, just when every token began to be refused. The line for
+  a set that is still served now ends with the cause, and a log filter or handler of yours that
+  raises on it no longer changes the answer. See
+  [Logging](docs/logging.md#what-is-logged).
+
+### Changed
+
+- **The `reason` of a failed fetch names the HTTP client's own error,** such as `[ConnectError]`,
+  where it said `[TransportFailure]` for every one of them. This is the `reason` of an
+  `AuthServiceUnavailable` from `RemoteVerifier` or `JwtVerifier` with `HttpxTransport` or
+  `Httpx2Transport`, and the same words in the `ConfigurationError` that `RemoteVerifier.prepare()`
+  raises at startup. If you search your logs for `[TransportFailure]`, search for the class names
+  instead. A timeout reads as before, and so does an error from a `Transport` of your own, unless its
+  class name is no plain label (ASCII letters, digits and `_`, at most 64): it reads `[<redacted>]`.
+
+### Fixed
+
+- **The warning about Better Auth's `session_data` cookie did not know that cookie in numbered
+  parts,** which is how Better Auth writes it when the value is long. It now knows both forms. The
+  cookie was never read, in either form.
+- **A log filter or handler of yours that raised on that warning made the request fail,** even with a
+  valid session cookie, once for each `CookieVerifier`. An ordinary error from the logging is now
+  dropped there, and the request goes on.
 
 ## [0.10.0] - 2026-12-24
 

@@ -28,7 +28,7 @@ DAY = 86_400.0
 helps while this service cannot reach the JWKS but browsers can still reach the auth server - a
 day covers a real outage, and forever would keep a withdrawn key verifying through one."""
 DOWN = TimeoutError("jwks unreachable")
-SERVING = "jwks refresh failed for %s; serving the key set on hand"
+SERVING = "jwks refresh failed for %s; serving the key set on hand (%s)"
 
 
 def _serving_lines(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
