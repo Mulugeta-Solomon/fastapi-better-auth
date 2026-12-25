@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sys
+from collections.abc import Generator
 
 import pytest
 from exceptiongroup import BaseExceptionGroup, ExceptionGroup
@@ -80,6 +82,17 @@ class RaisesTheSameError(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         self.raised += 1
         raise self.error
+
+
+@contextlib.contextmanager
+def filtering(added: logging.Filter) -> Generator[None, None, None]:
+    """`added` on this library's logger, for as long as the block runs."""
+    library = logging.getLogger(LIBRARY_LOGGER)
+    library.addFilter(added)
+    try:
+        yield
+    finally:
+        library.removeFilter(added)
 
 
 def test_an_error_a_filter_keeps_holds_no_frame_and_no_other_error() -> None:
