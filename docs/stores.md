@@ -135,10 +135,10 @@ With `usePlural`, pass `session_table="sessions"` and `user_table="users"`.
 the store decides once for each table:
 
 - **Better Auth's own names**, when the `session` table has one of `expiresAt`, `userId`,
-  `createdAt`, `updatedAt`, `ipAddress` and `userAgent` without its snake-case form beside it. For
-  the `user` table it is one of `emailVerified`, `createdAt` and `updatedAt`. A snake-case column in
-  such a table is yours: it keeps its name and its value, and the store gives it no meaning, also
-  when it is called `ban_expires`.
+  `createdAt`, `updatedAt`, `ipAddress` and `userAgent` without its snake-case form beside it, or has
+  none of the six in snake case. For the `user` table the three `emailVerified`, `createdAt` and
+  `updatedAt` decide in the same way. A snake-case column in such a table is yours: it keeps its name
+  and its value, and the store gives it no meaning, also when it is called `ban_expires`.
 - **Snake-case names**, otherwise.
 
 `session.raw` and your user model get Better Auth's own names either way, such as `expiresAt`. That
@@ -200,7 +200,8 @@ FROM "user";
 Pass `session_table="auth_session"` and `user_table="auth_user"`. For a renamed column, write
 `is_banned AS banned` in the same place. Without the admin plugin, leave its columns out:
 `impersonated_by`, `role`, `banned`, `ban_reason` and `ban_expires`. A view has one way of naming
-too, so name all of its columns the same way.
+too, so name all of its columns the same way, and leave out no other column above: they tell the
+store which way it is.
 
 **Add your own columns to the view,** and those of other plugins. A column the view leaves out does
 not reach `session.raw` or your user model.

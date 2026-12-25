@@ -229,21 +229,17 @@ def outcome(session: Sequence[str], user: Sequence[str], prefix: str) -> dict[st
     }
 
 
-def test_every_mix_of_a_session_tables_names_is_read_by_the_rule() -> None:
-    answers: set[str] = set()
+@pytest.mark.parametrize("acts", ["own", "snake"])
+def test_every_mix_of_a_session_tables_names_is_read_by_the_rule(acts: str) -> None:
     for held in itertools.product(STATES, repeat=len(SESSION_FIELDS)):
         states = dict(zip(SESSION_FIELDS, held, strict=True))
-        admin = {"impersonatedBy": "snake"}
+        admin = {"impersonatedBy": acts}
         columns = ["id", "token", *columns_of(states), *columns_of(admin)]
 
         expected = by_the_rule(states, admin)
-        got = outcome(columns, tables.USER, "s_")
-
         if not isinstance(expected, str):
             expected = {"id": "id", "token": "token", **expected}
-        assert got == expected, states
-        answers.add(got if isinstance(got, str) else got.get("impersonatedBy", "own"))
-    assert answers == {BOTH, MISSING, "impersonated_by", "own"}
+        assert outcome(columns, tables.USER, "s_") == expected, states
 
 
 @pytest.mark.parametrize("end", ["own", "snake", "both", "absent"])
