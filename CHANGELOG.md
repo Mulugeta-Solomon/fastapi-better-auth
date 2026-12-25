@@ -66,6 +66,15 @@ notes". The full release notes for each version are on the
   `RedisSessionStore` and `RemoteVerifier` now read an integer as its decimal text, as the SQL
   stores do for an integer column. `Session.raw` still holds the number.
 
+### Documentation
+
+- [Shared secret](docs/shared-secret.md) now says when the old secret has to leave `secrets=[...]` in a
+  rotation, and what a rotation does in Mode C and to CSRF tokens. [Mode B](docs/mode-b-jwt.md) now says
+  that other tokens signed with the same keys need another `aud`.
+- [Stores](docs/stores.md) said that Better Auth puts no prefix in front of its Redis keys. Its own
+  package, `@better-auth/redis-storage`, uses `better-auth:` unless told otherwise, and
+  `RedisSessionStore(key_prefix="better-auth:")` reads those keys.
+
 ## [0.10.0] - 2026-12-24
 
 ### Upgrade notes
