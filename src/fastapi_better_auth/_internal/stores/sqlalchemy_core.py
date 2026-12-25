@@ -596,7 +596,7 @@ def session_from(
         BaseException.__dict__["__suppress_context__"].__set__(failure, False)
         raise failure
     finally:
-        # A warning a broken log filter raised propagates through here (`diagnostics.unusable`):
+        # An interrupt while a line is written propagates through here (`diagnostics.unusable`):
         # the token, the rows and the session read from them all carry it, and `user` and the ids
         # are the user's personal data.
         rows = ()

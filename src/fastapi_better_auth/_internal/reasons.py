@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from typing import cast
 
 FINGERPRINT_LENGTH = 8
 LABEL_PATTERN = re.compile(r"[A-Za-z0-9_.:+-]{1,64}")
@@ -68,6 +69,18 @@ def class_name(kind: type) -> str:
     return str.__str__(name) if isinstance(name, str) else UNNAMED
 
 
+def status_number(status: object) -> int | None:
+    """An answer's status as a built-in `int`, or `None`: a custom `Transport` can put any object
+    there.
+
+    Its type decides, and nothing of its own is asked: an object can equal every number, raise when
+    it is compared, or say it is an `int`. So a status is compared and written only through this,
+    and what is no number is an answer nobody can use.
+    """
+    return int.__int__(cast("int", status)) if issubclass(type(status), int) else None
+
+
 def status_label(status: object) -> str:
-    """A status as a number, or `<redacted>`: a custom `Transport` can put any object there."""
-    return int.__repr__(status) if isinstance(status, int) else REDACTED
+    """A status as a number, or `<redacted>`."""
+    number = status_number(status)
+    return REDACTED if number is None else int.__repr__(number)

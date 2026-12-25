@@ -26,6 +26,7 @@ from typing import Any, Generic, TypeVar, cast
 from fastapi import Depends
 from pydantic import TypeAdapter, ValidationError
 
+from .best_effort import best_effort
 from .containment import caught_as, starved_leaf, unwrapped
 from .errors import (
     AuthorizationRefused,
@@ -282,12 +283,13 @@ def _answered(refusal: AuthorizationRefused, what: str) -> BaseException:
         refusal.headers = verdict.headers
         return refusal
     name = type(refusal).__name__
-    logger.error(
-        "the %s refused with %s, but %s; answered as the uniform refusal",
-        what,
-        name,
-        verdict.breach,
-    )
+    with best_effort:
+        logger.error(
+            "the %s refused with %s, but %s; answered as the uniform refusal",
+            what,
+            name,
+            verdict.breach,
+        )
     return NotAuthorized(reason=f"{name} from the {what} was not honoured: {verdict.breach}")
 
 
@@ -301,7 +303,8 @@ def _contained(exc: BaseException, what: str) -> NotAuthorized:
     consumer's own text and may hold anything at all.
     """
     empty_own_frames(sys.exc_info()[1])
-    logger.exception("the %s raised", what)
+    with best_effort:
+        logger.exception("the %s raised", what)
     return NotAuthorized(reason=f"{type(exc).__name__} escaped the {what}")
 
 
@@ -312,7 +315,8 @@ def _contained_frameless(failure: MemoryError, what: str) -> NotAuthorized:
     error, and nothing is being handled while it is emitted.
     """
     frameless(failure)
-    logger.error("the %s raised", what, exc_info=failure)
+    with best_effort:
+        logger.error("the %s raised", what, exc_info=failure)
     return NotAuthorized(reason=f"{type(failure).__name__} escaped the {what}")
 
 

@@ -26,6 +26,7 @@ import anyio
 from pydantic import SecretStr
 from starlette.requests import HTTPConnection
 
+from .best_effort import best_effort
 from .cookie_parsing import (
     MAX_COOKIE_HEADER_BYTES,
     MAX_COOKIE_PAIRS,
@@ -512,15 +513,13 @@ class CookieVerifier:
         # cookie value held here would ride that traceback out.
         observed = next((name for name in names if name in self._data_names), None)
         if observed is not None and self._session_data_once.fire():
-            try:
+            with best_effort:
                 logger.warning(
                     "a %s cookie was observed; the session-data cookie cache is out of scope in this"
                     " version (CVE-2026-67337, a 2FA bypass through exactly that cache) and is never"
                     " parsed",
                     safe_label(observed),
                 )
-            except Exception:  # noqa: BLE001, S110 - a hint may not refuse the request
-                pass
 
 
 def _joined_cookie_header(connection: HTTPConnection) -> str:

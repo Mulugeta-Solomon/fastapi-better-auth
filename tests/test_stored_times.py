@@ -38,8 +38,8 @@ from tests.emit_frames import Looking, walked
 from tests.log_hygiene import (
     LIBRARY_LOGGER,
     assert_no_leak,
-    broken_log_filter,
     capturing,
+    interrupted_log,
     manifest_site,
     rendered,
 )
@@ -321,11 +321,11 @@ async def test_a_row_found_under_another_token_says_only_that(
 
 
 @pytest.mark.anyio
-async def test_that_refusal_raising_leaves_nothing_of_the_row_in_a_library_frame(
+async def test_that_refusal_interrupted_leaves_nothing_of_the_row_in_a_library_frame(
     build: StoreFixture, frozen: datetime
 ) -> None:
-    """The refusal made after every field was read: a broken log filter raises out of the lookup,
-    and no library frame holds either token, an id, the user, or a time as the row or the record
+    """The refusal made after every field was read: an interrupt while its line is written leaves
+    the lookup, and no library frame holds either token, an id, the user, or a time as the row or the record
     has it."""
     store, _ = build(
         **created(NINE_HOURS),
@@ -334,13 +334,12 @@ async def test_that_refusal_raising_leaves_nothing_of_the_row_in_a_library_frame
     )
     await store.connect()
 
-    with broken_log_filter(), pytest.raises(RuntimeError) as caught:
+    with interrupted_log(), pytest.raises(KeyboardInterrupt) as caught:
         await store.fetch_session_by_token(FOLDED)
 
     moments = (EXPIRES_AT, written(INSTANT, NINE_HOURS))
     times = [repr(shape) for m in moments for shape in (m, m.replace(tzinfo=None))]
     seen = walked(caught.value, Looking((TOKEN, FOLDED, SESSION_ID, USER_ID, *times)))
-    assert str(caught.value) == "a deployment's log filter is broken"
     assert "sqlalchemy_core.py:session_from" in seen.library_frames
     assert "diagnostics.py:unusable" in seen.library_frames
     assert (seen.held_in_library, seen.shown.in_library) == ((), ())

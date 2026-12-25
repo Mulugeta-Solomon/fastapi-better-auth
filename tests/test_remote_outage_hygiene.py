@@ -40,6 +40,7 @@ from tests.remote_fixtures import (
     with_cookie,
 )
 from tests.remote_outage import (
+    BROKEN,
     KINDS,
     LINE,
     PROBE_KINDS,
@@ -50,6 +51,7 @@ from tests.remote_outage import (
     a_full_queue,
     lines,
 )
+from tests.test_best_effort import RaisesTheSameError, filtering
 from tests.test_monotonic_clock_frames import BreakingClock
 from tests.transports import Answer, Reply, json_reply
 
@@ -292,6 +294,23 @@ async def test_a_log_that_raises_leaves_the_same_refusal(label: str, broken: str
     assert refusal.reason.startswith(kind.reason)
     assert (refusal.__cause__, refusal.__context__) == (None, None)
     assert held(refusal, connection, deployment.upstream) == []
+
+
+async def test_an_error_a_filter_keeps_holds_nothing_of_the_call() -> None:
+    """As `report_once`'s: one object for every report, and the application here is handling an
+    error of its own while the request is refused."""
+    keeping = RaisesTheSameError()
+    deployment = Deployment(Upstream(BROKEN))
+
+    try:
+        raise LookupError("the application's own")
+    except LookupError:
+        with filtering(keeping):
+            await deployment.refused()
+
+    assert keeping.raised == 1
+    error = keeping.error
+    assert (error.__traceback__, error.__cause__, error.__context__) == (None, None, None)
 
 
 @pytest.mark.parametrize("broken", list(BROKEN_LOGS))

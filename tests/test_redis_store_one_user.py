@@ -28,7 +28,7 @@ from fastapi_better_auth._internal.reasons import fingerprint
 from fastapi_better_auth._internal.stores.session_document import parse_session_document
 from tests import remote_fixtures
 from tests.emit_frames import library_frames, library_locals
-from tests.log_hygiene import broken_log_filter
+from tests.log_hygiene import interrupted_log
 from tests.refusal_frames import RAISED, holding
 from tests.stores import (
     SESSION_ID,
@@ -187,14 +187,14 @@ class TestWhatCountsAsTheSameUser:
         assert warned(caplog) == lines
 
 
-class TestARaisingLogFilter:
+class TestAnInterruptedLine:
     @pytest.mark.anyio
     async def test_no_library_frame_holds_an_id_the_token_or_the_document(self) -> None:
         value = stored(session=wire_session(userId=OTHER_USER_ID), user=wire_user(**USER_FIELDS))
         client = RecordingRedis({TOKEN: value})
         store = RedisSessionStore(client=client)
 
-        with broken_log_filter(), pytest.raises(RuntimeError) as caught:
+        with interrupted_log(), pytest.raises(KeyboardInterrupt) as caught:
             await store.fetch_session_by_token(TOKEN)
 
         assert "redis_store.py:_record" in library_frames(caught.value)

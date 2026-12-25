@@ -92,7 +92,7 @@ def parse_session_document(document: Mapping[str, Any], subject: str) -> StoredS
         BaseException.__dict__["__suppress_context__"].__set__(failure, False)
         raise failure
     finally:
-        # A warning a broken log filter raised propagates through here (`unusable`): the
+        # An interrupt while the line is written propagates through here (`unusable`): the
         # document and the session in it carry the token, and a store key `subject` is built
         # from it. The user half, raw and promoted, and the ids are the user's personal data.
         document = payload = {}

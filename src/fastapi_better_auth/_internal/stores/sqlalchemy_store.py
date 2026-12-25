@@ -143,8 +143,8 @@ class CoreStore(ABC):
             frameless(starved)
             raise starved
         finally:
-            # Whatever propagates through here - a refusal, a cancellation, a warning a broken log
-            # filter raised - a reporter that captures frame locals would find the token, and the
+            # Whatever propagates through here - a refusal, a cancellation, an interrupt while a line
+            # is written - a reporter that captures frame locals would find the token, and the
             # rows that repeat it. The return value is already computed; these are not it.
             token = ""
             found = ()
@@ -176,8 +176,8 @@ class CoreStore(ABC):
             frameless(starved)
             raise starved
         finally:
-            # The rows are the user's own data, and a warning a broken log filter raised in
-            # `user_from` propagates through here, as in `fetch_session_by_token`.
+            # The rows are the user's own data, and an interrupt while `user_from` writes its line
+            # propagates through here, as in `fetch_session_by_token`.
             user_id = ""
             bound = None
             found = ()

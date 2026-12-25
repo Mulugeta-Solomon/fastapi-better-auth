@@ -18,12 +18,17 @@ from __future__ import annotations
 import logging
 import pathlib
 import sqlite3
+import sys
 from collections.abc import AsyncIterator, Iterator
 
 import pytest
 
 from fastapi_better_auth import AuthServiceUnavailable, SqlAlchemySessionStore, SyncStoreAdapter
-from fastapi_better_auth._internal.stores.outage import MAX_REPORTED_KINDS
+from fastapi_better_auth._internal.stores.outage import (
+    MAX_REPORTED_KINDS,
+    OutageLatch,
+    report_once,
+)
 from tests.log_hygiene import LIBRARY_LOGGER, broken_log_filter, capturing
 from tests.stores import (
     FLAVOURS,
@@ -36,6 +41,7 @@ from tests.stores import (
     StalledError,
     StoreFixture,
 )
+from tests.test_best_effort import RaisesTheSameError, filtering
 
 TEMPLATE_HEAD = "session store lookup could not complete"
 SUPPRESSED_HEAD = "session store lookups are failing in more than"
@@ -213,3 +219,49 @@ async def test_a_report_that_raises_never_changes_the_refusal(
 
     assert caught.value.__context__ is None
     assert caught.value.__cause__ is None
+
+
+@pytest.mark.anyio
+async def test_an_error_a_filter_keeps_holds_nothing_of_the_lookup(
+    build: StoreFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A filter can raise one object for every report: the frames it crossed and the store's own
+    error must not stay on it. The refusal is as it is without the filter."""
+    store, fault = await broken(build, monkeypatch)
+    fault.error = DeniedError
+    keeping = RaisesTheSameError()
+
+    with filtering(keeping), pytest.raises(AuthServiceUnavailable) as caught:
+        await store.fetch_session_by_token(TOKEN)
+
+    assert keeping.raised == 1
+    error = keeping.error
+    assert (error.__traceback__, error.__cause__, error.__context__) == (None, None, None)
+    refusal = caught.value
+    assert refusal.reason.startswith("session store lookup could not complete [")
+    assert (refusal.__cause__, refusal.__context__) == (None, None)
+    assert refusal.__traceback__ is not None
+
+
+def test_the_store_s_error_keeps_what_it_had_when_the_report_s_error_is_dropped() -> None:
+    """`report_once` is called while the store's error is handled, so what the filter raised
+    links to it: only the filter's error is cut loose."""
+    cause = ValueError("the store error's cause")
+    keeping = RaisesTheSameError()
+
+    try:
+        try:
+            raise KeyError("the store error's context")
+        except KeyError:
+            raise DeniedError("denied") from cause
+    except DeniedError as failed:
+        context, traceback = failed.__context__, failed.__traceback__
+        with filtering(keeping):
+            report_once(OutageLatch(), failed, "a marker")
+
+        assert sys.exc_info()[1] is failed
+        assert failed.__traceback__ is traceback
+        assert (failed.__cause__, failed.__context__) == (cause, context)
+        assert failed.__suppress_context__ is True
+
+    assert keeping.raised == 1
