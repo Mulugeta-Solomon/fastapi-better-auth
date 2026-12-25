@@ -344,7 +344,7 @@ COVERED_BY: Mapping[LogSite, str] = {
         level="warning",
         template=(
             "two columns of table %s hold the same thing, %s and %s. This store reads the first,"
-            " which is wrong if Better Auth now writes the second. Drop the one it no longer"
+            " which is wrong if Better Auth now writes the second. Remove the one it no longer"
             " writes."
         ),
     ): "test_a_second_spelling_warning_carries_only_names",

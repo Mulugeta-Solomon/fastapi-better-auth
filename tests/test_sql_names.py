@@ -253,7 +253,7 @@ async def test_a_table_with_two_columns_a_verdict_could_rest_on_is_refused(
     message = str(caught.value)
     assert f"table {table} " in message
     assert f"{own} and {snake}" in message
-    assert "Drop the one" in message
+    assert "Remove the one" in message
 
 
 @pytest.mark.anyio

@@ -61,8 +61,8 @@ def as_moment(value: Any) -> datetime | None:
     return _instant(parsed)
 
 
-def text_moment(text: str, parse: Callable[[str], datetime]) -> datetime:
-    """The moment stored `text` names, or a `ValueError`: one rule for both kinds of store.
+def text_moment(stored: str, parse: Callable[[str], datetime]) -> datetime:
+    """The moment `stored` text names, or a `ValueError`: one rule for both kinds of store.
 
     `parse` is `datetime.fromisoformat`, or SQLAlchemy's own reader in front of it. That parser
     takes the `Z` Better Auth ends a date with only since Python 3.11, so the suffix is rewritten
@@ -74,12 +74,12 @@ def text_moment(text: str, parse: Callable[[str], datetime]) -> datetime:
     - since 3.11 it takes eight digits for a day, and a number of milliseconds kept as text can
       then be a day long past. Text that is a number is refused.
     """
-    marked = text.endswith(UTC_SUFFIXES)
-    body = text[:-1] if marked else text
+    marked = stored.endswith(UTC_SUFFIXES)
+    body = stored[:-1] if marked else stored
     if body.replace(".", "", 1).isdigit():
         raise ValueError(NO_INSTANT)
     if not marked:
-        return parse(text)
+        return parse(stored)
     last = body[-1:]
     if not (last.isascii() and last.isdigit()):
         raise ValueError(NO_INSTANT)

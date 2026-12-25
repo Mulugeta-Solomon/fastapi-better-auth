@@ -45,7 +45,7 @@ reads it from the session, though, and the wrong one can hide who is acting."""
 TWO_SPELLINGS = (
     "table {table} has both {pairs}. One of the two is left from another schema and no longer"
     " written, and this store cannot tell which: the wrong one could let in what Better Auth"
-    " refuses. Drop the one Better Auth no longer writes."
+    " refuses. Remove the one Better Auth no longer writes."
 )
 
 

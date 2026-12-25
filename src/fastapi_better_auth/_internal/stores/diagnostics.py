@@ -125,7 +125,7 @@ def spelled_twice(table: str, read: str, other: str) -> None:
     try:
         logger.warning(
             "two columns of table %s hold the same thing, %s and %s. This store reads the first,"
-            " which is wrong if Better Auth now writes the second. Drop the one it no longer"
+            " which is wrong if Better Auth now writes the second. Remove the one it no longer"
             " writes.",
             safe_label(table),
             safe_label(read),

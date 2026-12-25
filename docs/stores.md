@@ -139,7 +139,7 @@ the table, and a Better Auth column under either of its two names.
 **A table with two columns for `expiresAt`, `userId` or `banExpires` stops the store**, for example
 one with both `banExpires` and `ban_expires`. One of them is left from another schema, and the store
 cannot tell which: read from the old one, a running ban could look like one that is over.
-`connect()` raises a `ConfigurationError` that names both. Drop the one Better Auth no longer
+`connect()` raises a `ConfigurationError` that names both. Remove the one Better Auth no longer
 writes. Two columns for `impersonatedBy` are one `WARNING`, and `impersonatedBy` is read. Beside any
 other Better Auth column, the snake-case one is taken for your own and passed on.
 
