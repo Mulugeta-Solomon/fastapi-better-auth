@@ -33,6 +33,7 @@ EXPECTED = (
     "MissingCredential",
     "NotAuthorized",
     "OriginCheck",
+    "Outage",
     "PreparedVerifier",
     "RedisSessionStore",
     "RemoteVerifier",
