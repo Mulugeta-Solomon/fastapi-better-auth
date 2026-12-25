@@ -256,4 +256,4 @@ def test_the_report_step_reads_the_dispatch_input_through_env() -> None:
     step = text[text.index("- name: File, comment on, or close canary issues") :]
 
     assert "EXPECTED_WHEEL_VERSION: ${{ inputs.wheel-version }}" in step
-    assert '--expect-wheel-version "$EXPECTED_WHEEL_VERSION"' in step
+    assert '--expect-wheel-version="$EXPECTED_WHEEL_VERSION"' in step

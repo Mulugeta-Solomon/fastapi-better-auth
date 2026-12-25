@@ -153,6 +153,7 @@ class Script(Protocol):
         gh: Callable[[Sequence[str]], tuple[int, str]] | None = ...,
         clock: Callable[[], dt.datetime] | None = ...,
         sleep: Callable[[float], None] = ...,
+        expected: Sequence[tuple[str, str]] = ...,
     ) -> int: ...
 
 
@@ -209,12 +210,16 @@ def run_script(
     *,
     repo: str = "acme/bridge",
     now: dt.datetime = NOW,
+    expected: Sequence[tuple[str, str]] = (),
 ) -> Outcome:
     """`main` once, with a fixed clock and a sleep that waits for nothing; a refusal is an exit
-    code here, not an exception."""
+    code here, not an exception. No key is expected unless a test names one, so a test serves
+    only the runs it is about."""
     sleeps: list[float] = []
     try:
-        code = script.main(["--repo", repo], gh=gh, clock=lambda: now, sleep=sleeps.append)
+        code = script.main(
+            ["--repo", repo], gh=gh, clock=lambda: now, sleep=sleeps.append, expected=expected
+        )
     except SystemExit as exited:
         code = exited.code if isinstance(exited.code, int) else -1
     captured = capsys.readouterr()

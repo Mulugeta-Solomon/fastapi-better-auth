@@ -699,6 +699,62 @@ def test_the_default_gh_runner_uses_an_argument_list(
     assert seen == [["gh", "issue", "list"], False]
 
 
+def test_gh_complaint_is_one_bounded_line_that_cannot_pass_for_a_workflow_command(
+    script: Report, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`gh`'s complaint is printed in the one job that may write issues, and the runner reads a
+    line that starts with `::` as a command."""
+
+    def fake_run(argv: object, **kwargs: object) -> object:
+        class Done:
+            returncode = 1
+            stdout = ""
+            stderr = "head\n" + "x" * 5000 + "\r\n::error::forged\n  ::set-output name=a::b\n"
+
+        return Done()
+
+    module = cast(Any, script)
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    assert module.run_gh(["issue", "list"]) == (1, "")
+
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    (line,) = printed.err.splitlines()
+    assert line.startswith("gh: x")
+    assert line.endswith("::error::forged ::set-output name=a::b")
+    assert len(line) == len("gh: ") + 500
+
+
+def test_the_legs_actions_come_before_every_other_jobs(
+    script: Report, tmp_path: pathlib.Path
+) -> None:
+    """The report job has a time limit and each `gh` call can take two minutes. The legs' issues
+    are what the canary is for, so under a slow GitHub they are not the ones cut off."""
+    record(script, tmp_path, lane="head", version="1.7.1", outcome="failure")
+    gh = Gh({})
+
+    code = report(
+        script,
+        tmp_path,
+        gh,
+        versions=["1.7.1", "1.7.5"],
+        jobs={"head": "failure"},
+        watch="failure",
+        files="failure",
+        dependabot="failure",
+    )
+
+    assert code == 0
+    assert created_titles(gh) == [
+        "canary: conformance failure against better-auth@1.7.1",
+        "canary: a HEAD conformance leg failed without recording its result",
+        WATCH_TITLE,
+        "canary: the upstream files this library reads cannot be compared with the baseline",
+        "canary: Dependabot's own runs cannot be checked",
+    ]
+
+
 def top_level_imports(path: pathlib.Path) -> set[str]:
     return {
         line.split()[1].split(".")[0]

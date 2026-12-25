@@ -9,7 +9,9 @@ and it checks everything. A per-dependency run, `<ecosystem> in <directory> for 
 #<n>`, is never judged: it cannot hide a failed scheduled run, however many follow it. Of a key's
 scheduled runs the latest completed one decides (by `created_at`, then by id): `success` passed,
 any other conclusion failed. A run that has not completed is ignored, and the root directory is
-written `/.` and `/`, one key.
+written `/.` and `/`, one key. A key `.github/dependabot.yml` configures (`EXPECTED_KEYS`) with
+none is answered as failed, with `none` for its run id: an ecosystem that stopped running has no
+run to judge, so the others cannot show it, and it must not hide theirs.
 
 Every run is read before any is used, and a run whose fields or title are not exactly what is
 expected fails the whole read: a title format GitHub changed must never read as "nothing failed".
@@ -17,9 +19,9 @@ A title is text from package registries, so no title, name or other byte of the 
 printed or written; a run is named by its id. Anything that cannot be answered is one `::error::`
 line and exit 1, with no output written: no workflow at the generated path (or two), `gh` failing
 three times, an answer that is not the JSON expected or is too large, fewer runs than the total
-names, no completed scheduled run in the window (Dependabot has stopped, or the read is wrong), or
-more keys than the reporter reads. An answer exits 0 whatever it found and writes `failed`
-(`ecosystem:directory=run_id` entries), `passed` (`ecosystem:directory` entries) and, last, `at`.
+names, no completed scheduled run for any key in the window (Dependabot has stopped, or the read
+is wrong), or more keys than the reporter reads. An answer exits 0 whatever it found and writes `failed`
+(`ecosystem:directory=run_id` or `=none` entries), `passed` (`ecosystem:directory` entries) and, last, `at`.
 
 Standard library only. `gh` finds its own credentials; nothing here handles them.
 """
@@ -37,7 +39,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TypeGuard, cast
 
-from canary_results import Rejected, parse_timestamp
+from canary_results import NO_RUN, Rejected, parse_timestamp
 from upstream_release_watch import emit_answer_time, emit_output, fail, report
 
 GhRunner = Callable[[Sequence[str]], tuple[int, str]]
@@ -71,6 +73,17 @@ TITLE = re.compile(
 that the reporter's issue title for a key stays under GitHub's 256. The names after ` for ` are registry text, never
 output, so any character but a control one (below 0x20, or 0x7f) is read; the bound stays."""
 MISSING = object()
+EXPECTED_KEYS: tuple[Key, ...] = (
+    ("docker", "/harness/auth-server"),
+    ("docker_compose", "/harness"),
+    ("docker_compose", "/harness/backends/newest"),
+    ("docker_compose", "/harness/backends/postgres-17-redis-7.4"),
+    ("github_actions", "/"),
+    ("npm_and_yarn", "/harness/auth-server"),
+    ("uv", "/"),
+)
+"""One key per block of `.github/dependabot.yml`, the ecosystem spelled as a run's title spells it.
+A test holds the two equal. A new block reads as quiet until its first run has completed."""
 
 
 @dataclass(frozen=True)
@@ -218,7 +231,7 @@ def read_runs(
     in the same second can change places between pages, so a repeat is not a new run and the
     total of the latest page is the one to reach."""
     # `created` takes a date, so the window opens at the start of that UTC day: 21 days and up to
-    # one day more. Chosen: the window only bounds the read, and nothing depends on its edge.
+    # one day more. Chosen: its edge decides only on which day a key with no run is reported.
     since = (now.astimezone(dt.timezone.utc) - WINDOW).strftime("%Y-%m-%d")
     base = f"repos/{repo}/actions/workflows/{workflow_id}/runs?per_page={PER_PAGE}"
     held: dict[int, Run] = {}
@@ -250,9 +263,9 @@ def latest_scheduled(runs: Sequence[Run]) -> dict[Key, Run]:
     return decided
 
 
-def report_keys(decided: dict[Key, Run], unjudged: Sequence[Run]) -> None:
-    """One line per key, then one for the per-dependency runs left unjudged. Ids and the words
-    this script wrote only: nothing of a title."""
+def report_keys(decided: dict[Key, Run], quiet: Sequence[Key], unjudged: Sequence[Run]) -> None:
+    """One line per key, the quiet ones after the others, then one for the per-dependency runs
+    left unjudged. Ids and the words this script wrote only: nothing of a title."""
     for key in sorted(decided):
         run = decided[key]
         what = f"{key[0]} in {key[1]}"
@@ -260,6 +273,8 @@ def report_keys(decided: dict[Key, Run], unjudged: Sequence[Run]) -> None:
             report(f"{what}: success")
         else:
             report(f"{what}: {run.conclusion or 'unknown'}, run {run.run_id}")
+    for ecosystem, directory in quiet:
+        report(f"{ecosystem} in {directory}: no completed scheduled run in the window")
     unsuccessful = sorted(
         run.run_id for run in unjudged if run.completed and run.conclusion != "success"
     )
@@ -290,6 +305,7 @@ def main(
     gh: GhRunner | None = None,
     clock: Clock | None = None,
     sleep: Sleep = time.sleep,
+    expected: Sequence[Key] = EXPECTED_KEYS,
 ) -> int:
     repo = repository(parse(argv).repo)
     call = run_gh if gh is None else gh
@@ -305,10 +321,13 @@ def main(
         )
     failed = [key for key in sorted(decided) if decided[key].conclusion != "success"]
     passed = [key for key in sorted(decided) if decided[key].conclusion == "success"]
-    if len(failed) > MAX_KEYS or len(passed) > MAX_KEYS:
+    quiet = sorted(set(expected) - set(decided))
+    if len(failed) + len(quiet) > MAX_KEYS or len(passed) > MAX_KEYS:
         fail(f"more than {MAX_KEYS} keys failed or passed, more than the reporter reads")
-    report_keys(decided, [run for run in runs if not run.scheduled])
-    emit_output("failed", " ".join(sorted(f"{k[0]}:{k[1]}={decided[k].run_id}" for k in failed)))
+    report_keys(decided, quiet, [run for run in runs if not run.scheduled])
+    entries = [f"{k[0]}:{k[1]}={decided[k].run_id}" for k in failed]
+    entries += [f"{ecosystem}:{directory}={NO_RUN}" for ecosystem, directory in quiet]
+    emit_output("failed", " ".join(sorted(entries)))
     emit_output("passed", " ".join(sorted(f"{k[0]}:{k[1]}" for k in passed)))
     emit_answer_time(now_clock)
     return 0
