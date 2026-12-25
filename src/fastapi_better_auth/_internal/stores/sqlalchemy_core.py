@@ -77,7 +77,7 @@ from .sqlalchemy_bound import (
     timeout_statement,
 )
 from .stored_times import AHEAD_MINUTES, is_ahead
-from .upstream import UTC_SUFFIXES, as_db_flag, as_moment, as_text
+from .upstream import as_db_flag, as_moment, as_text, text_moment
 
 # Re-exported so the two store modules can name the exception class in an `except` without
 # importing `sqlalchemy` itself - they have to import cleanly when the extra is absent (D-146). The
@@ -152,7 +152,6 @@ UNKNOWN_COLUMN = (
     " on an allow-list has to exist on the table it belongs to - check the spelling against the"
     " live schema, or take the name off the list."
 )
-NO_INSTANT = "a stored date has a zone and no time, which names no instant"
 BLANK_NAME = "{parameter} must be a non-empty table name; got {value!r}."
 SAME_NAME = "session_table and user_table are both {value!r}; they name two different tables."
 NOT_A_SEQUENCE = (
@@ -316,13 +315,8 @@ def _id_columns(
 
 
 class _SqliteMoment(sqlite.DATETIME):
-    """SQLite's date text, with the `Z` Better Auth ends it with read on every Python.
-
-    SQLAlchemy's own type hands the text to `datetime.fromisoformat`, which takes that suffix only
-    since Python 3.11. It is rewritten first, as `as_moment` does, and SQLAlchemy still reads
-    everything, so Python 3.10 reads what a newer one reads. That includes one oddity of the parser:
-    it passes over a stray digit before the suffix, and `10:04:175Z` is 10:04:17.
-    """
+    """SQLite's date text, read by `text_moment`'s rule: the `Z` Better Auth ends it with on every
+    Python, and no text that names no instant. SQLAlchemy's own reader still parses it."""
 
     def result_processor(self, dialect: Dialect, coltype: object) -> Any:
         read = super().result_processor(dialect, coltype)
@@ -330,16 +324,7 @@ class _SqliteMoment(sqlite.DATETIME):
             return None
 
         def process(value: Any) -> datetime | None:
-            if not isinstance(value, str) or not value.endswith(UTC_SUFFIXES):
-                return read(value)
-            # The parser passes over one stray character before an offset: 3.10 reads `17Z+00:00`.
-            if not value[-2:-1].isdigit():
-                return read(value)
-            moment = read(f"{value[:-1]}+00:00")
-            # After a day alone the parser takes the `+` for its separator, and drops the zone.
-            if moment is None or moment.tzinfo is None:
-                raise ValueError(NO_INSTANT)
-            return moment
+            return text_moment(value, read) if isinstance(value, str) else read(value)
 
         return process
 

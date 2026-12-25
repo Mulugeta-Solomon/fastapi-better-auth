@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
 from .records import has_usable_offset
 
 UTC_SUFFIXES = ("Z", "z")
+NO_INSTANT = "a stored date is text that names no instant"
 
 
 def as_moment(value: Any) -> datetime | None:
@@ -24,8 +26,7 @@ def as_moment(value: Any) -> datetime | None:
 
     Redis answers a string, because `JSON.stringify(new Date())` produces one - always UTC,
     always a trailing `Z`, always three fractional digits. `fromisoformat` did not accept that
-    `Z` before Python 3.11, so the suffix is rewritten before parsing rather than left to the
-    interpreter to disagree about across the supported matrix.
+    `Z` before Python 3.11, so `text_moment` reads it the same across the supported matrix.
 
     A value with a `tzinfo` that answers no offset is neither: it is unreadable, and `None`.
     Reading it as UTC, as a naive one is read, would let a refused session through.
@@ -34,12 +35,38 @@ def as_moment(value: Any) -> datetime | None:
         return _instant(value)
     if not isinstance(value, str) or not value:
         return None
-    candidate = f"{value[:-1]}+00:00" if value.endswith(UTC_SUFFIXES) else value
     try:
-        parsed = datetime.fromisoformat(candidate)
+        parsed = text_moment(value, datetime.fromisoformat)
     except ValueError:
         return None
     return _instant(parsed)
+
+
+def text_moment(text: str, parse: Callable[[str], datetime]) -> datetime:
+    """The moment stored `text` names, or a `ValueError`: one rule for both kinds of store.
+
+    `parse` is `datetime.fromisoformat`, or SQLAlchemy's own reader in front of it. That parser
+    takes the `Z` Better Auth ends a date with only since Python 3.11, so the suffix is rewritten
+    as an offset. It also reads text that is no date, and what differs by version:
+
+    - it passes over one stray character before an offset. An ASCII digit there is left to it, so
+      `10:04:175Z` is 10:04:17 on every Python; anything else is refused;
+    - after a day alone it takes the `+` for its separator and drops the zone;
+    - since 3.11 a run of digits is a day, and milliseconds stored as text can be one long past.
+    """
+    marked = text.endswith(UTC_SUFFIXES)
+    body = text[:-1] if marked else text
+    if body.isdigit():
+        raise ValueError(NO_INSTANT)
+    if not marked:
+        return parse(text)
+    last = body[-1:]
+    if not (last.isascii() and last.isdigit()):
+        raise ValueError(NO_INSTANT)
+    moment = parse(f"{body}+00:00")
+    if moment.tzinfo is None:
+        raise ValueError(NO_INSTANT)
+    return moment
 
 
 def _instant(value: datetime) -> datetime | None:
