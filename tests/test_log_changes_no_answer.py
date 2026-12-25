@@ -20,15 +20,39 @@ import logging
 import pathlib
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from traceback import walk_tb
+from typing import Any
 
 import pytest
 
 from fastapi_better_auth._internal import remote_probe
 from fastapi_better_auth._internal.once import Once
+from tests import cookies
+from tests.deadlines import verifier as cookie_verifier
 from tests.log_calls import LogCall, log_calls
 from tests.log_hygiene import LIBRARY_LOGGER, LogSite, capturing
-from tests.log_rows import ROWS, SQL_ROWS, Outcome
-from tests.stores import StoreFixture
+from tests.log_rows import (
+    ADVISED,
+    COOKIE,
+    LATCHED,
+    LIMITED,
+    PERMISSIVE,
+    REMOTE,
+    ROWS,
+    SQL_ROWS,
+    TRANSIENT,
+    UNAVAILABLE,
+    WANTED,
+    Outcome,
+    ask,
+    bearer_answering,
+    probed,
+    remote,
+    required,
+    wanting,
+)
+from tests.remote_outage import Upstream
+from tests.stores import TOKEN, StoreFixture
+from tests.tokens import Clock
 
 SQL_CASES = {
     "async-asyncio": ("async", "asyncio"),
@@ -269,6 +293,51 @@ async def test_an_interrupt_in_a_sql_store_s_line_still_leaves(
 
     with stopped_at(row.site), pytest.raises(Stopped):
         await row.run(sql)
+
+
+def limited() -> tuple[Any, Any, Clock]:
+    clock = Clock()
+    return required(remote(probed(LIMITED), clock=clock)), REMOTE, clock
+
+
+def advised() -> tuple[Any, Any, Clock]:
+    clock = Clock()
+    return required(remote(bearer_answering(PERMISSIVE), clock=clock)), REMOTE, clock
+
+
+def unavailable() -> tuple[Any, Any, Clock]:
+    clock = Clock()
+    return required(remote(Upstream(probe=UNAVAILABLE), clock=clock)), REMOTE, clock
+
+
+def wanted() -> tuple[Any, Any, Clock]:
+    store = cookies.FakeStore(sessions={TOKEN: cookies.stored_session(TOKEN)})
+    return required(cookie_verifier(store), wanting()), COOKIE, Clock()
+
+
+ONCE: dict[str, tuple[LogSite, Callable[[], tuple[Any, Any, Clock]], int]] = {
+    "the back-off": (LATCHED, limited, 401),
+    "the unsigned-bearer advice": (ADVISED, advised, 200),
+    "the probe's transient status": (TRANSIENT, unavailable, 401),
+    "a model's missing field": (WANTED, wanted, 401),
+}
+"""The lines written once: the latch is closed before its line is written."""
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("label", list(ONCE))
+async def test_a_line_that_was_interrupted_is_not_written_again(label: str) -> None:
+    site, deployed, status = ONCE[label]
+    dependency, headers, clock = deployed()
+    with stopped_at(site), pytest.raises(Stopped):
+        await ask(dependency, headers)
+    clock.advance(11)
+
+    with capturing() as records:
+        answer = await ask(dependency, headers)
+
+    assert answer.status == status
+    assert [record for record in records if record.msg == site.template] == []
 
 
 # ---------------------------------------------------------------- the record

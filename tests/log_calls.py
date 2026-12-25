@@ -2,7 +2,7 @@
 
 A call is guarded when it is written inside `with best_effort:`, the one place that drops what a
 deployment's log filter or handler raises. The block may hold log calls, and an `if` that chooses
-between them, and nothing else: whatever else stood there would have its own errors dropped too.
+between them and calls nothing: whatever else stood there would have its own errors dropped too.
 `test_log_calls.py` holds `src/` to it, and `test_log_changes_no_answer.py` reads the function and
 the lines a record must name.
 """
@@ -105,7 +105,10 @@ def _only_log_calls(statements: list[ast.stmt]) -> bool:
     return all(
         (isinstance(each, ast.Expr) and _is_log_call(each.value))
         or (
-            isinstance(each, ast.If) and _only_log_calls(each.body) and _only_log_calls(each.orelse)
+            isinstance(each, ast.If)
+            and not any(isinstance(node, ast.Call) for node in ast.walk(each.test))
+            and _only_log_calls(each.body)
+            and _only_log_calls(each.orelse)
         )
         for each in statements
     )

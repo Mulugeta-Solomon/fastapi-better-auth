@@ -136,7 +136,13 @@ def test_a_reason_for_a_call_that_is_guarded_or_gone_is_stale() -> None:
 
 
 @pytest.mark.parametrize(
-    "body", ["fire()", "logger.warning('x')\n    fire()", "if a:\n        fire()"]
+    "body",
+    [
+        "fire()",
+        "logger.warning('x')\n    fire()",
+        "if a:\n        fire()",
+        "if fire():\n        logger.warning('x')",
+    ],
 )
 def test_a_guard_around_anything_else_is_found(body: str) -> None:
     tree = ast.parse(f"{IMPORTED}with best_effort:\n    {body}\n")
