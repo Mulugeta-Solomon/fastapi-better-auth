@@ -71,7 +71,8 @@ a FastAPI exception handler for `SessionError` and log `exc.reason` explicitly; 
 `logging.exception()` renders `str(exc)`, which does not carry it. A `reason` holds identifiers and
 fingerprints — a key id, a truncated hash — never a raw credential. An auth server, a key set or a
 session store that cannot be used is not an ordinary refusal, and is logged. What the library logs is
-listed on [Logging](logging.md).
+listed on [Logging](logging.md). To let your application ask whether one of them has been failing for
+a while, see [Outages](outages.md).
 
 ## Answering 503 while the auth service is down
 

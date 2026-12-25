@@ -6,6 +6,9 @@ often, so you can alert on it.
 Everything is logged on one logger, `fastapi_better_auth`. No line carries a raw token, a cookie
 value or a signature.
 
+A line says what went wrong. Most lines are not repeated while it lasts, and none says that an outage
+is over. To send one alert and one all-clear, ask `auth.outages()`; see [Outages](outages.md).
+
 ## What is not logged
 
 Ordinary refusals are not logged: a forged, expired or malformed token, an unknown key id, a
