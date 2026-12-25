@@ -70,13 +70,32 @@ def _is_guard(statement: ast.With) -> bool:
 
 
 def _imports_the_guard(tree: ast.Module) -> bool:
-    """At module level and under its own name, so that the name in a `with` is the guard's."""
-    return any(
+    """At module level, under its own name, and with nothing else in the module that binds the name:
+    then the name in a `with` is the guard's, whatever function it stands in."""
+    imported = any(
         isinstance(statement, ast.ImportFrom)
         and (statement.module or "").rpartition(".")[2] == GUARD
         and any(alias.name == GUARD and alias.asname is None for alias in statement.names)
         for statement in tree.body
     )
+    return imported and sum(_binds_the_guard(node) for node in ast.walk(tree)) == 1
+
+
+def _binds_the_guard(node: ast.AST) -> bool:
+    """Whether `node` gives the guard's name a meaning, or takes it away."""
+    match node:
+        case ast.Name(id=name, ctx=ast.Store() | ast.Del()) | ast.arg(arg=name):
+            return name == GUARD
+        case ast.alias(name=name, asname=other):
+            return (other or name) == GUARD
+        case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name) | ast.ClassDef(name=name):
+            return name == GUARD
+        case ast.ExceptHandler(name=name) | ast.MatchAs(name=name) | ast.MatchStar(name=name):
+            return name == GUARD
+        case ast.MatchMapping(rest=name):
+            return name == GUARD
+        case _:
+            return False
 
 
 def calls_in(tree: ast.Module, path: pathlib.Path) -> list[LogCall]:
@@ -132,12 +151,15 @@ def _only_log_calls(statements: list[ast.stmt]) -> bool:
 
 
 def crowded_guards(tree: ast.Module, path: pathlib.Path) -> list[str]:
-    """Every `with best_effort:` around something that is no log call."""
+    """Every `with best_effort:` around something that is no log call, or beside another manager."""
     return [
-        f"{path.name}:{node.lineno} has more than log calls inside `with {GUARD}:`; whatever else"
-        " is there has its errors dropped as well, so move it out"
+        f"{path.name}:{node.lineno} has more than log calls inside `with {GUARD}:`, or another"
+        " manager in the same `with`; whatever else is there has its errors dropped as well, so move"
+        " it out"
         for node in ast.walk(tree)
-        if isinstance(node, ast.With) and _is_guard(node) and not _only_log_calls(node.body)
+        if isinstance(node, ast.With)
+        and _is_guard(node)
+        and (len(node.items) > 1 or not _only_log_calls(node.body))
     ]
 
 
