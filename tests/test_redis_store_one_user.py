@@ -53,7 +53,7 @@ def refusal(why: str, kind: str = "session") -> str:
     return f"stored {kind} is unusable ({why}); answering a miss [{fingerprint(TOKEN)}]"
 
 
-TWO_USERS = refusal("its session and its user name two different users")
+TWO_USERS = refusal("its session and its user carry two different user ids")
 MISSING = refusal("a value it must carry is missing or unreadable")
 NO_USER_ID = refusal("its id is missing or blank", "user")
 
