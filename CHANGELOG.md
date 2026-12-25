@@ -33,16 +33,19 @@ notes". The full release notes for each version are on the
   writes. Remove the one that Better Auth does not write, or give it another name. That includes a
   generated `"expiresAt"` column that only copies `expires_at` for this library: the store reads
   `expires_at` itself.
-- **A SQL store does not start on a `user` table with `banExpires` and no `banned`.** Better Auth's
-  admin plugin declares the two together, so `banned` may have another name there, and the store would
-  not see a ban. Give the store a view that names it `banned`; see
+- **A SQL store does not start on a `user` table with `banExpires` and no `banned`,** nor on one with
+  snake-case names that has `ban_expires` and no `banned`. Better Auth's admin plugin declares the two
+  together, so `banned` may have another name there, and the store would not see a ban. Give the store
+  a view that names it `banned`; see
   [Which schemas the SQL stores read](docs/stores.md#which-schemas-the-sql-stores-read).
 - **A `user` table with snake-case names, beside a `session` table with Better Auth's own, is read as
   Better Auth's.** Your user model gets `emailVerified`, `createdAt` and `updatedAt` where it got
   `email_verified`, `created_at` and `updated_at`, so a field with
-  `validation_alias="email_verified"` falls back to its default: change the alias. Dates arrive as
-  `datetime`, one that cannot be read (on SQLite, a date in seconds) is a `401`, and a ban ends at its
-  `ban_expires`. In a table with Better Auth's own names, a snake-case column is still yours.
+  `validation_alias="email_verified"` falls back to its default: change the alias. **`user_columns=`
+  no longer keeps these out, nor `ban_reason`:** Better Auth's own columns are selected whatever the
+  list says, and they are now known as its own. Dates arrive as `datetime`, and a ban ends at its
+  `ban_expires`. On SQLite a date that cannot be read, such as one in seconds, is a `401`. In a table
+  with Better Auth's own names, a snake-case column is still yours.
 
 ### Added
 

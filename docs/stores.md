@@ -158,10 +158,11 @@ Two columns for `impersonatedBy` or `emailVerified` are one `WARNING`, and the o
 own name is read. Beside any other Better Auth column, the snake-case one is taken for your own and
 passed on.
 
-**A `user` table with `banExpires` and no `banned` stops the store.** Better Auth's admin plugin
-declares the two together, so `banned` may have another name there, and the store would not see a
-ban. Give the store a view that names it `banned`, as below. If Better Auth does not use the admin
-plugin, remove the column, or give the store a view without it.
+**A `user` table with `banExpires` and no `banned` stops the store**, and so does one with snake-case
+names that has `ban_expires` and no `banned`. Better Auth's admin plugin declares the two together,
+so `banned` may have another name there, and the store would not see a ban. Give the store a view
+that names it `banned`, as below. If Better Auth does not use the admin plugin, remove the column, or
+give the store a view without it.
 
 **The SQL stores do not read these two:**
 
