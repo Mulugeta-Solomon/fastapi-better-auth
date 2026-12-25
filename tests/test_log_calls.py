@@ -2,25 +2,31 @@
 
 `logging` lets the error of a deployment's own filter or handler out of `logger.warning(...)`. A
 line may not change an answer, so the library drops such an error, in one place. This file reads
-`src/` by its syntax tree and fails on a new log call that is outside that place.
+`src/` by its syntax tree and fails on a new log call that is outside that place, on a new caller of
+a line listed here, and on a way of logging that the reading would not see.
 """
 
 from __future__ import annotations
 
 import ast
 import pathlib
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Iterable, Mapping
 
 import pytest
 
 from tests.log_calls import (
     GUARD,
     LogCall,
+    borrowed_loggers,
+    busy_arguments,
     calls_in,
     crowded_guards,
+    foreign_logging,
     log_calls,
     loose_loggers,
     parsed_files,
+    references,
 )
 from tests.log_hygiene import LogSite, log_sites, manifest_site
 
@@ -40,6 +46,22 @@ UNGUARDED: Mapping[LogSite, str] = {
 """The log calls that need no `with best_effort:` of their own, each with the reason. The rows that
 prove each are in `test_store_lookup_warning.py`, `test_contained_store_warning.py`,
 `test_remote_outage_hygiene.py` and `test_store_published_bound.py`."""
+
+CALLERS_OF_UNGUARDED: Mapping[str, Mapping[str, int]] = {
+    "diagnostics.py:lookup_failed": {"outage.py:report_once": 1},
+    "diagnostics.py:lookup_kinds_suppressed": {"outage.py:report_once": 1},
+    "diagnostics.py:bound_not_below_deadline": {"cookie_verifier.py:_warn_of_a_late_bound": 1},
+    "remote_outage.py:failed": {
+        "remote_probe.py:_probe_get": 1,
+        "remote_response.py:_unusable": 1,
+        "remote_verifier.py:_acquire": 1,
+        "remote_verifier.py:_get": 1,
+    },
+}
+"""Each function that writes a line of `UNGUARDED`, and every place in `src/` that reads its name."""
+
+METHODS = frozenset({"failed"})
+"""Those of them that are methods: a plain name spelled the same is something else."""
 
 
 def problems(calls: list[LogCall], listed: Mapping[LogSite, str]) -> list[str]:
@@ -76,6 +98,57 @@ def test_no_guard_in_src_holds_more_than_log_calls() -> None:
 
 def test_no_module_in_src_uses_its_logger_but_to_write_a_line() -> None:
     found = [each for tree, path in parsed_files() for each in loose_loggers(tree, path)]
+
+    assert not found, "\n".join(found)
+
+
+def caller_problems(
+    trees: Iterable[tuple[ast.Module, pathlib.Path]], writer: str, listed: Mapping[str, int]
+) -> list[str]:
+    name = writer.partition(":")[2]
+    found = Counter(
+        place
+        for tree, path in trees
+        for place in references(tree, path, name, method=name in METHODS)
+    )
+    if found == listed:
+        return []
+    said = (
+        f"`{name}` is read at {dict(found)} and listed at {dict(listed)}. Its line stands outside"
+        f" `with {GUARD}:` and is safe only because of who calls it: a new caller must drop what"
+        " the line raises, as the listed ones do, or the line must get the guard. Then list the"
+        " caller in `CALLERS_OF_UNGUARDED`"
+    )
+    return [said]
+
+
+def test_the_listed_lines_are_written_by_the_functions_whose_callers_are_listed() -> None:
+    writers = {f"{call.path.name}:{call.function}" for call in log_calls() if not call.guarded}
+
+    assert writers == set(CALLERS_OF_UNGUARDED)
+
+
+@pytest.mark.parametrize("writer", list(CALLERS_OF_UNGUARDED))
+def test_a_listed_line_is_reached_by_its_listed_callers_only(writer: str) -> None:
+    found = caller_problems(parsed_files(), writer, CALLERS_OF_UNGUARDED[writer])
+
+    assert not found, "\n".join(found)
+
+
+def test_src_takes_nothing_from_logging_but_its_logger_and_types() -> None:
+    found = [each for tree, path in parsed_files() for each in foreign_logging(tree, path)]
+
+    assert not found, "\n".join(found)
+
+
+def test_every_module_in_src_writes_on_a_logger_of_its_own() -> None:
+    found = [each for tree, path in parsed_files() for each in borrowed_loggers(tree, path)]
+
+    assert not found, "\n".join(found)
+
+
+def test_no_line_in_a_guard_calls_more_than_the_listed_names() -> None:
+    found = [each for tree, path in parsed_files() for each in busy_arguments(tree, path)]
 
     assert not found, "\n".join(found)
 
@@ -153,3 +226,99 @@ def test_a_guard_around_anything_else_is_found(body: str) -> None:
 @pytest.mark.parametrize("use", ["say = logger.warning", "tell(logger)", "getattr(logger, 'info')"])
 def test_a_logger_used_for_anything_else_is_found(use: str) -> None:
     assert len(loose_loggers(ast.parse(f"{use}\nlogger.info('x')\n"), PLANTED)) == 1
+
+
+OWN_LOGGER = 'import logging\nlogger = logging.getLogger("fastapi_better_auth")\n'
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'from logging import warning as _w\n_w("bare")',
+        'from logging import *\nwarning("x")',
+        "from logging.handlers import MemoryHandler",
+        'import logging\nlogging.warning("x")',
+        'import logging as log\nlog.warning("x")',
+        'import logging\nlogging.root.warning("x")',
+        'import logging\ngetattr(logging, "warning")("x")',
+    ],
+)
+def test_another_way_into_logging_is_found(source: str) -> None:
+    (problem,) = foreign_logging(ast.parse(source), PLANTED)
+
+    assert problem.startswith("planted.py:")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from .core import logger as audit",
+        "from .core import logger",
+        "from . import core\ncore.logger.warning('x')",
+        "logger = audit",
+        'import logging\nlogger = logging.getLogger("another")',
+        'import logging\naudit = logging.getLogger("fastapi_better_auth")',
+    ],
+)
+def test_a_logger_that_is_not_the_module_s_own_is_found(source: str) -> None:
+    (problem,) = borrowed_loggers(ast.parse(source), PLANTED)
+
+    assert problem.startswith("planted.py")
+
+
+def test_a_module_s_own_logger_and_the_types_are_no_problem() -> None:
+    source = OWN_LOGGER + "def f(to: logging.Logger, record: logging.LogRecord) -> None: ...\n"
+    tree = ast.parse(source)
+
+    assert foreign_logging(tree, PLANTED) == []
+    assert borrowed_loggers(tree, PLANTED) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "logger.warning('%s', fingerprint(x))",
+        "logger.warning('%s', safe_label(fingerprint(x)))",
+        "logger.warning('%s', ', '.join(fingerprint(n) for n in x))",
+        "logger.warning('%s', ' '.join(x))",
+        "logger.error('x', exc_info=failure())",
+    ],
+)
+def test_a_call_in_a_guarded_line_s_arguments_is_found(line: str) -> None:
+    (problem,) = busy_arguments(ast.parse(f"with best_effort:\n    {line}\n"), PLANTED)
+
+    assert "compute it before the `with`" in problem
+
+
+def test_the_named_calls_may_stand_in_a_guarded_line_s_arguments() -> None:
+    line = "logger.warning('%s %s', safe_label(x), ', '.join(safe_label(n) for n in x))"
+
+    assert busy_arguments(ast.parse(f"with best_effort:\n    {line}\n"), PLANTED) == []
+
+
+@pytest.mark.parametrize(
+    ("writer", "source"),
+    [
+        ("diagnostics.py:lookup_failed", "lookup_failed('x', None, 'm')"),
+        ("diagnostics.py:lookup_failed", "diagnostics.lookup_failed('x', None, 'm')"),
+        ("diagnostics.py:lookup_kinds_suppressed", "say = lookup_kinds_suppressed"),
+        ("diagnostics.py:bound_not_below_deadline", "bound_not_below_deadline(1.0, 1.0)"),
+        ("remote_outage.py:failed", "outage.failed('x')"),
+        ("remote_outage.py:failed", "getattr(outage, 'failed')('x')"),
+    ],
+)
+def test_a_new_caller_of_a_listed_line_is_found(writer: str, source: str) -> None:
+    tree = ast.parse(f"def later():\n    {source}\n")
+
+    (problem,) = caller_problems([(tree, PLANTED)], writer, {})
+
+    assert "'planted.py:later': 1" in problem
+    assert "safe only because of who calls it" in problem
+
+
+def test_a_caller_by_an_import_s_alias_is_found() -> None:
+    tree = ast.parse("from .diagnostics import lookup_failed as say\nsay('x', None, 'm')\n")
+
+    (problem,) = caller_problems([(tree, PLANTED)], "diagnostics.py:lookup_failed", {})
+
+    assert "'planted.py:<module>': 1" in problem

@@ -2,8 +2,11 @@
 
 A call is guarded when it is written inside `with best_effort:`, the one place that drops what a
 deployment's log filter or handler raises. The block may hold log calls, and an `if` that chooses
-between them and calls nothing: whatever else stood there would have its own errors dropped too.
-`test_log_calls.py` holds `src/` to it, and `test_log_changes_no_answer.py` reads the function and
+between them and calls nothing: whatever else stood there would have its own errors dropped too,
+and so would an error of what a line's arguments call, unless `ALLOWED_IN_ARGUMENTS` names it.
+
+The calls are found on a module's own `logger`, so `src/` uses `logging` to make that logger and for
+its types, and no module takes another's. `test_log_calls.py` holds `src/` to all of it, and `test_log_changes_no_answer.py` reads the function and
 the lines a record must name.
 """
 
@@ -14,10 +17,24 @@ import pathlib
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from tests.log_hygiene import LEVELS, LOGGER_BINDING, LogSite, collect_log_sites, src_files
+from tests.log_hygiene import (
+    LEVELS,
+    LIBRARY_LOGGER,
+    LOGGER_BINDING,
+    LogSite,
+    collect_log_sites,
+    logger_binding_violations,
+    src_files,
+)
 
 GUARD = "best_effort"
 """The guard's name, and the name of the module in `_internal` that has it."""
+
+FROM_LOGGING = frozenset({"LogRecord", "Logger", "getLogger"})
+"""What `src/` may take from `logging`: the module's logger, and types."""
+
+ALLOWED_IN_ARGUMENTS = ("safe_label", "', '.join")
+"""What a line inside the guard may call in its arguments, as `ast.unparse` writes it."""
 
 
 @dataclass(frozen=True)
@@ -142,6 +159,120 @@ def loose_loggers(tree: ast.Module, path: pathlib.Path) -> list[str]:
         and isinstance(node.ctx, ast.Load)
         and id(node) not in called
     ]
+
+
+def busy_arguments(tree: ast.Module, path: pathlib.Path) -> list[str]:
+    """Every call in the arguments of a guarded line that `ALLOWED_IN_ARGUMENTS` does not name."""
+    return [
+        f"{path.name}:{inner.lineno} calls `{ast.unparse(inner.func)}` in the arguments of a line"
+        f" inside `with {GUARD}:`, where its error is dropped as well: compute it before the `with`"
+        f" (only {ALLOWED_IN_ARGUMENTS} may be called there)"
+        for block in ast.walk(tree)
+        if isinstance(block, ast.With) and _is_guard(block)
+        for call in ast.walk(block)
+        if isinstance(call, ast.Call) and _is_log_call(call)
+        for argument in [*call.args, *(keyword.value for keyword in call.keywords)]
+        for inner in ast.walk(argument)
+        if isinstance(inner, ast.Call) and ast.unparse(inner.func) not in ALLOWED_IN_ARGUMENTS
+    ]
+
+
+def _takes_from_logging(node: ast.ImportFrom) -> bool:
+    """Whether a `from logging...` import brings in more than `FROM_LOGGING`."""
+    module = node.module or ""
+    if node.level or module.partition(".")[0] != "logging":
+        return False
+    return module != "logging" or any(alias.name not in FROM_LOGGING for alias in node.names)
+
+
+def foreign_logging(tree: ast.Module, path: pathlib.Path) -> list[str]:
+    """Every use of `logging` that is neither `getLogger` nor a type."""
+    bound = {
+        alias.asname or "logging"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        if alias.name.partition(".")[0] == "logging"
+    }
+    allowed = {
+        id(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and node.attr in FROM_LOGGING
+    }
+    return [
+        f"{path.name}:{node.lineno} takes more from `logging` than `getLogger` and types; write the"
+        f" line on the module's own `{LOGGER_BINDING}`, so that these tests see it"
+        for node in ast.walk(tree)
+        if (isinstance(node, ast.Name) and node.id in bound and id(node) not in allowed)
+        or (isinstance(node, ast.ImportFrom) and _takes_from_logging(node))
+    ]
+
+
+def _is_own_logger(value: ast.expr | None) -> bool:
+    """`logging.getLogger("fastapi_better_auth")`, and nothing else."""
+    return (
+        isinstance(value, ast.Call)
+        and ast.unparse(value.func) in ("logging.getLogger", "getLogger")
+        and not value.keywords
+        and [ast.unparse(argument) for argument in value.args] == [repr(LIBRARY_LOGGER)]
+    )
+
+
+def _takes_a_logger(node: ast.AST) -> bool:
+    if isinstance(node, ast.ImportFrom):
+        return any(alias.name == LOGGER_BINDING for alias in node.names)
+    if isinstance(node, ast.Attribute):
+        return node.attr == LOGGER_BINDING
+    if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        named = any(isinstance(t, ast.Name) and t.id == LOGGER_BINDING for t in targets)
+        return named and not _is_own_logger(node.value)
+    return False
+
+
+def borrowed_loggers(tree: ast.Module, path: pathlib.Path) -> list[str]:
+    """Every `logger` that is not the module's own, and every own one made under another name."""
+    borrowed = [
+        f"{path.name}:{getattr(node, 'lineno', 0)} has a `{LOGGER_BINDING}` that is not its own"
+        f" module's. Make it as `{LOGGER_BINDING} = logging.getLogger('{LIBRARY_LOGGER}')` and"
+        " take no other module's"
+        for node in ast.walk(tree)
+        if _takes_a_logger(node)
+    ]
+    return [*borrowed, *logger_binding_violations(tree, path.name)]
+
+
+def references(tree: ast.Module, path: pathlib.Path, name: str, *, method: bool) -> list[str]:
+    """`file:function` for every place that reads `name`, to call it or to hand it on: as an
+    attribute or through `getattr`, and, unless it is a `method`, as a name or an import's alias."""
+    names = {name} | {
+        alias.asname
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+        if alias.name == name and alias.asname
+    }
+    found: list[str] = []
+
+    def reads(node: ast.AST) -> bool:
+        if isinstance(node, ast.Attribute):
+            return node.attr == name and isinstance(node.ctx, ast.Load)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "getattr":
+            return any(isinstance(a, ast.Constant) and a.value == name for a in node.args[1:2])
+        if method or not isinstance(node, ast.Name):
+            return False
+        return node.id in names and isinstance(node.ctx, ast.Load)
+
+    def visit(node: ast.AST, function: str) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = node.name
+        if reads(node):
+            found.append(f"{path.name}:{function}")
+        for child in ast.iter_child_nodes(node):
+            visit(child, function)
+
+    visit(tree, "<module>")
+    return found
 
 
 def parsed_files() -> Iterator[tuple[ast.Module, pathlib.Path]]:

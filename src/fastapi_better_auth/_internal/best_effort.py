@@ -1,16 +1,19 @@
 """The one place that drops an error a line in the log raised: a line may never change an answer.
 
 `logging` contains neither a filter that raises nor a handler whose `handleError` raises, so the
-error of a deployment's own logging comes out of the log call. Every log call that a request or a
-start-up can reach stands inside `with best_effort:`, and what it raises is dropped there.
+error of a deployment's own logging comes out of the log call. A log call that a request or a
+start-up can reach stands inside `with best_effort:`, and what it raises is dropped there. The
+lines listed in `UNGUARDED` (`tests/test_log_calls.py`) have guards of their own, around the call
+of the function that writes them.
 
     with best_effort:
         logger.warning("...", ...)
 
 A context manager, and not a function that logs: the call stays where its line is said, so the
 record names that function and that line, and `logger.exception` finds the error being handled.
-Put the log call inside and nothing else, because the error of anything else would be dropped too
-(`tests/test_log_calls.py` holds both).
+Put the log call inside and nothing else, because the error of anything else would be dropped too.
+The same goes for what its arguments call, so compute such a value before the `with`
+(`tests/test_log_calls.py` holds all of it).
 """
 
 from __future__ import annotations
