@@ -1,10 +1,10 @@
-"""The one place that drops an error a line in the log raised: a line may never change an answer.
+"""Drops an error that a line in the log raised: a line may never change an answer.
 
 `logging` contains neither a filter that raises nor a handler whose `handleError` raises, so the
 error of a deployment's own logging comes out of the log call. A log call that a request or a
 start-up can reach stands inside `with best_effort:`, and what it raises is dropped there. The
-lines listed in `UNGUARDED` (`tests/test_log_calls.py`) have guards of their own, around the call
-of the function that writes them.
+lines listed in `UNGUARDED` (`tests/test_log_calls.py`) have guards of their own instead, in
+`report_once`, in `UpstreamOutage.failed` and, at construction, in `CookieVerifier`.
 
     with best_effort:
         logger.warning("...", ...)

@@ -122,8 +122,9 @@ async def run_probe(
 
     Raises:
         ConfigurationError: A contract failure - a redirect or a `4xx` other than `408`, `425`
-            and `429`, a non-JSON body, a body that is not literally `null`, or a session document
-            from a bare request (the dead-jar detector); and, under `refuse_unsigned_bearer`, an
+            and `429`, a non-JSON body, a body that is not literally `null`, a session document
+            from a bare request (the dead-jar detector), or an answer whose status is no `int`,
+            which only a `Transport` of your own can give; and, under `refuse_unsigned_bearer`, an
             upstream that accepts an unsigned bearer. Permanent facts about the deployment.
         AuthServiceUnavailable: A reachability failure - a timeout, a refused connection, an
             oversized or content-encoded answer, or a transient status (`408`, `425`, `429`, any
