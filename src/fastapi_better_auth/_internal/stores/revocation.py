@@ -98,7 +98,7 @@ def judge(watermark: object, session: Mapping[str, Any], subject: str) -> Verdic
             return Verdict.UNREADABLE
         return Verdict.REVOKED if created < revoked_before else Verdict.STANDING
     finally:
-        # A warning a broken log filter raised propagates through here (`unusable`): the stored
+        # An interrupt while the line is written propagates through here (`unusable`): the stored
         # session carries the token, and the store key `subject` is built from it.
         session = {}
         subject = ""

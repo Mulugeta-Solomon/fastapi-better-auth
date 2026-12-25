@@ -61,6 +61,7 @@ import secrets
 import string
 from typing import Any, cast
 
+from .best_effort import best_effort
 from .errors import AuthServiceUnavailable, BetterAuthError, ConfigurationError, SessionError
 from .once import Once
 from .reasons import safe_label
@@ -132,7 +133,7 @@ async def run_probe(
         _assert_null_contract(response, uri, transport)
     finally:
         # D-094: an answer to a bare request can still name a session token (a replayed jar),
-        # and both refusals above, or the warning a broken log filter raises, leave through here.
+        # and both refusals above, or an interrupt while the line is written, leave through here.
         del response
     await _advise(
         transport,
@@ -161,13 +162,14 @@ def _refuse_transient(status: int, uri: str, outage: Once | None) -> None:
     if status_class is None:
         return
     if outage is not None and outage.fire():
-        logger.warning(
-            "get-session readiness probe answered %d (%s), so the upstream could not answer now;"
-            " every request is refused as AuthServiceUnavailable until a probe passes, and the"
-            " probe is retried on its own window. Not repeated for this verifier.",
-            status,
-            status_class,
-        )
+        with best_effort:
+            logger.warning(
+                "get-session readiness probe answered %d (%s), so the upstream could not answer now;"
+                " every request is refused as AuthServiceUnavailable until a probe passes, and the"
+                " probe is retried on its own window. Not repeated for this verifier.",
+                status,
+                status_class,
+            )
     raise AuthServiceUnavailable(
         reason=f"get-session readiness probe answered {status} ({status_class}), a transient"
         f" status; it is retried rather than remembered [{uri}]"
@@ -242,8 +244,8 @@ async def _advise(
         cookie_set = SET_COOKIE in response.headers
         status = response.status_code
     finally:
-        # D-094: what upstream answered can name a session token, and every refusal and
-        # warning below can raise with this frame on the traceback.
+        # D-094: what upstream answered can name a session token, and every refusal below, or an
+        # interrupt while the line is written, leaves with this frame on the traceback.
         del response
     if not cookie_set:
         # Only a cookie-free answer can be an outage: a `set-cookie` is the posture's evidence
@@ -254,13 +256,14 @@ async def _advise(
     if refuse:
         raise ConfigurationError(_unsigned_bearer_message(uri))
     if _advised.fire():
-        logger.warning(
-            "get-session accepted a manufactured bearer token and set a session cookie, so the"
-            " bearer plugin is at its default requireSignature: false. A raw session token is then"
-            " a bearer credential, so a token in a log, dump or backup is a credential leak. The"
-            " one-line fix upstream is bearer({ requireSignature: true }). Advisory only: Mode C"
-            " forwards a cookie, never a bearer."
-        )
+        with best_effort:
+            logger.warning(
+                "get-session accepted a manufactured bearer token and set a session cookie, so the"
+                " bearer plugin is at its default requireSignature: false. A raw session token is then"
+                " a bearer credential, so a token in a log, dump or backup is a credential leak. The"
+                " one-line fix upstream is bearer({ requireSignature: true }). Advisory only: Mode C"
+                " forwards a cookie, never a bearer."
+            )
 
 
 def _unsigned_bearer_message(uri: str) -> str:

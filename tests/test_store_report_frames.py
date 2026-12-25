@@ -1,15 +1,15 @@
-"""A store's warning that raises leaves no token in the frames it raises through.
+"""An interrupt while a store writes its line leaves no token in the frames it leaves through.
 
 A store that refuses a stored record says so through `stores/diagnostics.py::unusable`, handing
-it the token (or the Redis key built from it) to fingerprint. `logging` does not contain a
-logger-level filter that raises (`tests.log_hygiene.broken_log_filter`), so a deployment's broken
-filter turns that warning into an exception which propagates out of the lookup, through
-`unusable` and every store frame above it - each holding the token, the key, the row or the stored
+it the token (or the Redis key built from it) to fingerprint. What an ordinary error of the
+logging does is `test_log_changes_no_answer.py`'s: it goes nowhere. An interrupt
+(`tests.log_hygiene.interrupted_log`) propagates out of the lookup, through `unusable` and every
+store frame above it - each holding the token, the key, the row or the stored
 document as it does so. A reporter that captures frame locals would read them there.
 
-Every row plants one record the store refuses, under a broken filter, and walks what propagates
-with `tests/emit_frames.py`. It first pins that the filter's own exception came out of the
-expected frame, so a row cannot pass because nothing was logged. The SQL rows run on both
+Every row plants one record the store refuses, interrupts its line, and walks what propagates with
+`tests/emit_frames.py`. It first pins that the interrupt came out of the expected frame, so a row
+cannot pass because nothing was logged. The SQL rows run on both
 flavours (the async store on asyncio alone, as in `test_store_refusal_frames.py`); the Redis rows
 on both backends.
 
@@ -42,7 +42,7 @@ from tests.emit_frames import (
     walked,
     where,
 )
-from tests.log_hygiene import broken_log_filter
+from tests.log_hygiene import interrupted_log
 from tests.refusal_frames import RAISED, holding
 from tests.stores import (
     SESSION_ROW,
@@ -56,9 +56,6 @@ from tests.stores import (
     wire_user,
 )
 from tests.user_half import USER_FIELDS, carries_the_user, library_holders, outside_holders
-
-BROKEN = "a deployment's log filter is broken"
-"""What `tests.log_hygiene`'s broken filter raises; pinned so a row knows the warning raised."""
 
 CLEAN = {"held": (), "shown": ()}
 
@@ -153,8 +150,8 @@ def _needled_document(value: str) -> str:
     return json.dumps({**held, "user": {**cast("dict[str, Any]", user), **USER_FIELDS}})
 
 
-async def failed_report(store: Any) -> BaseException:
-    with broken_log_filter(), pytest.raises(RuntimeError) as caught:
+async def interrupted_report(store: Any) -> BaseException:
+    with interrupted_log(), pytest.raises(KeyboardInterrupt) as caught:
         await store.fetch_session_by_token(TOKEN)
     return caught.value
 
@@ -277,24 +274,23 @@ class TestSqlStores:
 
     @pytest.mark.anyio
     @pytest.mark.parametrize("planted", list(SQL_RECORDS))
-    async def test_a_raising_warning_leaves_the_token_in_no_store_frame(
+    async def test_an_interrupted_line_leaves_the_token_in_no_store_frame(
         self, build: StoreFixture, planted: str
     ) -> None:
         refusing, schema = SQL_RECORDS[planted]
         store, _ = build(**schema)
         await store.connect()
 
-        error = await failed_report(store)
+        error = await interrupted_report(store)
 
         seen = walked(error, Looking((TOKEN,)))
-        assert str(error) == BROKEN
         assert "diagnostics.py:unusable" in seen.library_frames
         assert refusing in seen.library_frames
         assert in_library(seen) == CLEAN
 
     @pytest.mark.anyio
     @pytest.mark.parametrize("planted", list(SQL_RECORDS))
-    async def test_a_raising_warning_leaves_the_user_in_no_store_frame(
+    async def test_an_interrupted_line_leaves_the_user_in_no_store_frame(
         self, build: StoreFixture, planted: str
     ) -> None:
         """The same records, the seeded user carrying `tests/user_half.py`'s needles. Walked
@@ -305,9 +301,8 @@ class TestSqlStores:
         store, _ = build(**needled_schema(schema))
         await store.connect()
 
-        error = await failed_report(store)
+        error = await interrupted_report(store)
 
-        assert str(error) == BROKEN
         assert refusing in walked(error, Looking(())).library_frames
         assert (library_holders(error), outside_holders(error)) == ([], [])
 
@@ -324,17 +319,18 @@ class TestRedisStore:
 
     @pytest.mark.anyio
     @pytest.mark.parametrize("planted", list(REDIS_RECORDS))
-    async def test_a_raising_warning_leaves_the_token_in_no_store_frame(self, planted: str) -> None:
+    async def test_an_interrupted_line_leaves_the_token_in_no_store_frame(
+        self, planted: str
+    ) -> None:
         refusing, values = REDIS_RECORDS[planted]
         client = RecordingRedis(values)
         store = RedisSessionStore(client=client)
 
-        error = await failed_report(store)
+        error = await interrupted_report(store)
 
         # The fake holds the planted record by construction, and the store's frames reach it
         # through `self`: out of scope, as in `tests/refusal_frames.py`. The store is not.
         seen = walked(error, Looking((TOKEN, OTHER_TOKEN), (client,)))
-        assert str(error) == BROKEN
         assert "diagnostics.py:unusable" in seen.library_frames
         assert refusing in seen.library_frames
         assert in_library(seen) == CLEAN
@@ -348,20 +344,21 @@ class TestRedisStore:
 
     @pytest.mark.anyio
     @pytest.mark.parametrize("planted", list(REDIS_RECORDS))
-    async def test_a_raising_warning_leaves_the_user_in_no_store_frame(self, planted: str) -> None:
+    async def test_an_interrupted_line_leaves_the_user_in_no_store_frame(
+        self, planted: str
+    ) -> None:
         refusing, values = REDIS_RECORDS[planted]
         client = RecordingRedis(needled_values(values))
         store = RedisSessionStore(client=client)
 
-        error = await failed_report(store)
+        error = await interrupted_report(store)
 
-        assert str(error) == BROKEN
         assert refusing in walked(error, Looking(())).library_frames
         assert (library_holders(error, [client]), outside_holders(error, [client])) == ([], [])
 
     @pytest.mark.anyio
     @pytest.mark.parametrize("refused", list(REFUSED_DOCUMENTS))
-    async def test_a_raising_warning_leaves_no_id_or_time_of_the_row_in_a_store_frame(
+    async def test_an_interrupted_line_leaves_no_id_or_time_of_the_row_in_a_store_frame(
         self, refused: str, caplog: pytest.LogCaptureFixture
     ) -> None:
         row = REFUSED_DOCUMENTS[refused]
@@ -371,9 +368,8 @@ class TestRedisStore:
             assert await store.fetch_session_by_token(TOKEN) is None
         assert row.why in caplog.records[0].getMessage()
 
-        error = await failed_report(store)
+        error = await interrupted_report(store)
 
-        assert str(error) == BROKEN
         assert row.reader in library_frames(error)
         assert row_holders(error, TOKEN, [client]) == []
 

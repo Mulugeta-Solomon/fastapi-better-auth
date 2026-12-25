@@ -4,8 +4,8 @@ The stores already drop the session token from every frame a failure leaves thro
 `test_store_refusal_frames.py`). The user row travels beside the token as far as the record, and
 there the two part: the user is promoted on its own (`user_from`, `parse_stored_user`) and kept by
 the frame that built it. These rows make a lookup fail after the user was read where
-`test_store_report_frames.py` (a warning a broken log filter raises, on the lookup by token) does
-not reach: the by-id lookup's own warning, the connection's close failing once the rows are read,
+`test_store_report_frames.py` (a line interrupted while it is written, on the lookup by token) does
+not reach: the by-id lookup's own line, the connection's close failing once the rows are read,
 and, for Redis, the revocation watermark's read failing or being cancelled after the stored
 document (and its user) was parsed. Each row's seed carries `tests/user_half.py`'s two needles,
 and the walk asserts no library frame holds either, nor the session token.
@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from fastapi_better_auth import AuthServiceUnavailable, RedisSessionStore
 from tests.deadlines import abandoned_once_inside
 from tests.emit_frames import library_frames, library_locals
-from tests.log_hygiene import broken_log_filter
+from tests.log_hygiene import interrupted_log
 from tests.refusal_frames import RAISED, holding
 from tests.stores import (
     TOKEN,
@@ -45,7 +45,6 @@ from tests.stores import (
 from tests.test_store_refusal_frames import CASES, Caught
 from tests.user_half import USER_FIELDS, carries_the_user, library_holders, outside_holders
 
-BROKEN = "a deployment's log filter is broken"
 NEEDLED_USER_ROW = {**USER_ROW, **USER_FIELDS}
 """The seeded user row, carrying both needles. The shared seed is left as it is."""
 
@@ -129,17 +128,16 @@ async def test_the_seed_reaches_the_store_s_frames_with_both_needles(build: Stor
 
 
 @pytest.mark.anyio
-async def test_a_raising_warning_in_the_by_id_lookup_leaves_the_user_in_no_store_frame(
+async def test_an_interrupted_line_in_the_by_id_lookup_leaves_the_user_in_no_store_frame(
     build: StoreFixture,
 ) -> None:
     """`fetch_user_by_id`'s own rows, refused for a `banned` that is not a boolean: the lookup by
     token is `test_store_report_frames.py`'s."""
     store = seeded(build, banned=2)
 
-    with broken_log_filter(), pytest.raises(RuntimeError) as caught:
+    with interrupted_log(), pytest.raises(KeyboardInterrupt) as caught:
         await store.fetch_user_by_id(USER_ID)
 
-    assert str(caught.value) == BROKEN
     assert "sqlalchemy_store.py:fetch_user_by_id" in library_frames(caught.value)
     assert "sqlalchemy_core.py:user_from" in library_frames(caught.value)
     assert user_holders(caught.value) == NO_HOLDER
@@ -156,7 +154,7 @@ async def test_a_user_found_under_another_id_leaves_the_user_in_no_store_frame(
 ) -> None:
     """`check_identity`: a case-insensitive id column answers the row of the upper-cased id for
     the lower-cased one, and `user_from` refuses it. First the refusal itself, under a working
-    filter; then the same warning raising, the user's row bound in the store's frames."""
+    log; then the same line interrupted, the user's row bound in the store's frames."""
     assert USER_ID != USER_ID.upper()
     build_types = {"user_types": {"id": "TEXT NOT NULL PRIMARY KEY COLLATE NOCASE"}}
     store, _ = build(None, users=({**NEEDLED_USER_ROW, "id": USER_ID.upper()},), **build_types)
@@ -164,10 +162,9 @@ async def test_a_user_found_under_another_id_leaves_the_user_in_no_store_frame(
     with caplog.at_level("WARNING", logger="fastapi_better_auth"):
         assert await store.fetch_user_by_id(USER_ID) is None
     assert any(IDENTITY_REFUSED in record.getMessage() for record in caplog.records)
-    with broken_log_filter(), pytest.raises(RuntimeError) as caught:
+    with interrupted_log(), pytest.raises(KeyboardInterrupt) as caught:
         await store.fetch_user_by_id(USER_ID)
 
-    assert str(caught.value) == BROKEN
     assert "sqlalchemy_core.py:user_from" in library_frames(caught.value)
     assert user_holders(caught.value) == NO_HOLDER
     assert id_holders(caught.value, USER_ID.upper()) == []
@@ -255,8 +252,8 @@ def _needled_user(**overrides: Any) -> dict[str, Any]:
 
 
 class TestRedisStore:
-    """After the document (and its user) was parsed: the watermark read. The warnings a broken
-    filter raises are `test_store_report_frames.py`'s."""
+    """After the document (and its user) was parsed: the watermark read. A line that is
+    interrupted is `test_store_report_frames.py`'s."""
 
     @pytest.fixture(params=["asyncio", "trio"])
     def anyio_backend(self, request: pytest.FixtureRequest) -> str:

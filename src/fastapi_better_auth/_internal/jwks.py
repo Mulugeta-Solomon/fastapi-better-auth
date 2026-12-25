@@ -13,6 +13,7 @@ from typing import Any, cast
 import anyio
 from jwt.algorithms import Algorithm, ECAlgorithm, OKPAlgorithm, RSAAlgorithm
 
+from .best_effort import best_effort
 from .errors import AuthServiceUnavailable, BetterAuthError, ConfigurationError, SessionError
 from .newest_first import NewestThenOldestLock
 from .reasons import safe_label, status_label
@@ -289,8 +290,8 @@ class JwksClient:
             failure = None
 
     def _report(self, cause: str, *, serving: bool) -> None:
-        """Say that a fetch failed; never raise, so a broken log handler changes no answer."""
-        try:
+        """Say that a fetch failed."""
+        with best_effort:
             if serving:
                 logger.warning(
                     "jwks refresh failed for %s; serving the key set on hand (%s)", self._uri, cause
@@ -302,8 +303,6 @@ class JwksClient:
                     self._uri,
                     cause,
                 )
-        except Exception:  # noqa: BLE001, S110 - reporting may not change the answer
-            pass
 
     def _failed(self, cause: str, reason: str) -> AuthServiceUnavailable:
         """The refusal of a fetch, with the cause `_refresh` logs kept beside it.
@@ -452,11 +451,12 @@ class JwksClient:
         Refusing the whole document would be an outage for every token; dropping this key is
         an outage only for the tokens it signed, which then answer as an unknown `kid`.
         """
-        logger.warning(
-            "jwks key %s is not usable for signature verification (%s); it is skipped",
-            safe_label(kid),
-            why,
-        )
+        with best_effort:
+            logger.warning(
+                "jwks key %s is not usable for signature verification (%s); it is skipped",
+                safe_label(kid),
+                why,
+            )
 
     def _unusable(self, why: str, *, cause: str | None = None) -> AuthServiceUnavailable:
         """`cause` is given where `why` holds a label from the key set."""

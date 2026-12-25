@@ -122,7 +122,7 @@ UNCOVERED_CALLS: dict[Named, Exempt] = {
     ),
     ("redis_store.py", "RedisSessionStore.__aexit__"): (2, LEAVES),
     ("redis_store.py", "RedisSessionStore.aclose"): (2, CLIENT),
-    ("remote_probe.py", "_advise"): (9, "a made-up token"),
+    ("remote_probe.py", "_advise"): (10, "a made-up token"),
     ("remote_probe.py", "run_probe"): (4, PROBE),
     ("remote_verifier.py", "RemoteVerifier._acquire"): (6, "a limiter"),
     ("remote_verifier.py", "RemoteVerifier._attempt_probe"): (6, PROBE),

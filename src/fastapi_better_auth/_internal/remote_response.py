@@ -108,8 +108,8 @@ def session_document_from(
             outage.completed()
         return record
     finally:
-        # D-094: the answer names the session token, and every refusal above, or a warning a
-        # broken log filter raises in `parse_session_document`, leaves with this frame on it.
+        # D-094: the answer names the session token, and every refusal above, or an interrupt
+        # while `parse_session_document` writes its line, leaves with this frame on it.
         del response
         parsed = None
         document = {}

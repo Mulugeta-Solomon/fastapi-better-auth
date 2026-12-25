@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
+from .best_effort import best_effort
 from .remote_response import RATE_LIMITED, retry_after_seconds
 from .transport import TransportResponse
 
@@ -60,13 +61,14 @@ class BackoffLatch:
             backoff = retry_after_seconds(response.headers)
         finally:
             # D-094: the body names the session token and a `set-cookie` the whole cookie, and
-            # the clock (`latched` reads it too) and the warning below can each raise with this
-            # frame on the traceback, so only the back-off, a number, outlives the answer.
+            # the clock (`latched` reads it too) and an interrupt while the line is written can each
+            # raise with this frame on the traceback, so only the back-off, a number, outlives it.
             del response
         if self.latched():
             return
         self._blocked_until = self._clock() + backoff
-        logger.warning(
-            "get-session is rate-limited upstream (429); backing off %ss before the next call",
-            backoff,
-        )
+        with best_effort:
+            logger.warning(
+                "get-session is rate-limited upstream (429); backing off %ss before the next call",
+                backoff,
+            )

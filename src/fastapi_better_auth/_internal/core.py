@@ -14,6 +14,7 @@ from fastapi import Depends
 from starlette.requests import HTTPConnection
 
 from .authz import Membership, membership_dependency, require_dependency
+from .best_effort import best_effort
 from .construction import validate_user_model, validated_verifiers
 from .containment import caught_as, starved_leaf, unwrapped
 from .errors import (
@@ -722,7 +723,8 @@ def _contained(exc: BaseException, verifier: Verifier, method: str) -> InvalidCr
     """
     name = type(verifier).__name__
     empty_own_frames(sys.exc_info()[1])
-    logger.exception("%s.%s raised", name, method)
+    with best_effort:
+        logger.exception("%s.%s raised", name, method)
     return InvalidCredential(reason=f"{type(exc).__name__} escaped {name}.{method}")
 
 
@@ -736,7 +738,8 @@ def _contained_frameless(
     """
     frameless(failure)
     name = type(verifier).__name__
-    logger.error("%s.%s raised", name, method, exc_info=failure)
+    with best_effort:
+        logger.error("%s.%s raised", name, method, exc_info=failure)
     return InvalidCredential(reason=f"{type(failure).__name__} escaped {name}.{method}")
 
 
