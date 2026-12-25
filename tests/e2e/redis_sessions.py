@@ -16,6 +16,7 @@ imports on the published wheel.
 from __future__ import annotations
 
 import hmac
+import json
 from typing import TYPE_CHECKING, NamedTuple
 
 import anyio
@@ -35,6 +36,23 @@ FRESH_READ = {"disableCookieCache": "true", "disableRefresh": "true"}
 WATERMARK_KEY = "revoked-sessions-before-{user_id}"
 """Where a server that writes a user's revocation time puts it. Spelled out here and not taken
 from the library: the name is part of what the differentials check."""
+ONE_USER = (
+    "upstream changed: the session document's session.userId and user.id differ, and the bridge"
+    " refuses such a document"
+)
+
+
+def one_user(document: bytes) -> bool:
+    """Whether the stored document's session and its user name one user, as the bridge requires.
+
+    A document without either half, or with an id that is missing, blank or no text, answers `False`
+    rather than raising, so that the caller's message is what a changed upstream reads as."""
+    try:
+        stored = json.loads(document)
+        session_user, user = stored["session"]["userId"], stored["user"]["id"]
+    except (KeyError, TypeError, ValueError):
+        return False
+    return isinstance(session_user, str) and session_user == user and bool(user.strip())
 
 
 def upstream_accepts(base: str, cookie: str, token: str) -> bool:
@@ -79,6 +97,8 @@ async def signed_in_session(base: str, raw: aioredis.Redis, label: str) -> Signe
     document = await raw.get(token)
     lifetime = await raw.pttl(token)
     assert isinstance(document, bytes), "the session is not in secondary storage"
+    same_user = one_user(document)
+    assert same_user, ONE_USER
     assert lifetime > 0, "the session key carries no TTL"
     return Signed(user_id, email, cookie, token, document, lifetime)
 
