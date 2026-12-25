@@ -1176,6 +1176,17 @@
     }
    }
   },
+  "expiresat, own expires_at far ahead": {
+   "live": {
+    "refused": "ConfigurationError"
+   },
+   "banned": {
+    "refused": "ConfigurationError"
+   },
+   "ban over": {
+    "refused": "ConfigurationError"
+   }
+  },
   "expires_on, own expires_at far ahead": {
    "live": {
     "refused": "ConfigurationError"

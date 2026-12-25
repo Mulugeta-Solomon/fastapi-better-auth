@@ -338,6 +338,14 @@ DATABASES: dict[str, Changed] = {
         ),
         {},
     ),
+    "expiresat, own expires_at far ahead": Changed(
+        MIGRATED,
+        (
+            _renamed("session", "expiresAt", "expiresat"),
+            *_own("session", "expires_at", "text", "'2999-01-01T00:00:00.000Z'"),
+        ),
+        {},
+    ),
     "expires_on, own expires_at far ahead": Changed(
         MIGRATED,
         (

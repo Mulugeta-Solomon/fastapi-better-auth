@@ -299,6 +299,25 @@ async def test_a_running_ban_beside_a_lapsed_one_in_the_other_spelling_lets_nobo
         await status(store, token=token_of("banned"))
 
 
+@pytest.mark.anyio
+async def test_generated_copies_under_better_auths_names_are_two_columns_like_any_other(
+    build: StoreFixture,
+) -> None:
+    """Added so that a store that knew only `expiresAt` could read the table: they always agree
+    with the columns they copy, and nothing in the table says so."""
+    copies = [
+        f'ALTER TABLE session ADD COLUMN "{own}" GENERATED ALWAYS AS ({SNAKE[own]}) VIRTUAL'
+        for own in ("expiresAt", "userId")
+    ]
+    store = opened(build, "drizzle", *copies)
+
+    for call in ("connect", "request"):
+        with pytest.raises(
+            ConfigurationError, match="both expiresAt and expires_at, userId and user_id,"
+        ):
+            await called(store, call)
+
+
 def test_every_pair_a_table_has_is_named_at_once() -> None:
     with pytest.raises(ConfigurationError) as caught:
         planned((*SESSION_COLUMNS, "user_id", "expires_at"))

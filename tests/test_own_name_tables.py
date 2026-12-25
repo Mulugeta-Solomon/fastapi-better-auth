@@ -156,8 +156,9 @@ async def test_an_own_ban_expires_does_not_end_a_ban(build: StoreFixture, held: 
 
 
 @pytest.mark.anyio
-async def test_an_own_expires_at_is_not_a_sessions_end(build: StoreFixture) -> None:
-    store = opened(build, DATABASES["expires_on, own expires_at far ahead"])
+@pytest.mark.parametrize("held", ["expiresat", "expires_on"])
+async def test_an_own_expires_at_is_not_a_sessions_end(build: StoreFixture, held: str) -> None:
+    store = opened(build, DATABASES[f"{held}, own expires_at far ahead"])
 
     for call in (store.connect, lambda: asked(store, "live")):
         with pytest.raises(ConfigurationError) as caught:
