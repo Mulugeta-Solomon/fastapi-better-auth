@@ -372,9 +372,10 @@ class RemoteVerifier:
 
         Two failure classes are handled differently. A **contract** failure - a redirect, a `4xx`
         other than `408`/`425`/`429`, a non-JSON or non-null body, a session document from a bare
-        request, and under `refuse_unsigned_bearer=True` an upstream that accepts an unsigned
-        bearer token - is a permanent fact about the deployment: it is remembered, and every later
-        `prepare()` and `verify()` re-raises it. A **reachability** failure at startup - a
+        request, an answer whose status is no `int`, which only a `Transport` of your own can give,
+        and under `refuse_unsigned_bearer=True` an upstream that accepts an unsigned bearer token -
+        is a permanent fact about the deployment: it is remembered, and every later `prepare()`
+        and `verify()` re-raises it. A **reachability** failure at startup - a
         timeout, a refused connection, or a transient status (`408`, `425`, `429`, any `5xx`) - is
         raised as a `ConfigurationError` too, because an auth service that cannot answer at boot is
         a deployment that should not take traffic; but it is *not* remembered, so a later
@@ -425,7 +426,8 @@ class RemoteVerifier:
         Raises:
             ConfigurationError: A contract failure - a redirect, a `4xx` other than
                 `408`/`425`/`429`, a non-JSON or non-null body, a session document from a bare
-                request, or (under `refuse_unsigned_bearer`) an upstream that accepts an unsigned
+                request, an answer whose status is no `int`, which only a `Transport` of your own
+                can give, or (under `refuse_unsigned_bearer`) an upstream that accepts an unsigned
                 bearer token. The reason names the URI.
             AuthServiceUnavailable: A reachability failure - the server could not be reached, or
                 answered a transient status (`408`, `425`, `429`, any `5xx`).

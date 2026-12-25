@@ -129,9 +129,10 @@ instead of warned about; see
 The probe sorts its failures into two kinds:
 
 - **Contract failure:** a redirect, a `4xx` other than `408`, `425` and `429`, a body that is not
-  JSON `null`, a session document from the cookie-less request, and, under
-  `refuse_unsigned_bearer=True`, a server that accepts an unsigned bearer token. These are facts
-  about the deployment. `prepare()` raises `ConfigurationError`, and the failure is remembered.
+  JSON `null`, a session document from the cookie-less request, an answer whose status is no `int`,
+  which only a `Transport` of your own can give, and, under `refuse_unsigned_bearer=True`, a server
+  that accepts an unsigned bearer token. These are facts about the deployment. `prepare()` raises
+  `ConfigurationError`, and the failure is remembered.
 - **Temporary failure:** a timeout, a refused connection, an oversized or content-encoded answer,
   or a `408`, `425`, `429` or any `5xx` status. These say the server could not answer *now*, for
   example while it restarts. At startup, `prepare()` raises `ConfigurationError` so the

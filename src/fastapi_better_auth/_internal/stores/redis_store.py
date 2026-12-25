@@ -423,7 +423,7 @@ class RedisSessionStore:
                 return None
             return cast("Mapping[str, Any]", parsed)
         finally:
-            # A warning a broken log filter raised propagates through here and through
+            # An interrupt while the line is written propagates through here and through
             # `fetch_session_by_token` (D-094): the key, the value and what it parsed to.
             value = parsed = None
             key = ""

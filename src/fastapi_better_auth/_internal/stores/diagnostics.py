@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from ..best_effort import best_effort
 from ..reasons import fingerprint, safe_label
 
 logger = logging.getLogger("fastapi_better_auth")
@@ -19,15 +20,17 @@ def unusable(kind: str, why: str, subject: str) -> None:
     package, never by the data.
     """
     try:
-        logger.warning(
-            "stored %s is unusable (%s); answering a miss [%s]",
-            safe_label(kind),
-            why,
-            fingerprint(subject),
-        )
+        named = fingerprint(subject)
+        with best_effort:
+            logger.warning(
+                "stored %s is unusable (%s); answering a miss [%s]",
+                safe_label(kind),
+                why,
+                named,
+            )
     finally:
-        # A deployment's log filter that raises propagates out of `logger.warning`, through this
-        # frame and every caller's, and a reporter that captures frame locals reads them there.
+        # An interrupt while the line is written leaves through this frame and every caller's, and
+        # a reporter that captures frame locals reads them there.
         subject = ""
 
 
@@ -70,12 +73,13 @@ def drifted(table: str, missing: tuple[str, ...]) -> None:
     absent from every record this store answers with until it does.
     """
     named = ", ".join(safe_label(column) for column in missing[:MAX_REPORTED_COLUMNS])
-    logger.warning(
-        "table %s is missing better-auth columns this store reads: %s;"
-        " the fields they feed will be absent from every record",
-        safe_label(table),
-        named,
-    )
+    with best_effort:
+        logger.warning(
+            "table %s is missing better-auth columns this store reads: %s;"
+            " the fields they feed will be absent from every record",
+            safe_label(table),
+            named,
+        )
 
 
 def created_ahead(minutes: int) -> None:
@@ -83,10 +87,9 @@ def created_ahead(minutes: int) -> None:
 
     Constant text and one constant number. No token, no id and no time from the row is handed
     here, so `fingerprint` and `safe_label` have nothing to do; the fault is the deployment's, not
-    one session's. Once per store (`CoreStore._ahead_once`), and no `Exception`
-    of the logging leaves here.
+    one session's. Once per store (`CoreStore._ahead_once`).
     """
-    try:
+    with best_effort:
         logger.warning(
             "a stored session's createdAt has no time zone and, read as UTC, lies more than"
             " %d minutes in the future. Expiry and bans are then wrong by the same amount. Run the"
@@ -95,8 +98,6 @@ def created_ahead(minutes: int) -> None:
             ' "Stored times" in docs/stores.md.',
             minutes,
         )
-    except Exception:  # noqa: BLE001, S110 - reporting may not change the answer (`report_once`)
-        pass
 
 
 def bound_not_below_deadline(bound: float, lookup_timeout: float) -> None:

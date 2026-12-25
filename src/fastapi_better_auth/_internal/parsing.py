@@ -9,6 +9,7 @@ from typing import Any, TypeVar
 from pydantic import ValidationError
 from pydantic_core import ErrorDetails
 
+from .best_effort import best_effort
 from .errors import InvalidCredential
 from .frameless import frameless
 from .frozen import plain
@@ -135,14 +136,15 @@ def _advise(user_model: type[User], absent: tuple[str, ...]) -> None:
     """
     if not absent or not _advised.fire(user_model):
         return
-    logger.warning(
-        "%s declares required fields the upstream payload did not carry: %s. Every request"
-        " carrying this payload shape is refused as a 401. If these are Better Auth"
-        " additionalFields, the names shown are the wire keys this model expects - check them"
-        " against the ones your Better Auth server actually sends.",
-        user_model.__name__,
-        ", ".join(absent),
-    )
+    with best_effort:
+        logger.warning(
+            "%s declares required fields the upstream payload did not carry: %s. Every request"
+            " carrying this payload shape is refused as a 401. If these are Better Auth"
+            " additionalFields, the names shown are the wire keys this model expects - check them"
+            " against the ones your Better Auth server actually sends.",
+            user_model.__name__,
+            ", ".join(absent),
+        )
 
 
 def _missing_paths(exc: ValidationError) -> tuple[str, ...]:

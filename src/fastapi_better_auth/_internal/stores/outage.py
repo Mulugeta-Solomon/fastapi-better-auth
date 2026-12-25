@@ -31,6 +31,7 @@ import threading
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 
+from ..frameless import frameless
 from ..reasons import class_name
 from .diagnostics import lookup_failed, lookup_kinds_suppressed
 
@@ -74,8 +75,8 @@ def report_once(latch: OutageLatch, error: BaseException, marker: str) -> None:
             lookup_failed(kind.driver_error, kind.sqlstate, marker)
         elif admission is Admission.OVERFLOW:
             lookup_kinds_suppressed(MAX_REPORTED_KINDS)
-    except Exception:  # noqa: BLE001, S110 - best effort by ruling (R47a); the refusal must not change
-        pass
+    except Exception as unsaid:  # noqa: BLE001 - best effort by ruling (R47a); the refusal must not change
+        frameless(unsaid)
 
 
 def failure_kind(error: BaseException) -> FailureKind:

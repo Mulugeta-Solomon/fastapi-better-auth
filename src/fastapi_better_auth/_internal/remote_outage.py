@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
+from .frameless import frameless
 from .stores.outage import MAX_REPORTED_KINDS, Admission, OutageLatch
 
 logger = logging.getLogger("fastapi_better_auth")
@@ -67,8 +68,8 @@ class UpstreamOutage:
                     MAX_REPORTED_KINDS,
                     REPEAT_AFTER,
                 )
-        except Exception:  # noqa: BLE001, S110 - reporting may not change the answer
-            pass
+        except Exception as unsaid:  # noqa: BLE001 - reporting may not change the answer
+            frameless(unsaid)
 
     def completed(self) -> None:
         """The auth server answered with something this library can use."""

@@ -62,7 +62,7 @@ from fastapi_better_auth._internal.unavailable import AuthServiceUnavailable503
 from tests import remote_fixtures
 from tests.emit_frames import library_frames, watching
 from tests.fakes import resolver_of
-from tests.log_hygiene import broken_log_filter, capturing
+from tests.log_hygiene import capturing, interrupted_log
 from tests.refusal_frames import Unparsable, holding
 from tests.test_refusal_clock_contained import SeamBroke, leaked_into, raising, rendered
 from tests.test_store_report_frames import REFUSED_DOCUMENTS, row_holders
@@ -91,9 +91,6 @@ NESTING = 1_000_000
 interpreter counts nesting (3.13 and older) or guards the C stack (3.14 and newer); its row
 raises the verifier's cap to `NESTED_CAP` so a real adapter would read that much."""
 NESTED_CAP = 4 * 1024 * 1024
-
-BROKEN = "a deployment's log filter is broken"
-"""What `tests.log_hygiene`'s broken filter raises."""
 
 CONFIGS: dict[str, dict[str, Any]] = {
     "default": {},
@@ -170,6 +167,7 @@ class Answer:
     carries `remote_fixtures.SET_COOKIE`; `no_set_cookie` says why the row's own answer cannot.
     `bearer_rung` makes the probe's bare GET answer `200 + null`, so the answer under test is the
     bearer rung's, refused under `refuse_unsigned_bearer`; `advisory` leaves that flag off.
+    `interrupted` interrupts the row's line while it is written, and the interrupt is what leaves.
     `outside` names the frames that are not this library's which hold the user on the logged
     traceback: pydantic's, validating the application's model.
     """
@@ -186,7 +184,7 @@ class Answer:
     secret: bool = False
     now: Callable[[], Callable[[], datetime]] | None = None
     model: Callable[[], type[User]] = lambda: User
-    broken_filter: bool = False
+    interrupted: bool = False
     bearer_rung: bool = False
     advisory: bool = False
     max_bytes: int | None = None
@@ -221,7 +219,7 @@ NO_USER = {
     "200 + null, signature verified": "the body is the literal null and nothing else",
     "an answer with no user": "the row is the answer that carries no user",
     "an answer whose user is not an object": "the user is replaced by a bare id string",
-    "a broken log filter at the session warning": "the answer is the session half alone",
+    "an interrupt at the session warning": "the answer is the session half alone",
     "the probe answered an unreadable session document": "the answer is the session half alone",
 }
 """The answers whose body carries no user half, each saying why (`tests/user_half.py`)."""
@@ -394,39 +392,46 @@ ANSWERS: dict[str, Answer] = {
         model=lambda: ValidatorBreaks,
         outside=(PYDANTIC_VALIDATING,),
     ),
-    # A log filter that raises at each warning reached after the answer: the containment's own
-    # log call raises it again, and the second carries the first as its context.
-    "a broken log filter at the 429 warning": Answer(
-        _whole(status=429), RuntimeError, BROKEN, "remote_backoff.py:observe", broken_filter=True
+    # An interrupt at each line written after the answer: nothing contains it, so the frames it
+    # leaves through are exactly as each function's own clean-up left them.
+    "an interrupt at the 429 warning": Answer(
+        _whole(status=429), KeyboardInterrupt, "", "remote_backoff.py:observe", interrupted=True
     ),
-    "a broken log filter at the session warning": Answer(
+    "an interrupt at the warning that the call could not be used": Answer(
+        _whole(status=500),
+        KeyboardInterrupt,
+        "",
+        "remote_response.py:_status_failure",
+        interrupted=True,
+    ),
+    "an interrupt at the session warning": Answer(
         _shaped(lambda document: {"session": document["session"]}),
-        RuntimeError,
-        BROKEN,
+        KeyboardInterrupt,
+        "",
         "diagnostics.py:unusable",
-        broken_filter=True,
+        interrupted=True,
     ),
-    "a broken log filter at the session warning, its user parsed": Answer(
+    "an interrupt at the session warning, its user parsed": Answer(
         _shaped(_without("session", "expiresAt")),
-        RuntimeError,
-        BROKEN,
+        KeyboardInterrupt,
+        "",
         "diagnostics.py:unusable",
-        broken_filter=True,
+        interrupted=True,
     ),
-    "a broken log filter at the user warning": Answer(
+    "an interrupt at the user warning": Answer(
         _shaped(_replacing("user", "banned", "yes")),
-        RuntimeError,
-        BROKEN,
+        KeyboardInterrupt,
+        "",
         "diagnostics.py:unusable",
-        broken_filter=True,
+        interrupted=True,
     ),
-    "a broken log filter at the user model warning": Answer(
+    "an interrupt at the user model warning": Answer(
         _answering(),
-        RuntimeError,
-        BROKEN,
+        KeyboardInterrupt,
+        "",
         "parsing.py:_advise",
         model=fresh_unparsable,
-        broken_filter=True,
+        interrupted=True,
     ),
     # The lazy readiness probe: a cold verifier's first request sends a bare GET first.
     "the probe answered a live session document": Answer(
@@ -478,13 +483,13 @@ ANSWERS: dict[str, Answer] = {
         "remote_probe.py:_refuse_transient",
         probed=False,
     ),
-    "a broken log filter at the probe's transient warning": Answer(
+    "an interrupt at the probe's transient warning": Answer(
         _whole(status=503),
-        RuntimeError,
-        BROKEN,
+        KeyboardInterrupt,
+        "",
         "remote_probe.py:_refuse_transient",
         probed=False,
-        broken_filter=True,
+        interrupted=True,
     ),
     # The probe's bearer rung. A `set-cookie` on its answer decides its branch, so its two
     # cookie-free rows are the ones whose answer cannot carry one; the bare GET before still does.
@@ -497,14 +502,14 @@ ANSWERS: dict[str, Answer] = {
         probed=False,
         bearer_rung=True,
     ),
-    "a broken log filter at the bearer rung's transient warning": Answer(
+    "an interrupt at the bearer rung's transient warning": Answer(
         _whole(status=503),
-        RuntimeError,
-        BROKEN,
+        KeyboardInterrupt,
+        "",
         "remote_probe.py:_advise",
         no_set_cookie=NO_BEARER_COOKIE,
         probed=False,
-        broken_filter=True,
+        interrupted=True,
         bearer_rung=True,
     ),
     "the bearer rung answered a set-cookie, refused": Answer(
@@ -515,13 +520,13 @@ ANSWERS: dict[str, Answer] = {
         probed=False,
         bearer_rung=True,
     ),
-    "a broken log filter at the bearer rung's advisory warning": Answer(
+    "an interrupt at the bearer rung's advisory warning": Answer(
         _whole(),
-        RuntimeError,
-        BROKEN,
+        KeyboardInterrupt,
+        "",
         "remote_probe.py:_advise",
         probed=False,
-        broken_filter=True,
+        interrupted=True,
         bearer_rung=True,
         advisory=True,
     ),
@@ -563,7 +568,7 @@ async def received(resolve: Callable[..., Any], connection: object) -> BaseExcep
     holds the answer's label and the transport, is not on the traceback."""
     try:
         await resolve(connection)
-    except Exception as exc:  # noqa: BLE001 - every row asserts what was raised
+    except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 - each row asserts what it was
         return exc
     raise AssertionError("upstream's answer was not refused")
 
@@ -589,11 +594,8 @@ def tracebacks(records: list[logging.LogRecord]) -> list[BaseException]:
 
 
 def first_raised(row: Answer, exc: BaseException, logged: list[BaseException]) -> BaseException:
-    """The exception raised at the row's site: the context of a broken filter's second raise,
-    the one a contained accident logged, or the refusal itself."""
-    if row.broken_filter:
-        assert exc.__context__ is not None, "the broken filter's raise carries no context"
-        return exc.__context__
+    """The exception raised at the row's site: the one a contained accident logged, or what the
+    application received."""
     if row.logged is not None:
         [only] = logged
         return only
@@ -652,9 +654,9 @@ async def test_upstreams_answer_is_in_no_frame_of_what_the_application_receives(
     auth = BetterAuth(verifiers=[built(row, upstream)], **CONFIGS[config])
     resolve = resolver_of(auth.current_session(user_model=row.model()))
     ignore: list[object] = [upstream, connection]
-    filtering = broken_log_filter() if row.broken_filter else contextlib.nullcontext()
+    interrupting = interrupted_log() if row.interrupted else contextlib.nullcontext()
 
-    with watching(tuple(NEEDLES.values()), ignore=ignore) as seen, filtering:
+    with watching(tuple(NEEDLES.values()), ignore=ignore) as seen, interrupting:
         exc = await received(resolve, connection)
 
     replaced = config != "default" and row.refusal is AuthServiceUnavailable
@@ -695,14 +697,14 @@ async def raised_by_verify(verifier: RemoteVerifier) -> BaseException:
     assert credential is not None
     try:
         await verifier.verify(credential, User)
-    except Exception as exc:  # noqa: BLE001 - every row asserts what was raised
+    except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 - each row asserts what it was
         return exc
     raise AssertionError("upstream's answer was not refused")
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("refused", list(REFUSED_DOCUMENTS))
-async def test_a_raising_warning_leaves_no_id_or_time_of_the_row_in_a_verifier_frame(
+async def test_an_interrupted_line_leaves_no_id_or_time_of_the_row_in_a_verifier_frame(
     refused: str, records: list[logging.LogRecord]
 ) -> None:
     """`ANSWERS`' needles are the credentials and the user's email and name. These are the ids
@@ -715,9 +717,9 @@ async def test_a_raising_warning_leaves_no_id_or_time_of_the_row_in_a_verifier_f
     warned = [each.getMessage() for each in records if each.name == "fastapi_better_auth"]
     assert row.why in warned[0]
 
-    with broken_log_filter():
+    with interrupted_log():
         exc = await raised_by_verify(verifier)
 
-    assert str(exc) == BROKEN
+    assert type(exc) is KeyboardInterrupt
     assert row.reader in library_frames(exc)
     assert row_holders(exc, remote_fixtures.TOKEN, [upstream]) == []

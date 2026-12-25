@@ -4,7 +4,7 @@ say it is absent.
 The frame tables assert that no library frame holds `tests/user_half.py`'s needles. That is worth
 nothing for a shape the walk cannot see, so each shape the enumeration found the user bound in is
 planted here and found, by name: twice, once in a frame of this file and once in a library frame
-(`core.py:_contained`, which keeps its `verifier` while a broken log filter raises out of its
+(`core.py:_contained`, which keeps its `verifier` while an interrupt leaves its
 `logger.exception`), carried as an attribute of the object that frame holds. The shapes are the
 upstream row or JSON object (a `dict`), a `StoredUser` (a slotted record whose payload is a
 slotted read-only mapping), the `StoredSession` that carries it, the rows a SQL store reads (a list of
@@ -22,7 +22,7 @@ import pytest
 
 from fastapi_better_auth import Session, StoredSession, User
 from fastapi_better_auth._internal.core import _contained  # pyright: ignore[reportPrivateUsage]
-from tests.log_hygiene import broken_log_filter
+from tests.log_hygiene import interrupted_log
 from tests.refusal_frames import TOKEN, USER_ID, holding
 from tests.user_half import (
     USER_NEEDLES,
@@ -86,11 +86,11 @@ def _raised_through_a_test_frame(held: object) -> BaseException:
 
 def _raised_through_a_library_frame(carrier: Carrier) -> BaseException:
     try:
-        with broken_log_filter():
+        with interrupted_log():
             _contained(ValueError("refused"), carrier, "verify")  # pyright: ignore[reportArgumentType]
-    except RuntimeError as caught:
+    except KeyboardInterrupt as caught:
         return caught
-    raise AssertionError("the broken filter did not raise")  # pragma: no cover
+    raise AssertionError("the line was not interrupted")  # pragma: no cover
 
 
 @pytest.mark.parametrize("shape", list(SHAPES))

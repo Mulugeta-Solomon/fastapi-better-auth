@@ -22,6 +22,12 @@ notes". The full release notes for each version are on the
   another `userId`, or an id handed to Better Auth in a spelling that only your database takes for
   the same one, such as an upper-case uuid from the passkey plugin's `resolveUser`. Such a session is
   now answered as signed out, with a `WARNING`.
+- **A `Transport` of your own has to give `status_code` as an `int`.** An answer whose status is
+  anything else, such as `200.0` or a number type of another library, is now refused in every mode;
+  a value that merely equalled 200 was taken for a 200. The `reason` says `<redacted>` where the
+  number would stand. From `RemoteVerifier`'s startup probe it is a `ConfigurationError`, which is
+  remembered until the application restarts. `HttpxTransport` and `Httpx2Transport` always give an
+  `int`.
 
 ### Added
 
@@ -59,9 +65,11 @@ notes". The full release notes for each version are on the
 - **The warning about Better Auth's `session_data` cookie did not know that cookie in numbered
   parts,** which is how Better Auth writes it when the value is long. It now knows both forms. The
   cookie was never read, in either form.
-- **A log filter or handler of yours that raised on that warning made the request fail,** even with a
-  valid session cookie, once for each `CookieVerifier`. An ordinary error from the logging is now
-  dropped there, and the request goes on.
+- **A log filter or handler of yours that raises no longer changes an answer.** `logging` lets such
+  an error out of the library's log call, so a request with a valid session could be refused or
+  answered with a `500`, and `connect()` or `startup()` could fail. An ordinary error from your
+  logging is now dropped wherever a request or a start-up writes a line. A `KeyboardInterrupt` or a
+  cancellation still leaves.
 - **`Session.impersonated_by` was `None` when the stored `impersonatedBy` was a number.**
   `RedisSessionStore` and `RemoteVerifier` now read an integer as its decimal text, as the SQL
   stores do for an integer column. `Session.raw` still holds the number.
