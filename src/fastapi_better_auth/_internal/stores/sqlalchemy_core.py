@@ -79,7 +79,7 @@ from .sqlalchemy_bound import (
     timeout_statement,
 )
 from .stored_times import AHEAD_MINUTES, is_ahead
-from .upstream import as_db_flag, as_moment, as_text, millisecond_moment, text_moment
+from .upstream import NoDate, as_db_flag, as_moment, as_text, millisecond_moment, text_moment
 
 # Re-exported so the two store modules can name the exception class in an `except` without
 # importing `sqlalchemy` itself - they have to import cleanly when the extra is absent (D-146). The
@@ -328,7 +328,8 @@ class _SqliteMoment(sqlite.DATETIME):
 
     Better Auth's own migration and Prisma's driver adapters write text; its Drizzle schema and
     Prisma's own engine write numbers, and one column can hold both. `text_moment` has the rule for
-    text, and SQLAlchemy's own reader still parses it.
+    text, and SQLAlchemy's own reader still parses it. A value that is no date is answered as
+    `NoDate`: raised from here, it would leave the store as a database that could not answer.
     """
 
     def result_processor(self, dialect: Dialect, coltype: object) -> Any:
@@ -337,10 +338,17 @@ class _SqliteMoment(sqlite.DATETIME):
             return None
         read = cast("Callable[[Any], datetime]", stock)
 
-        def process(value: Any) -> datetime | None:
+        def process(value: Any) -> datetime | NoDate | None:
+            if value is None:
+                return None
             if isinstance(value, (int, float)):
-                return millisecond_moment(value)
-            return text_moment(value, read) if isinstance(value, str) else read(value)
+                return millisecond_moment(value) or NoDate.NUMBER
+            if not isinstance(value, str):
+                return NoDate.VALUE
+            try:
+                return text_moment(value, read)
+            except ValueError:
+                return NoDate.VALUE
 
         return process
 
@@ -481,7 +489,7 @@ def _accepted(
     if absent:
         raise ConfigurationError(MISSING_REQUIRED.format(table=table, columns=", ".join(absent)))
     if allowed is not None:
-        unknown = tuple(name for name in allowed if names.known_as(name) not in columns)
+        unknown = tuple(name for name in allowed if not names.has(name))
         if unknown:
             raise ConfigurationError(UNKNOWN_COLUMN.format(table=table, columns=", ".join(unknown)))
     drift = tuple(name for name in optional if name not in columns)
@@ -570,6 +578,10 @@ def session_from(
     try:
         row = _only(rows, "session", token)
         if row is None:
+            return None
+        undated = _no_date(row, plan.session_columns, SESSION_PREFIX)
+        if undated is not None:
+            unusable("session", undated, token)
             return None
         payload = _with_ids(_payload(row, plan.session_columns, SESSION_PREFIX), plan.session_ids)
         user = user_from(rows, plan, token)
@@ -669,6 +681,10 @@ def user_from(
             # must too, or the two answer the same session differently (A3, D-160).
             unusable("user", "its banned field is not a boolean", subject)
             return None
+        undated = _no_date(row, plan.user_columns, USER_PREFIX)
+        if undated is not None:
+            unusable("user", undated, subject)
+            return None
         # Read off the row: `_payload` has already made an unreadable moment `None`, which on a
         # ban expiry would read as "no expiry recorded". Refused whatever `banned` says, as the
         # document parser refuses it.
@@ -720,6 +736,19 @@ def _only(rows: Sequence[Mapping[str, Any]], kind: str, subject: str) -> Mapping
     finally:
         rows = ()  # as `session_from`
         subject = ""
+
+
+def _no_date(row: Mapping[str, Any], columns: tuple[str, ...], prefix: str) -> str | None:
+    """The first column whose stored value is no date, and why, for the log; `None` if none is.
+
+    Asked of every column before a record is built, so a `NoDate` is neither taken for a NULL nor
+    handed on. A date column of the application's own is asked too when it has a date's name.
+    """
+    for name in columns:
+        value = row.get(f"{prefix}{name}")
+        if isinstance(value, NoDate):
+            return f"its {name} {value.value}"
+    return None
 
 
 def _payload(row: Mapping[str, Any], columns: tuple[str, ...], prefix: str) -> dict[str, Any]:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import enum
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -15,18 +16,19 @@ EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 FIRST_MILLISECOND = 100_000_000_000
 LAST_MILLISECOND = 253_402_300_799_999
 """March 1973 and the end of the year 9999. Seconds up to the year 5138 lie below the first."""
-NOT_MILLISECONDS = (
-    "a stored date is a number, but not a whole number of milliseconds since 1970 that lies"
-    " between the years 1973 and 9999"
-)
+NOT_MILLISECONDS = "is a number, but not whole milliseconds since 1970"
 
 
-class NotMillisecondsSince1970(ValueError):
-    """A stored number that is no date.
+class NoDate(enum.Enum):
+    """What SQLite's date type answers for a stored value that is no date: that, and not `None`.
 
-    The line about a lookup that could not complete names the error's class and never its text, so
-    the class says what the column should have held.
+    A column that is NULL says something, and a `banExpires` that is says that a ban has no end.
+    One that cannot be read says nothing, so its row is refused. These are constants that hold
+    nothing of the row, and `as_moment` makes no moment of them. Their text is for the log.
     """
+
+    VALUE = "is not a date"
+    NUMBER = NOT_MILLISECONDS
 
 
 def as_moment(value: Any) -> datetime | None:
@@ -87,8 +89,8 @@ def text_moment(text: str, parse: Callable[[str], datetime]) -> datetime:
     return moment
 
 
-def millisecond_moment(value: float) -> datetime:
-    """The instant a whole number of milliseconds names, or `NotMillisecondsSince1970`.
+def millisecond_moment(value: float) -> datetime | None:
+    """The instant a whole number of milliseconds names, or `None` for any other number.
 
     Seconds are never guessed from the size of a number: Better Auth reads a number of seconds in
     such a column as January 1970, and a store that read it as today would honour a session Better
@@ -96,7 +98,7 @@ def millisecond_moment(value: float) -> datetime:
     """
     # `type`, not `isinstance`: a `bool` is an `int` too, and is no date.
     if type(value) is not int or not FIRST_MILLISECOND <= value <= LAST_MILLISECOND:
-        raise NotMillisecondsSince1970(NOT_MILLISECONDS)
+        return None
     return EPOCH + timedelta(milliseconds=value)
 
 

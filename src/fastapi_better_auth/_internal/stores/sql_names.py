@@ -54,20 +54,19 @@ class TableNames:
     """One table's columns, with Better Auth's under its own names.
 
     `columns` keeps the table's order. `stored` has the table's name for each field that is read
-    from its snake-case column, and `aliases` the field for each snake-case name that means one
-    here: not where the table has that name for a column of its own.
+    from its snake-case column, and `fields` the field each snake-case name can stand for.
     """
 
     columns: tuple[str, ...]
     stored: Mapping[str, str]
-    aliases: Mapping[str, str]
+    fields: Mapping[str, str]
 
     def in_table(self, name: str) -> str:
         return self.stored.get(name, name)
 
-    def known_as(self, name: str) -> str:
-        """The name in `columns` for one an allow-list gave, which is unchanged if it is unknown."""
-        return self.aliases.get(name, name)
+    def has(self, name: str) -> bool:
+        """Whether an allow-list may give this name: a column's own, or a field's other spelling."""
+        return name in self.columns or self.fields.get(name) in self.columns
 
 
 def names_in(table: str, columns: tuple[str, ...], fields: tuple[str, ...]) -> TableNames:
@@ -87,11 +86,7 @@ def names_in(table: str, columns: tuple[str, ...], fields: tuple[str, ...]) -> T
     return TableNames(
         columns=tuple([fields_by_column.get(name, name) for name in columns]),
         stored=stored,
-        aliases={
-            snake: own
-            for own, snake in spelled.items()
-            if own in stored or (own in columns and snake not in columns)
-        },
+        fields={snake: own for own, snake in spelled.items()},
     )
 
 

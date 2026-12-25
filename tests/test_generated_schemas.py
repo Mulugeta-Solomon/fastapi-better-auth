@@ -21,6 +21,7 @@ from sqlalchemy import Uuid
 from fastapi_better_auth import AdminUser, SqlAlchemySessionStore, SyncStoreAdapter, User
 from fastapi_better_auth._internal.stores import sqlalchemy_core
 from fastapi_better_auth._internal.stores.sqlalchemy_core import Discovered
+from fastapi_better_auth._internal.stores.upstream import NOT_MILLISECONDS
 from tests.cookies import COOKIE, http, run, sign
 from tests.deadlines import LONG, verifier
 from tests.generated_schemas import (
@@ -40,9 +41,9 @@ from tests.generated_schemas import (
     this_second,
     token_of,
 )
-from tests.log_hygiene import LIBRARY_LOGGER, capturing
+from tests.log_hygiene import capturing
 from tests.stores import FLAVOURS, StoreFixture
-from tests.test_sqlite_dates import status
+from tests.test_sqlite_dates import said, status, unusable
 
 Store = SqlAlchemySessionStore | SyncStoreAdapter
 
@@ -89,10 +90,6 @@ async def build(tmp_path: pathlib.Path, request: pytest.FixtureRequest) -> Async
 def records() -> Iterator[list[logging.LogRecord]]:
     with capturing() as collected:
         yield collected
-
-
-def said(records: list[logging.LogRecord]) -> list[str]:
-    return [record.getMessage() for record in records if record.name == LIBRARY_LOGGER]
 
 
 def open_database(build: StoreFixture, schema: Generated, now: datetime) -> Store:
@@ -220,7 +217,7 @@ async def test_dates_in_seconds_are_refused_and_read_through_the_documented_view
     make_database(path, replace(GENERATED["drizzle"], written=seconds), now)
     plain, _ = build.over(path)
     assert await status(plain, token=token_of(person)) == 401
-    assert ["NotMillisecondsSince1970" in line for line in said(records)] == [True]
+    assert said(records) == [unusable("session", f"its expiresAt {NOT_MILLISECONDS}")]
     records.clear()
 
     views = documented_views()

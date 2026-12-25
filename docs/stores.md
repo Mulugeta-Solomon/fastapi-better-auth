@@ -148,10 +148,10 @@ other Better Auth column, the snake-case one is taken for your own and passed on
 - **A column renamed with Better Auth's `fields` option.** The store looks for Better Auth's own
   name and its snake-case form, and for no other.
 - **SQLite dates in seconds.** Better Auth's Drizzle generator declared dates
-  `{ mode: "timestamp" }`, which is seconds, before 1.3.24. The store refuses those sessions with a
-  `401`, and its `WARNING` names `NotMillisecondsSince1970`. It never guesses the unit: where the
-  schema now says milliseconds, Better Auth reads an old row as January 1970, so its session has
-  expired.
+  `{ mode: "timestamp" }`, which is seconds, before 1.3.24. Such a session is a miss (a `401`), and
+  a `WARNING` on every lookup names the column and says that it "is a number, but not whole
+  milliseconds since 1970". The store never guesses the unit: where the schema now says
+  milliseconds, Better Auth reads an old row as January 1970, so its session has expired.
 
 For both, give the store a SQL view that has the names and the dates it expects, and leave the
 tables as they are. This one is for SQLite dates in seconds:

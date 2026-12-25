@@ -25,13 +25,11 @@ INSTANT = datetime(2999, 12, 31, 10, 4, 17, tzinfo=timezone.utc)
 
 
 def by_the_sqlite_type(text: str) -> datetime | None:
-    """What a SQL store makes of `text` in a date column on SQLite; `None` when it refuses it."""
+    """What a SQL store makes of `text` in a date column on SQLite. What the type answers for text
+    that is no date must be no moment to `as_moment` either: it is what builds a payload."""
     dialect = make_url("sqlite+pysqlite://").get_dialect()()
     process: Any = STORED_MOMENT.dialect_impl(dialect).result_processor(dialect, None)
-    try:
-        return as_moment(process(text))
-    except ValueError:
-        return None
+    return as_moment(process(text))
 
 
 READERS = pytest.mark.parametrize("read", [as_moment, by_the_sqlite_type], ids=["document", "sql"])
