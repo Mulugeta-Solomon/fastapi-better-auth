@@ -74,6 +74,9 @@ More lines at `WARNING`, and how often some of the lines named above are logged:
   session's `createdAt` has no time zone and, read as UTC, lies more than 30 minutes in the future.
   It names no session and no time, and the lookup is answered as before. See
   [Stored times](stores.md#stored-times).
+- **A SQL store whose `session` table has both `impersonatedBy` and `impersonated_by`.** One line per
+  store object, when it reads the schema, with the names of the table and the two columns. See
+  [Which schemas the SQL stores read](stores.md#which-schemas-the-sql-stores-read).
 - **Redis store: a revocation key it cannot read.** One line for each lookup it refuses for that
   reason, with a fingerprint of the session's key. A session that was revoked logs nothing. See
   [The Redis store](stores.md#the-redis-store).

@@ -119,6 +119,63 @@ because a ban is this library's business to enforce. A name the live table does 
 `ConfigurationError` at `connect()`, beside the missing-column one. `RedisSessionStore` has no
 equivalent — it reads one stored JSON document, and a document has no SELECT to narrow.
 
+### Which schemas the SQL stores read
+
+Both SQL stores read the tables these make, and need no setting to tell them apart:
+
+| Made by | A column's name | Dates on SQLite |
+|---|---|---|
+| Better Auth's own migration | `expiresAt` | text |
+| Better Auth's `generate` for Drizzle | `expires_at`, or `expiresAt` with `camelCase: true` | whole milliseconds since 1970 |
+| Better Auth's `generate` for Prisma | `expiresAt` | whole milliseconds or text, or both in one column |
+
+With `usePlural`, pass `session_table="sessions"` and `user_table="users"`.
+
+**Whatever a column is called, `session.raw` and your user model get Better Auth's own names**, such
+as `expiresAt`. Your own columns keep the name they have in the table, so a field that Drizzle calls
+`phone_number` arrives as `phone_number`. `session_columns=` and `user_columns=` take the names in
+the table, and a Better Auth column under either of its two names.
+
+**A table with two columns for `expiresAt`, `userId` or `banExpires` stops the store**, for example
+one with both `banExpires` and `ban_expires`. One of them is left from another schema, and the store
+cannot tell which: read from the old one, a running ban could look like one that is over.
+`connect()` raises a `ConfigurationError` that names both. Drop the one Better Auth no longer
+writes. Two columns for `impersonatedBy` are one `WARNING`, and `impersonatedBy` is read. Beside any
+other Better Auth column, the snake-case one is taken for your own and passed on.
+
+**The SQL stores do not read these two:**
+
+- **A column renamed with Better Auth's `fields` option.** The store looks for Better Auth's own
+  name and its snake-case form, and for no other.
+- **SQLite dates in seconds.** Better Auth's Drizzle generator declared dates
+  `{ mode: "timestamp" }`, which is seconds, before 1.3.24. The store refuses those sessions with a
+  `401`, and its `WARNING` names `NotMillisecondsSince1970`. It never guesses the unit: where the
+  schema now says milliseconds, Better Auth reads an old row as January 1970, so its session has
+  expired.
+
+For both, give the store a SQL view that has the names and the dates it expects, and leave the
+tables as they are. This one is for SQLite dates in seconds:
+
+```text
+CREATE VIEW auth_session AS
+SELECT id, token, user_id, ip_address, user_agent, impersonated_by,
+       expires_at * 1000 AS expires_at,
+       created_at * 1000 AS created_at,
+       updated_at * 1000 AS updated_at
+FROM session;
+
+CREATE VIEW auth_user AS
+SELECT id, name, email, email_verified, image, role, banned, ban_reason,
+       ban_expires * 1000 AS ban_expires,
+       created_at * 1000 AS created_at,
+       updated_at * 1000 AS updated_at
+FROM "user";
+```
+
+Pass `session_table="auth_session"` and `user_table="auth_user"`. For a renamed column, write
+`is_banned AS banned` in the same place. Without the admin plugin, leave its columns out:
+`impersonated_by`, `role`, `banned`, `ban_reason` and `ban_expires`.
+
 ### Stored times
 
 A value with no time zone is read as UTC. That is right for SQLite. PostgreSQL's `timestamptz`,
