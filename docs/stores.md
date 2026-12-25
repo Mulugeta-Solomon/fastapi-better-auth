@@ -154,7 +154,9 @@ other Better Auth column, the snake-case one is taken for your own and passed on
   milliseconds, Better Auth reads an old row as January 1970, so its session has expired.
 
 For both, give the store a SQL view that has the names and the dates it expects, and leave the
-tables as they are. This one is for SQLite dates in seconds:
+tables as they are. The one below is for SQLite dates in seconds. Use it only while Better Auth's own
+schema says seconds: where that already says milliseconds, the view would bring back old sessions
+that Better Auth takes for expired.
 
 ```text
 CREATE VIEW auth_session AS
