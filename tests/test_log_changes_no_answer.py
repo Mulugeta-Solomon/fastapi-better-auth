@@ -209,7 +209,8 @@ async def test_a_log_that_raises_changes_no_answer_of_a_sql_store(
 
 @pytest.mark.anyio
 async def test_a_handler_that_raises_takes_nothing_from_the_record_another_one_was_given() -> None:
-    """The contained error is on it with its traceback, and the library's frames there are empty."""
+    """The contained error is on it with its traceback, as under a working log. That the library's
+    frames there are empty is `test_logged_own_frames.py`'s."""
     label = "an error out of verify"
     with capturing_before(a_handler_on_every_line, ROWS[label].site) as records:
         outcome = await ROWS[label].run()
@@ -220,8 +221,7 @@ async def test_a_handler_that_raises_takes_nothing_from_the_record_another_one_w
     error, traceback = record.exc_info[1:]
     assert type(error) is RuntimeError
     assert traceback is not None and traceback is error.__traceback__
-    frames = [frame for frame, _ in walk_tb(traceback) if frame.f_code.co_name == "_verified"]
-    assert [frame.f_locals.get("credential") for frame in frames] == [None]
+    assert [frame.f_code.co_name for frame, _ in walk_tb(traceback)] == ["_verified", "verify"]
 
 
 @contextlib.contextmanager
