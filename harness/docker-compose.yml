@@ -99,6 +99,38 @@ services:
       auth:
         condition: service_healthy
 
+  # The Redis topology that keeps the database row of a session that ended: secondaryStorage,
+  # storeSessionInDatabase and preserveSessionInDatabase. Every other server keeps upstream's
+  # defaults for both options. Started only with --profile redis.
+  auth-preserve:
+    profiles: ["redis"]
+    build:
+      context: ./auth-server
+      args:
+        BETTER_AUTH_VERSION: ${BETTER_AUTH_VERSION:-}
+    environment:
+      DATABASE_URL: postgres://harness:harness@postgres:5432/harness
+      BETTER_AUTH_SECRET: harness-secret-do-not-use-in-production
+      BETTER_AUTH_URL: http://localhost:${HARNESS_AUTH_PRESERVE_PORT:-3107}
+      PORT: "3107"
+      REDIS_URL: redis://redis:6379
+      STORE_SESSION_IN_DATABASE: "1"
+      PRESERVE_SESSION_IN_DATABASE: "1"
+    ports:
+      - "127.0.0.1:${HARNESS_AUTH_PRESERVE_PORT:-3107}:3107"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3107/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      auth:
+        condition: service_healthy
+
   # Strict bearer posture: bearer({ requireSignature: true }), so a dot-less bearer token is
   # ignored instead of self-signed. Started only with --profile strict.
   auth-strict:
