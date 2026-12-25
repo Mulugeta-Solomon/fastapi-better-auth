@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import ast
 import logging
-from collections.abc import Callable, Iterator
-from dataclasses import replace
+from collections import Counter
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, replace
 from http import HTTPStatus
 from typing import Any
 
@@ -364,34 +365,132 @@ async def _misconfigured(probe: Any) -> BaseException:
 # ---------------------------------------------------------------- where it is read
 
 
-def test_every_status_of_an_answer_is_read_as_a_number_first() -> None:
-    """The modules that judge a `TransportResponse`, by syntax tree: a comparison or a text made
-    from the raw value would be back to what the object says of itself."""
-    judging = {
-        path: ast.parse(path.read_text(encoding="utf-8"))
-        for path in src_files()
-        if path.name == "jwks.py"
-        or path.name.startswith("remote_")
-        or path.name.endswith("_verifier.py")
-    }
-    reads = {
-        id(node): f"{path.name}:{node.lineno} reads `.status_code` outside `status_number(...)`"
-        for path, tree in judging.items()
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Attribute) and node.attr == "status_code"
-    }
-    numbered = {
-        id(argument)
-        for tree in judging.values()
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "status_number"
-        for argument in node.args
-    }
+RAW_STATUS_READS: Mapping[str, str] = {
+    "authz.py:_answered": "an `AuthorizationRefused`'s own, which `judge_refusal` holds to its rules",
+    "httpx_transports.py:_fetch": "a transport building the answer, from its client's own status",
+}
+"""The functions that read a `status_code` as it is, once each, with the reason."""
 
-    assert len(reads) >= 5, "the modules are not being read"
-    assert [said for node, said in reads.items() if node not in numbered] == []
+NUMBERED_STATUS_READS: Mapping[str, int] = {
+    "jwks.py:_check_answer": 1,
+    "remote_backoff.py:observe": 1,
+    "remote_probe.py:_advise": 1,
+    "remote_probe.py:_assert_null_contract": 1,
+    "remote_probe.py:run_probe": 1,
+    "remote_response.py:_status_failure": 1,
+    "remote_response.py:is_cacheable_null": 1,
+    "remote_response.py:session_document_from": 1,
+}
+"""The functions that read an answer's status, and how often, always through `status_number`."""
+
+WRAP = "wrap the read in `status_number(...)` from reasons.py, and count it in the lists above"
+
+
+@dataclass(frozen=True)
+class StatusRead:
+    """One read of a `status_code`: its function, and whether `status_number` is handed it."""
+
+    place: str
+    line: int
+    numbered: bool
+
+
+def _reads_a_status(node: ast.AST) -> bool:
+    """As an attribute, through `getattr`, or in a class pattern of a `match`."""
+    if isinstance(node, ast.Attribute):
+        return node.attr == "status_code" and isinstance(node.ctx, ast.Load)
+    if isinstance(node, ast.MatchClass):
+        return "status_code" in node.kwd_attrs
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "getattr"
+        and any(isinstance(a, ast.Constant) and a.value == "status_code" for a in node.args[1:2])
+    )
+
+
+def status_reads(tree: ast.Module, file: str) -> list[StatusRead]:
+    found: list[StatusRead] = []
+    handed: set[int] = set()
+
+    def visit(node: ast.AST, function: str) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = node.name
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "status_number"
+        ):
+            handed.update(map(id, node.args))
+        if _reads_a_status(node):
+            line: int = getattr(node, "lineno", 0)
+            found.append(StatusRead(f"{file}:{function}", line, id(node) in handed))
+        for child in ast.iter_child_nodes(node):
+            visit(child, function)
+
+    visit(tree, "<module>")
+    return found
+
+
+def unwrapped_reads(reads: list[StatusRead]) -> list[str]:
+    return [
+        f"{read.place} (line {read.line}) reads `status_code` as it is: wrap it in"
+        " `status_number(...)` from reasons.py, or list it in `RAW_STATUS_READS` with the reason"
+        for read in reads
+        if not read.numbered and read.place not in RAW_STATUS_READS
+    ]
+
+
+def test_every_status_of_an_answer_is_read_as_a_number_first() -> None:
+    """All of `src/`, by syntax tree: a raw value answers with what the object says of itself."""
+    reads = [
+        read
+        for path in src_files()
+        for read in status_reads(ast.parse(path.read_text(encoding="utf-8")), path.name)
+    ]
+
+    assert not unwrapped_reads(reads), "\n".join(unwrapped_reads(reads))
+    raw = Counter(read.place for read in reads if not read.numbered)
+    assert raw == dict.fromkeys(RAW_STATUS_READS, 1), WRAP
+    assert Counter(read.place for read in reads if read.numbered) == NUMBERED_STATUS_READS, WRAP
+
+
+MATCHED = "match response:\n        case TransportResponse(status_code=200):\n            pass"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "return response.status_code",
+        "return str(response.status_code)",
+        'return getattr(response, "status_code")',
+        'return getattr(response, "status_code", 200)',
+        MATCHED,
+    ],
+    ids=["attribute", "in a call", "getattr", "getattr with a default", "match"],
+)
+def test_a_raw_read_is_found_however_it_is_written(body: str) -> None:
+    tree = ast.parse(f"def judge(response):\n    {body}\n")
+
+    (problem,) = unwrapped_reads(status_reads(tree, "planted.py"))
+
+    assert problem.startswith("planted.py:judge (line ")
+    assert "wrap it in `status_number(...)` from reasons.py" in problem
+
+
+@pytest.mark.parametrize(
+    ("body", "reads"),
+    [
+        ("status_number(response.status_code)", 1),
+        ('status_number(getattr(response, "status_code"))', 1),
+        ("response.status_code = 503", 0),
+    ],
+)
+def test_a_wrapped_read_or_a_write_is_no_problem(body: str, reads: int) -> None:
+    found = status_reads(ast.parse(f"def judge(response):\n    {body}\n"), "planted.py")
+
+    assert len(found) == reads
+    assert unwrapped_reads(found) == []
 
 
 def test_the_fixture_puts_the_object_itself_in_the_answer() -> None:
