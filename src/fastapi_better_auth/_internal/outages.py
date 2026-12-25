@@ -101,6 +101,11 @@ class OutageState:
         self._lock = threading.Lock()
         self._state: tuple[int, _Stretch | None] = (0, None)
 
+    def __reduce__(self) -> tuple[type[OutageState], tuple[str]]:
+        """A lock cannot be copied or pickled, and a bridge can be: the copy counts from nothing, as
+        a new process does."""
+        return OutageState, (self._source,)
+
     @property
     def version(self) -> int:
         """A number that goes up with each counted refusal and each verified session."""

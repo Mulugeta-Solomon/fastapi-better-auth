@@ -7,7 +7,9 @@ and a bridge from `from_env`. That there is no other way in is held by a search 
 from __future__ import annotations
 
 import ast
+import copy
 import pathlib
+import pickle
 import threading
 from collections.abc import Callable
 from typing import Any, NoReturn
@@ -123,6 +125,29 @@ async def test_two_bridges_over_one_verifier_each_keep_their_own(clock: Clock) -
 
     assert first.listed == (entry(0, 30, 3),)
     assert second.listed == ()
+
+
+def through_pickle(auth: BetterAuth) -> BetterAuth:
+    return pickle.loads(pickle.dumps(auth))
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("copied", [copy.deepcopy, through_pickle], ids=["deepcopy", "pickle"])
+async def test_a_copy_of_a_bridge_counts_for_itself(
+    clock: Clock, copied: Callable[[BetterAuth], BetterAuth]
+) -> None:
+    """Copied before either is asked: a bridge that was asked holds its dependencies, and functions
+    cannot be pickled."""
+    auth = BetterAuth(verifiers=[down()])
+    copy_of_it = Asked.over(clock, copied(auth))
+    original = Asked.over(clock, auth)
+
+    await original.down_for(0, 15, 30)
+
+    assert copy_of_it.listed == ()
+    await copy_of_it.down_for(40, 55, 70)
+    assert copy_of_it.listed == (entry(40, 70, 3),)
+    assert original.listed == (entry(0, 30, 3),)
 
 
 @pytest.mark.anyio

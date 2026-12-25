@@ -7,8 +7,10 @@ begun after the last verified session. Every other row moves the two clocks by h
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import itertools
+import pickle
 import threading
 from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
@@ -445,3 +447,25 @@ def test_the_source_is_copied_as_plain_text(clock: Clock) -> None:
     assert listed is not None
     assert type(listed.credential_source) is str
     assert listed.credential_source == SOURCE
+
+
+def through_pickle(state: OutageState) -> OutageState:
+    return pickle.loads(pickle.dumps(state))
+
+
+@pytest.mark.parametrize(
+    "copied",
+    [copy.copy, copy.deepcopy, through_pickle],
+    ids=["copy", "deepcopy", "pickle"],
+)
+def test_a_copy_names_the_same_verifier_and_counts_from_nothing(
+    clock: Clock, copied: Callable[[OutageState], OutageState]
+) -> None:
+    """The lock cannot be copied, and two states with one count would say one outage twice."""
+    state = refused_at(clock, 0, 15, 30)
+
+    other = copied(state)
+
+    assert (other.version, other.outage()) == (0, None)
+    assert refused_at(clock, 40, 55, 70, state=other).outage() == entry(40, 70, 3)
+    assert state.outage() == entry(0, 30, 3)
