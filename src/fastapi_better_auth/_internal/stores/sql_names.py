@@ -117,10 +117,8 @@ def names_in(table: str, columns: tuple[str, ...], fields: tuple[str, ...]) -> T
     there = frozenset(columns)
     telling = [own for own in spelled if own not in FROM_THE_PLUGIN]
     alone = [own for own in telling if own in there and own not in both]
-    if alone:
-        return TableNames(columns, there, twice=twice, own=alone[0])
-    if there.isdisjoint([spelled[own] for own in telling]):
-        return TableNames(columns, there, twice=twice)
+    if alone or there.isdisjoint([spelled[own] for own in telling]):
+        return TableNames(columns, there, twice=twice, own=alone[0] if alone else None)
     stored = {
         own: snake for own, snake in spelled.items() if own not in columns and snake in columns
     }
