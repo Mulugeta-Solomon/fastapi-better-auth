@@ -375,14 +375,16 @@ class BeatenToIt:
 
 
 def test_the_version_is_compared_once_the_lock_is_held(clock: Clock) -> None:
-    """Two refusals that overlap, in two threads: the one that comes second to the lock is not
-    counted, although nothing had been counted yet when it was made."""
+    """A session verified in another thread comes between a refusal and the lock: the refusal began
+    before it, so it is not counted, and it does not bring the ended stretch back."""
     state = refused_at(clock, 0)
-    state._lock = BeatenToIt(state, refused=True)  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
+    state._lock = BeatenToIt(state, refused=False)  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
 
     refused_at(clock, 15, state=state)
 
     assert state.version == 2
+    refused_at(clock, 16, 46, state=state)
+    assert state.outage() is None
 
 
 def test_a_session_builds_on_what_was_changed_before_it_got_the_lock(clock: Clock) -> None:
