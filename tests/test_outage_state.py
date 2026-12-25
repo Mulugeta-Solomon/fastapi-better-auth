@@ -12,6 +12,7 @@ import dataclasses
 import itertools
 import pickle
 import threading
+import time
 from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 from typing import Any, NamedTuple
@@ -156,6 +157,18 @@ def test_three_refusals_over_thirty_seconds_are_an_entry_and_nothing_less(
     clock: Clock, moments: tuple[float, ...], listed: Outage | None
 ) -> None:
     assert refused_at(clock, *moments).outage() == listed
+
+
+@pytest.mark.parametrize("moved", [-3600.0, 3600.0], ids=["set back", "set forward"])
+def test_a_wall_clock_that_is_set_neither_hides_an_outage_nor_makes_one(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch, moved: float
+) -> None:
+    """The 30 seconds are measured on the clock nobody can set. `last` still says the wall's."""
+    state = refused_at(clock, 0, 15)
+    monkeypatch.setattr(outages, "wall_clock", lambda: wall(clock.now - START + moved))
+
+    assert refused_at(clock, 29, state=state).outage() is None
+    assert refused_at(clock, 30, state=state).outage() == entry(0, 30 + moved, 4)
 
 
 def test_an_entry_moves_on_with_each_counted_refusal_and_keeps_its_beginning(clock: Clock) -> None:
@@ -313,6 +326,13 @@ def test_the_shipped_clocks_give_aware_utc_and_monotonic_seconds() -> None:
     assert before <= stretch.since <= stretch.last <= after
     assert stretch.since.tzinfo is timezone.utc
     assert 0 <= stretch.ended - stretch.began < 30
+
+
+def test_the_shipped_seconds_are_those_of_the_clock_nobody_can_set() -> None:
+    before = time.monotonic()
+    seconds = outages.monotonic_clock()
+
+    assert before <= seconds <= time.monotonic()
 
 
 # ---------------------------------------------------------------- the lock, and two threads

@@ -127,17 +127,29 @@ async def test_two_bridges_over_one_verifier_each_keep_their_own(clock: Clock) -
     assert second.listed == ()
 
 
+@pytest.mark.anyio
+async def test_an_entry_names_the_verifier_as_it_was_at_construction(clock: Clock) -> None:
+    """No code of a verifier runs when an entry is asked for, a property's included."""
+    verifier = down()
+    asked = Asked(clock, verifier)
+    verifier.credential_source = "header:x-renamed"
+
+    await asked.down_for(0, 15, 30)
+
+    assert asked.listed == (entry(0, 30, 3),)
+
+
 def through_pickle(auth: BetterAuth) -> BetterAuth:
     return pickle.loads(pickle.dumps(auth))
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("copied", [copy.deepcopy, through_pickle], ids=["deepcopy", "pickle"])
-async def test_a_copy_of_a_bridge_counts_for_itself(
+async def test_a_deep_copy_of_a_bridge_counts_for_itself(
     clock: Clock, copied: Callable[[BetterAuth], BetterAuth]
 ) -> None:
     """Copied before either is asked: a bridge that was asked holds its dependencies, and functions
-    cannot be pickled."""
+    cannot be pickled. A shallow copy shares the count, as it shares the verifiers."""
     auth = BetterAuth(verifiers=[down()])
     copy_of_it = Asked.over(clock, copied(auth))
     original = Asked.over(clock, auth)
@@ -505,7 +517,9 @@ def test_a_verifier_is_asked_in_one_place_and_that_place_is_counted() -> None:
                     asking.append((path.name, function.name, name))
 
     assert [each for each in asking if each[2] == "verify"] == [("core.py", "_verified", "verify")]
-    assert ("core.py", "_authenticate", "_verified") in asking
+    # `outages.py` has a `_verified` of its own, which counts and asks nobody.
+    asked = [each for each in asking if each[2] == "_verified" and each[0] != "outages.py"]
+    assert asked == [("core.py", "_authenticate", "_verified")]
     assert asking.count(("core.py", "_authenticate", "answered")) == 2
 
 
@@ -553,7 +567,7 @@ def test_two_event_loops_in_two_threads_share_one_state(backend: str) -> None:
 def test_a_stretch_outlives_the_event_loop_it_began_in(
     clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """trio's own clock starts anywhere at each run; the state reads neither loop's."""
+    """The bridge keeps the count, and no loop does, so it goes on in the next one."""
     asked = Asked(clock, down())
     for moment, backend in ((0, "asyncio"), (15, "trio"), (30, "asyncio")):
         anyio.run(asked.down_for, moment, backend=backend)

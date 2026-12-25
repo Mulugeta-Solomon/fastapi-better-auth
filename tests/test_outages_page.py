@@ -213,6 +213,22 @@ def test_the_task_goes_on_after_a_failed_send_and_ends_with_the_application(
     assert set(lines(caplog)) == {(logging.ERROR, Undelivered)}
 
 
+def test_the_lifespan_runs_the_start_up_work_before_it_serves(recipe: Recipe) -> None:
+    """The recipe stands where `lifespan=auth.lifespan` would, so it has to do what that does."""
+    prepared: list[str] = []
+
+    async def prepare() -> None:
+        prepared.append("prepared")
+
+    vars(recipe.verifier)["prepare"] = prepare
+
+    async def row() -> None:
+        async with recipe.module["lifespan"](FastAPI()):
+            assert prepared == ["prepared"]
+
+    on_asyncio(row)
+
+
 def test_the_application_stops_at_the_moment_a_message_was_sent(recipe: Recipe) -> None:
     """The task is cancelled as `send` returns, before it runs again. On Python 3.10
     `asyncio.wait_for` loses that cancellation, and the lifespan then waits for ever."""
