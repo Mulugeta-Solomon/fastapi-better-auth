@@ -159,8 +159,9 @@ own name is read. Beside any other Better Auth column, the snake-case one is tak
 passed on.
 
 **A `user` table with `banExpires` and no `banned` stops the store.** Better Auth's admin plugin
-declares the two together, so `banned` has another name there, and the store would not see a ban.
-Give the store a view that names it `banned`, as below.
+declares the two together, so `banned` may have another name there, and the store would not see a
+ban. Give the store a view that names it `banned`, as below. If Better Auth does not use the admin
+plugin, remove the column, or give the store a view without it.
 
 **The SQL stores do not read these two:**
 

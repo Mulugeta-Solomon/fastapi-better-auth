@@ -54,9 +54,10 @@ TWO_COLUMNS = (
 )
 UNSEEN_BAN = (
     "table {table} has {ends} and no column named banned. Better Auth's admin plugin declares the"
-    " two together, so banned has another name there, and this store would not see a ban. Give the"
-    ' store a SQL view that names that column banned: see "Which schemas the SQL stores read" in'
-    " docs/stores.md. If Better Auth no longer uses the admin plugin, remove {ends}."
+    " two together, so banned may have another name there, and this store would not see a ban. Give"
+    ' the store a SQL view that names that column banned: see "Which schemas the SQL stores read" in'
+    " docs/stores.md. If Better Auth does not use the admin plugin, remove {ends}, or give the store a"
+    " view without it."
 )
 MIXED = (
     " It has {snake}, but {own} there has Better Auth's own name, and one table has one way of"

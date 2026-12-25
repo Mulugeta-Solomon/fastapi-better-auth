@@ -34,8 +34,8 @@ notes". The full release notes for each version are on the
   generated `"expiresAt"` column that only copies `expires_at` for this library: the store reads
   `expires_at` itself.
 - **A SQL store does not start on a `user` table with `banExpires` and no `banned`.** Better Auth's
-  admin plugin declares the two together, so `banned` has another name there and the store would not
-  see a ban. Give the store a view that names it `banned`; see
+  admin plugin declares the two together, so `banned` may have another name there, and the store would
+  not see a ban. Give the store a view that names it `banned`; see
   [Which schemas the SQL stores read](docs/stores.md#which-schemas-the-sql-stores-read).
 - **A `user` table with snake-case names, beside a `session` table with Better Auth's own, is read as
   Better Auth's.** Your user model gets `emailVerified`, `createdAt` and `updatedAt` where it got

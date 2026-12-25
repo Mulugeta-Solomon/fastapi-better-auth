@@ -412,10 +412,10 @@ async def test_a_bans_end_without_banned_is_refused(
 
     assert str(caught.value) == (
         f"table user has {ends} and no column named banned. Better Auth's admin plugin declares the"
-        " two together, so banned has another name there, and this store would not see a ban. Give"
-        ' the store a SQL view that names that column banned: see "Which schemas the SQL stores'
-        ' read" in docs/stores.md. If Better Auth no longer uses the admin plugin, remove'
-        f" {ends}."
+        " two together, so banned may have another name there, and this store would not see a ban."
+        ' Give the store a SQL view that names that column banned: see "Which schemas the SQL stores'
+        ' read" in docs/stores.md. If Better Auth does not use the admin plugin, remove'
+        f" {ends}, or give the store a view without it."
     )
 
 
