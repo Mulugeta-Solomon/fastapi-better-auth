@@ -337,7 +337,7 @@ class _SqliteMoment(sqlite.DATETIME):
                 return read(value)
             moment = read(f"{value[:-1]}+00:00")
             # After a day alone the parser takes the `+` for its separator, and drops the zone.
-            if moment.tzinfo is None:
+            if moment is None or moment.tzinfo is None:
                 raise ValueError(NO_INSTANT)
             return moment
 
