@@ -41,8 +41,8 @@ notes". The full release notes for each version are on the
   Better Auth's.** Your user model gets `emailVerified`, `createdAt` and `updatedAt` where it got
   `email_verified`, `created_at` and `updated_at`, so a field with
   `validation_alias="email_verified"` falls back to its default: change the alias. Dates arrive as
-  `datetime`, and a ban ends at its `ban_expires`. In a table with Better Auth's own names, a
-  snake-case column is still yours.
+  `datetime`, one that cannot be read (on SQLite, a date in seconds) is a `401`, and a ban ends at its
+  `ban_expires`. In a table with Better Auth's own names, a snake-case column is still yours.
 
 ### Added
 
