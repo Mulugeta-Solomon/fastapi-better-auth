@@ -197,7 +197,7 @@ jobs:
         run: |
           uv venv --python 3.13 "$WHEEL_VENV"
           python3 .github/scripts/install_published_wheel.py \
-            --python "$WHEEL_VENV/bin/python" --expect-version "$EXPECTED_WHEEL_VERSION" \
+            --python "$WHEEL_VENV/bin/python" --expect-version="$EXPECTED_WHEEL_VERSION" \
             "fastapi-better-auth-bridge[httpx,httpx2]" "pytest>=8" "trio>=0.32" \
             "sqlalchemy[asyncio]>=2.0" "asyncpg>=0.30" "redis>=5.0.1" "aiosqlite>=0.20" \
             "psycopg[binary]>=3.3.6" "psycopg2-binary>=2.9.13"
@@ -208,7 +208,7 @@ jobs:
           EXPECTED_WHEEL_VERSION: ${{ inputs.wheel-version }}
         run: |
           "$WHEEL_VENV/bin/python" .github/scripts/assert_published_wheel.py \
-            --expect-version "$EXPECTED_WHEEL_VERSION"
+            --expect-version="$EXPECTED_WHEEL_VERSION"
       - name: Conformance lane (published wheel)
         id: conformance
         run: |
@@ -277,10 +277,12 @@ jobs:
     # This reads that workflow's runs through the Actions API, read-only, and answers which
     # ecosystem-and-directory keys have a failed or a passed latest scheduled run. Only a
     # scheduled run speaks for its key: a per-dependency run is never judged and cannot hide a
-    # failed scheduled run. A key that cannot be read, or no completed scheduled run at all,
-    # fails this job rather than reading as nothing failed. It runs on every trigger and needs
-    # no other job; the report job files one issue per failed key from its outputs, and closes it
-    # only if it was last updated before the `at` output, the time this job answered.
+    # failed scheduled run. A key .github/dependabot.yml configures with no completed scheduled
+    # run counts as failed, with `none` for its run id. A run that cannot be read, or no completed
+    # scheduled run for any key, fails this job rather than reading as nothing failed. It runs on
+    # every trigger and needs no other job; the report job files one issue per failed key from its
+    # outputs, and closes it only if it was last updated before the `at` output, the time this job
+    # answered.
     name: Dependabot's own runs
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -319,8 +321,9 @@ jobs:
     # reported, never a failure. Only main
     # files issues: a branch dispatch's failures are its dispatcher's to read. The Dependabot
     # job's answer files one issue per ecosystem and directory whose latest scheduled run failed,
-    # and closes it when a later scheduled run passed. A cancelled run reports nothing. On a
-    # re-run, a failed lane warns (no issue) about legs covered only by an earlier attempt's pass.
+    # or that is configured and had none completed, and closes it when a later scheduled run
+    # passed. A cancelled run reports nothing. On a re-run, a failed lane warns (no issue) about
+    # legs covered only by an earlier attempt's pass.
     name: file or close canary issues
     needs: [upstream-check, conformance, published-wheel, upstream-files, dependabot-runs]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
@@ -362,8 +365,9 @@ jobs:
           UPSTREAM_WATCH_AT: ${{ needs.upstream-check.outputs.at }}
           UPSTREAM_FILES_AT: ${{ needs.upstream-files.outputs.at }}
           # The Dependabot job's result and answer: the keys whose latest scheduled run failed,
-          # as `ecosystem:directory=run_id`, the keys whose latest passed, and when it answered.
-          # Checked again by the reporter before anything is planned.
+          # as `ecosystem:directory=run_id`, or `=none` for a configured key with no completed
+          # one, the keys whose latest passed, and when it answered. Checked again by the reporter
+          # before anything is planned.
           DEPENDABOT_RUNS: ${{ needs.dependabot-runs.result }}
           DEPENDABOT_FAILED: ${{ needs.dependabot-runs.outputs.failed }}
           DEPENDABOT_PASSED: ${{ needs.dependabot-runs.outputs.passed }}
@@ -373,7 +377,7 @@ jobs:
           --run-url "$RUN_URL" --upstream-watch "$UPSTREAM_WATCH"
           --head-job "$HEAD_JOB" --wheel-job "$WHEEL_JOB"
           --expected-versions "$EXPECTED_VERSIONS" --run-attempt "$GITHUB_RUN_ATTEMPT"
-          --expect-wheel-version "$EXPECTED_WHEEL_VERSION"
+          --expect-wheel-version="$EXPECTED_WHEEL_VERSION"
           --upstream-files "$UPSTREAM_FILES" --upstream-files-changed "$UPSTREAM_FILES_CHANGED"
           --upstream-watch-at "$UPSTREAM_WATCH_AT" --upstream-files-at "$UPSTREAM_FILES_AT"
           --dependabot-runs "$DEPENDABOT_RUNS" --dependabot-failed "$DEPENDABOT_FAILED"

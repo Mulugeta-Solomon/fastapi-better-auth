@@ -1,8 +1,9 @@
 """Every log line this library emits, driven, and the record it produced read for a credential.
 
-One scenario per `COVERED_BY` entry: the contained-verifier traceback, the two JWKS warnings, the
+One scenario per `COVERED_BY` entry: the contained-verifier traceback, the three JWKS warnings, the
 five store-side lines, the cookie verifier's session-data and statement-bound warnings, the 429
-latch, the advisory bearer probe and the probe's transient-status line. Each asserts that its own template fired - so the manifest is a record of what ran,
+latch, the advisory bearer probe, the probe's transient-status line and the two lines about a
+get-session that cannot be used. Each asserts that its own template fired - so the manifest is a record of what ran,
 not a declaration - and then that nothing a client chose, and no credential, reached the line.
 `test_the_manifest_names_tests_that_exist` pins that every name in the manifest resolves to a
 test in this file, which is where a new site's scenario must be written.
@@ -51,6 +52,7 @@ from fastapi_better_auth._internal.reasons import REDACTED, fingerprint
 from fastapi_better_auth._internal.remote_backoff import BackoffLatch
 from fastapi_better_auth._internal.stores.outage import MAX_REPORTED_KINDS
 from fastapi_better_auth._internal.unavailable import UnavailablePolicy
+from tests import remote_fixtures, remote_outage
 from tests.cookies import COOKIE, FakeStore, http, run, sign, verifier
 from tests.fakes import connection, resolver_of
 from tests.log_hygiene import (
@@ -278,6 +280,27 @@ async def test_a_jwks_refresh_failure_logs_no_attacker_chosen_kid(
     assert HOSTILE_KID not in rendered(records)
     assert "forged log line" not in rendered(records)
     assert REDACTED in caught.value.reason
+
+
+@pytest.mark.anyio
+async def test_a_key_set_that_was_never_fetched_logs_no_token_and_no_kid(
+    records: list[logging.LogRecord],
+) -> None:
+    """The same client with no set on hand: the address, the class of the transport's error, and
+    neither that error's text nor the `kid` of the token that asked."""
+    transport = ScriptedTransport(RuntimeError(f"refused for {STORE_TOKEN}"))
+    client = JwksClient(base_url=ORIGIN, transport=transport, algorithms=("EdDSA",))
+
+    with pytest.raises(AuthServiceUnavailable):
+        await client.key_for(HOSTILE_KID)
+
+    site = manifest_site("jwks fetch failed")
+    assert_template_fired(records, site)
+    assert_no_leak(records, STORE_TOKEN)
+    assert "forged log line" not in rendered(records)
+    (line,) = [record for record in records if record.msg == site.template]
+    assert line.args == (client.uri, "RuntimeError")
+    assert line.exc_info is None
 
 
 @pytest.mark.anyio
@@ -600,6 +623,78 @@ def test_a_transient_probe_status_warning_carries_no_body_or_credential(
     assert_template_fired(records, manifest_site("get-session readiness probe answered"))
     assert "503" in rendered(records)
     assert_no_leak(records, STORE_TOKEN)
+
+
+def said_once(records: list[logging.LogRecord]) -> str:
+    """The cause on the one line about get-session, once that line is shown to hold nothing."""
+    site = manifest_site("get-session at %s could not be used: %s.")
+    assert_template_fired(records, site)
+    assert_no_leak(records, *remote_outage.NEEDLES)
+    (line,) = [record for record in records if record.msg == site.template]
+    assert line.exc_info is None
+    assert isinstance(line.args, tuple)
+    uri, cause, seconds = line.args
+    assert (uri, seconds) == (remote_fixtures.URI, 60.0)
+    return str(cause)
+
+
+@pytest.mark.anyio
+async def test_an_unusable_answer_warning_carries_no_credential(
+    records: list[logging.LogRecord],
+) -> None:
+    """An answer that is no session: its status, and nothing of the body and the `set-cookie`,
+    which both name the token here."""
+    answer = json_reply(
+        remote_fixtures.document(), status=500, headers=remote_fixtures.SET_COOKIE_HEADER
+    )
+
+    await remote_outage.Deployment(remote_outage.Upstream(answer)).refused()
+
+    assert said_once(records) == "it answered 500"
+
+
+@pytest.mark.anyio
+async def test_an_unanswered_call_warning_carries_no_credential(
+    records: list[logging.LogRecord],
+) -> None:
+    """A transport's own error, with the cookie it was sent in its text: its class only."""
+    error = LeakyStoreError(f"cookie: {remote_fixtures.COOKIE_VALUE}")
+
+    await remote_outage.Deployment(remote_outage.Upstream(error)).refused()
+
+    assert said_once(records) == "the fetch failed (LeakyStoreError)"
+
+
+@pytest.mark.anyio
+async def test_an_unanswered_probe_warning_carries_no_credential(
+    records: list[logging.LogRecord],
+) -> None:
+    error = LeakyStoreError(f"cookie: {remote_fixtures.COOKIE_VALUE}")
+
+    await remote_outage.Deployment(remote_outage.Upstream(probe=error)).refused()
+
+    assert said_once(records) == "the readiness probe could not reach it (LeakyStoreError)"
+
+
+@pytest.mark.anyio
+async def test_the_further_causes_notice_carries_no_credential(
+    records: list[logging.LogRecord],
+) -> None:
+    """The cap's notice: the address and two constant numbers."""
+    upstream = remote_outage.Upstream()
+    deployment = remote_outage.Deployment(upstream)
+
+    for number in range(MAX_REPORTED_KINDS + 2):
+        upstream.answer = type(f"Fault{number}", (LeakyStoreError,), {})(
+            f"cookie: {remote_fixtures.COOKIE_VALUE}"
+        )
+        await deployment.refused()
+
+    site = manifest_site("get-session at %s could not be used in more than")
+    assert_template_fired(records, site)
+    assert_no_leak(records, *remote_outage.NEEDLES)
+    (notice,) = [record for record in records if record.msg == site.template]
+    assert notice.args == (remote_fixtures.URI, MAX_REPORTED_KINDS, 60.0)
 
 
 class _OverloadedTransport:

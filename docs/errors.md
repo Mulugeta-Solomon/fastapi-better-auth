@@ -69,7 +69,8 @@ missing or ambiguous credential — and that is deliberate rather than an omissi
 about a failed authentication, and where, is the deployment's decision. If you want them, register
 a FastAPI exception handler for `SessionError` and log `exc.reason` explicitly; note that
 `logging.exception()` renders `str(exc)`, which does not carry it. A `reason` holds identifiers and
-fingerprints — a key id, a truncated hash — never a raw credential. What the library does log is
+fingerprints — a key id, a truncated hash — never a raw credential. An auth server, a key set or a
+session store that cannot be used is not an ordinary refusal, and is logged. What the library logs is
 listed on [Logging](logging.md).
 
 ## Answering 503 while the auth service is down

@@ -7,9 +7,13 @@ a store did not translate (R47a). Not once per request:
 an outage fails every request, and a line per request would bury the log in exactly the event it
 reports. The latch holds one entry per distinct failure kind and is emptied by the next lookup
 that completes, so a second kind is still news and a recovered outage that comes back is announced
-again. There is no clock in it on purpose: an outage that never ends is still one line. The kinds
+again. No time passing re-arms it: an outage that never ends is still one line. The kinds
 one latch will report are capped too (`MAX_REPORTED_KINDS`), because a store can make every
 failure a new kind, and "never floods" has to hold for any store.
+
+`RemoteVerifier` uses the same latch for its calls to the auth server (`remote_outage.py`), with
+one rule more, `repeat_after`: there a client can choose a cookie the auth server chokes on, and
+send it between calls that complete, so a completed call alone would let a line out per request.
 
 A kind is the driver error's class name and its SQLSTATE - never its text. SQLAlchemy's
 `DBAPIError.__str__` embeds the bound parameters, which for a session lookup is the raw token
@@ -24,15 +28,14 @@ from __future__ import annotations
 import enum
 import re
 import threading
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 
+from ..reasons import class_name
 from .diagnostics import lookup_failed, lookup_kinds_suppressed
 
 MAX_REPORTED_KINDS = 8
 """The most distinct failure kinds one latch reports between two completed lookups."""
-
-UNNAMED = "UnnamedError"
-"""The class name a line carries when an exception's class name cannot be read as text."""
 
 SQLSTATE = re.compile(r"[0-9A-Z]{5}")
 SQLSTATE_ATTRIBUTES = ("sqlstate", "pgcode")
@@ -83,15 +86,7 @@ def failure_kind(error: BaseException) -> FailureKind:
     """
     driver = _attribute(error, "orig")
     source = error if driver is None else driver
-    return FailureKind(driver_error=_class_name(source), sqlstate=_sqlstate(source))
-
-
-def _class_name(value: object) -> str:
-    try:
-        name: object = getattr(type(value), "__name__", None)
-    except Exception:  # noqa: BLE001 - a metaclass can make the name itself raise
-        return UNNAMED
-    return str.__str__(name) if isinstance(name, str) else UNNAMED
+    return FailureKind(driver_error=class_name(type(source)), sqlstate=_sqlstate(source))
 
 
 def _sqlstate(driver: object) -> str | None:
@@ -110,35 +105,57 @@ def _attribute(value: object, name: str) -> object:
         return None
 
 
+_FURTHER_KINDS = object()
+"""The overflow notice's own entry in the latch, so that it follows the rules of a kind."""
+
+
 class OutageLatch:
     """The failure kinds one store (or one verifier lookup) has reported since its last success.
 
     Locked because `SyncStoreAdapter` reports from worker threads while its lookups complete on
     the event loop.
+
+    Args:
+        repeat_after: Seconds from a kind's line before that kind can be news again, however many
+            lookups completed meanwhile. A kind that is still waiting keeps its place under the
+            cap, so new kinds are held to the same rate. 0 leaves the decision to `rearm` alone.
+        clock: Monotonic seconds, read by `admit` only and never by `rearm`: a lookup that
+            completed cannot fail here. `None` is for a latch without `repeat_after`.
     """
 
-    __slots__ = ("_lock", "_overflowed", "_reported")
+    __slots__ = ("_clock", "_lock", "_repeat_after", "_standing", "_waiting")
 
-    def __init__(self) -> None:
-        self._reported: set[FailureKind] = set()
-        self._overflowed = False
+    def __init__(
+        self, *, repeat_after: float = 0.0, clock: Callable[[], float] | None = None
+    ) -> None:
+        self._repeat_after = repeat_after
+        self._clock = clock
+        self._standing: dict[Hashable, float] = {}  # said, and nothing has completed since
+        self._waiting: dict[Hashable, float] = {}  # said, and a lookup has completed since
         self._lock = threading.Lock()
 
-    def admit(self, kind: FailureKind) -> Admission:
+    def admit(self, kind: Hashable) -> Admission:
         """Whether `kind` is news: new and within the cap, the first kind past it, or neither."""
+        now = 0.0 if self._clock is None else self._clock()
         with self._lock:
-            if self._overflowed or kind in self._reported:
+            self._waiting = {
+                said: at for said, at in self._waiting.items() if now - at < self._repeat_after
+            }
+            said = self._standing.keys() | self._waiting.keys()
+            if kind in said:
                 return Admission.SILENT
-            if len(self._reported) >= MAX_REPORTED_KINDS:
-                self._overflowed = True
-                return Admission.OVERFLOW
-            self._reported.add(kind)
-            return Admission.REPORT
+            if len(said - {_FURTHER_KINDS}) < MAX_REPORTED_KINDS:
+                self._standing[kind] = now
+                return Admission.REPORT
+            if _FURTHER_KINDS in said:
+                return Admission.SILENT
+            self._standing[_FURTHER_KINDS] = now
+            return Admission.OVERFLOW
 
     def rearm(self) -> None:
-        """A lookup completed: every kind is news again the next time it happens."""
-        if not self._reported:
+        """A lookup completed: every kind is news again, once its `repeat_after` has passed."""
+        if not self._standing:
             return
         with self._lock:
-            self._reported.clear()
-            self._overflowed = False
+            self._waiting = {**self._waiting, **self._standing}
+            self._standing = {}

@@ -256,7 +256,9 @@ class JwtVerifier:
                 request that carried more than one `Authorization` header.
             SessionExpired: When `exp` has elapsed beyond `leeway`.
             AuthServiceUnavailable: When the key set could not be fetched or trusted. Still a
-                refusal: a session this library cannot verify is one it must not honour.
+                refusal: a session this library cannot verify is one it must not honour. Each
+                fetch that fails is logged at `WARNING`, and a new fetch starts at most every ten
+                seconds.
         """
         starved: MemoryError | None = None
         token = ""

@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Protocol, runtime_checkable
 
+from .reasons import class_name, safe_label
+
 
 class UntrustedResponse(Exception):
     """Base for a response a transport refuses to deliver because it cannot vouch for it.
@@ -125,12 +127,18 @@ class TransportFailure(Exception):
     Args:
         reason: Keyword-only, required. The failing exception's type name and the URL; never a
             header, a body, or anything else off the request.
+        client_error: The class of the client library's error, which `failure_name` reads. The
+            class and not its name, because a custom transport can raise this type with any text.
+            Only the shipped adapters give it. A pickle leaves it out: the class may not be
+            importable where the pickle is read.
     """
 
     reason: str
+    client_error: type[BaseException] | None
 
-    def __init__(self, *, reason: str) -> None:
+    def __init__(self, *, reason: str, client_error: type[BaseException] | None = None) -> None:
         self.reason = reason
+        self.client_error = client_error
         super().__init__(reason)
 
     def __repr__(self) -> str:
@@ -139,6 +147,21 @@ class TransportFailure(Exception):
     def __reduce__(self) -> tuple[Callable[[str], TransportFailure], tuple[str]]:
         """Keyword-only `__init__` and the default `__reduce__` do not survive a pickle."""
         return (_rebuild_transport_failure, (self.reason,))
+
+
+def failure_name(error: BaseException) -> str:
+    """The class name a refusal's `reason` and a log line give a fetch that failed with `error`.
+
+    For a `TransportFailure` of a shipped adapter that is the client library's own error, such as
+    `ConnectError`. For anything else it is the class of `error`. No text of `error` is read: a
+    custom transport's can quote the request, and its `[ConnectError]` could be a cookie. A class
+    can be made with any name, so one that is no plain label reads `<redacted>`.
+    """
+    if type(error) is TransportFailure:
+        recorded: object = vars(error).get("client_error")
+        if isinstance(recorded, type) and issubclass(recorded, BaseException):
+            return safe_label(class_name(recorded))
+    return safe_label(class_name(type(error)))
 
 
 @dataclass(frozen=True, slots=True)
