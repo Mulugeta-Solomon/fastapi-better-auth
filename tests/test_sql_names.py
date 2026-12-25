@@ -159,9 +159,10 @@ def test_a_migrated_database_gets_the_statements_it_always_did() -> None:
     assert compiled(plan.session_statement, "sqlite") == (
         'SELECT auth.session.id AS s_id, auth.session.token AS s_token, auth.session."expiresAt"'
         ' AS "s_expiresAt", auth.session."userId" AS "s_userId", auth.session."createdAt"'
-        ' AS "s_createdAt", auth.session.created_at AS s_created_at, auth.user.id AS u_id, auth.user."banExpires" AS "u_banExpires",'
-        ' auth.user."tenantId" AS "u_tenantId" FROM auth.session JOIN auth.user'
-        ' ON auth.session."userId" = auth.user.id WHERE auth.session.token = ? LIMIT ? OFFSET ?'
+        ' AS "s_createdAt", auth.session.created_at AS s_created_at, auth.user.id AS u_id,'
+        ' auth.user."banExpires" AS "u_banExpires", auth.user."tenantId" AS "u_tenantId"'
+        ' FROM auth.session JOIN auth.user ON auth.session."userId" = auth.user.id'
+        " WHERE auth.session.token = ? LIMIT ? OFFSET ?"
     )
     assert compiled(plan.user_statement, "sqlite") == (
         'SELECT auth.user.id AS u_id, auth.user."banExpires" AS "u_banExpires",'
