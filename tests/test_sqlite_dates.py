@@ -23,6 +23,7 @@ import pytest
 from sqlalchemy import DateTime, Select, make_url
 
 from fastapi_better_auth import BetterAuth, SqlAlchemySessionStore, SyncStoreAdapter
+from fastapi_better_auth._internal.reasons import fingerprint
 from fastapi_better_auth._internal.stores.sqlalchemy_core import (
     MOMENTS,
     SESSION_COLUMNS,
@@ -350,6 +351,59 @@ async def test_a_user_with_a_value_that_is_no_date_is_refused(
     assert await status(store, unavailable=503) == 401
 
     assert said(records) == [line, *[line, NO_USER] * 3]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("value", ["tomorrow", 32_503_636_800], ids=["text", "a number"])
+async def test_the_line_about_a_date_says_which_token_or_id_it_was(
+    build: StoreFixture, value: object, records: list[logging.LogRecord]
+) -> None:
+    """By its fingerprint, so that lines about one session can be told from another's."""
+    session, _ = build(**written(session={"expiresAt": value}))
+    user, _ = build(**written(user={"banExpires": value}))
+
+    await session.fetch_session_by_token(TOKEN)
+    await user.fetch_user_by_id(USER_ID)
+    await user.fetch_session_by_token(TOKEN)
+
+    ours = [record.getMessage() for record in records if record.name == LIBRARY_LOGGER]
+    ends = [line.rsplit(" ", 1)[1] for line in ours]
+    token, user_id = f"[{fingerprint(TOKEN)}]", f"[{fingerprint(USER_ID)}]"
+    assert ends == [token, user_id, token, token]
+
+
+DOCS = pathlib.Path(__file__).parent.parent / "docs"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("value", "words", "pages"),
+    [
+        (
+            32_503_636_800,
+            "is a number, but not whole milliseconds since 1970",
+            ("stores.md", "troubleshooting.md"),
+        ),
+        ("tomorrow", "is not a date", ("troubleshooting.md",)),
+    ],
+    ids=["a number", "text"],
+)
+async def test_the_pages_quote_the_line_as_it_is_written(
+    build: StoreFixture,
+    value: object,
+    words: str,
+    pages: tuple[str, ...],
+    records: list[logging.LogRecord],
+) -> None:
+    store, _ = build(**written(session={"expiresAt": value}))
+
+    assert await status(store) == 401
+
+    assert said(records) == [
+        f"stored session is unusable (its expiresAt {words}); answering a miss"
+    ]
+    for page in pages:
+        assert f'"{words}"' in " ".join((DOCS / page).read_text(encoding="utf-8").split())
 
 
 @pytest.mark.anyio
