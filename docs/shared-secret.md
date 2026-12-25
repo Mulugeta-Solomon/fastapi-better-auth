@@ -25,6 +25,12 @@ pickling is refused. `get_secret_value()` is the one way to read the value.
 cookie signed with any of them is accepted. Every entry is compared in constant time, with no early
 return.
 
+**Keep the old secret in the list only while the two deployments change over, then remove it.**
+Better Auth accepts session cookies signed with the first of its `secrets` only. A cookie it already
+refuses is still accepted here for as long as the old secret is in the list, until that session
+ends. **After a leak, do not list the old secret at all:** whoever has it can sign a cookie for any
+session token they know.
+
 ## Is it the same secret? Fingerprint both sides at boot
 
 A secret with the right *shape* and the wrong *value* is accepted at construction and then fails one

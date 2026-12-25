@@ -179,7 +179,7 @@ and `client` is given.
 |---|---|---|
 | `url` | `None` | A Redis URL. The store builds a client from it and closes that client in `aclose()`. |
 | `client` | `None` | Your own `redis.asyncio.Redis`. The store never changes it and never closes it. |
-| `key_prefix` | `""` | Put in front of every key the store reads. Better Auth itself uses none. |
+| `key_prefix` | `""` | Put in front of every key the store reads. It must be the prefix Better Auth's `secondaryStorage` writes with: the official `@better-auth/redis-storage` uses `better-auth:` unless its `keyPrefix` says otherwise, and a storage you wrote yourself has the one you gave it. |
 | `max_bytes` | `65536` | The largest stored value the store parses. A larger one is a miss, with a `WARNING`. |
 | `socket_timeout` | `2.0` | Seconds a client built from `url` waits on one socket operation. |
 | `socket_connect_timeout` | `3.0` | Seconds a client built from `url` waits to connect. |
