@@ -16,7 +16,8 @@ not there and the admin plugin's fields are surfaced only where they exist.
 Identifiers are camelCase and one table is called `user`, which is a reserved word in Postgres.
 SQLAlchemy quotes both for us because it quotes anything that is not a plain lowercase
 non-reserved name - the statements are asserted against, so the day that changes is a red test
-and not a syntax error in production.
+and not a syntax error in production. Where a schema has the snake-case names Better Auth's Drizzle
+generator gives, only the column's name in the statement changes: `sql_names` decides that.
 
 The one *type* read from the live database is that of the id columns (`session.id`,
 `session.userId`, `session.impersonatedBy`, `user.id`), from the same reflection call: a
@@ -64,6 +65,7 @@ from ..reasons import fingerprint
 from .diagnostics import created_ahead, drifted, unusable
 from .records import StoredSession, StoredUser
 from .sql_ids import INT64_RANGE, IdKind, IntegerRange, bind_id, read_id
+from .sql_names import TableNames, both_spellings, names_in
 from .sql_widths import integer_range
 from .sqlalchemy_bound import (
     bounded_engine,
@@ -145,7 +147,10 @@ MISSING_TABLE = (
 MISSING_REQUIRED = (
     "table {table} is missing {columns}, which this store reads on every lookup. A session"
     " cannot be found without them, so every request would fail at the database instead of"
-    " here. Run the Better Auth migration, or point the store at the table that has them."
+    " here. Point the store at the table Better Auth writes, or bring that table up to date with"
+    " the schema your Better Auth server uses: its own migration's, Drizzle's or Prisma's. A name"
+    " changed with Better Auth's `fields` option is not looked for: see \"Which schemas the SQL"
+    ' stores read" in docs/stores.md.'
 )
 UNKNOWN_COLUMN = (
     "table {table} has no column {columns}, which the allow-list passed for it names. Every name"
@@ -299,11 +304,15 @@ def kind_of(column_type: TypeEngine[Any] | None) -> IdKind:
 
 
 def _id_columns(
-    types: Mapping[str, TypeEngine[Any]], names: tuple[str, ...], dialect: str | None
+    types: Mapping[str, TypeEngine[Any]],
+    ids: tuple[str, ...],
+    names: TableNames,
+    dialect: str | None,
 ) -> dict[str, IdColumn]:
+    """Each id column's kind, by Better Auth's name. `types` has the table's own names."""
     found: dict[str, IdColumn] = {}
-    for name in names:
-        reflected_type = types.get(name)
+    for name in ids:
+        reflected_type = types.get(names.in_table(name))
         kind = kind_of(reflected_type)
         if kind is IdKind.TEXT:
             found[name] = TEXT_ID
@@ -340,7 +349,12 @@ STORED_MOMENT = DateTime(timezone=True).with_variant(_SqliteMoment(), "sqlite")
 """A date column. A dialect other than SQLite never sees the variant, and reads as it always did."""
 
 
-def _column(name: str, id_column: IdColumn = TEXT_ID) -> Column[Any]:
+def _column(name: str, stored: str, id_column: IdColumn = TEXT_ID) -> Column[Any]:
+    """The column the table calls `stored`, reached as `name` everywhere else (`Table.c[name]`)."""
+    return Column(stored, type_=_type_of(name, id_column), key=name)
+
+
+def _type_of(name: str, id_column: IdColumn) -> TypeEngine[Any] | None:
     """Typed where this library knows the type, and deliberately untyped where it does not.
 
     An unrecognized name is an `additionalFields` entry, or a column somebody's own migration
@@ -354,14 +368,14 @@ def _column(name: str, id_column: IdColumn = TEXT_ID) -> Column[Any]:
     has, where `read_id` answers a miss.
     """
     if id_column.kind is not IdKind.TEXT:
-        return Column(name)
+        return None
     if name in MOMENTS:
-        return Column(name, STORED_MOMENT)
+        return STORED_MOMENT
     if name in TYPED_BOOL:
-        return Column(name, Boolean)
+        return Boolean()
     if name in KNOWN and name not in RAW_FLAGS:
-        return Column(name, Text)
-    return Column(name)
+        return Text()
+    return None
 
 
 def plan_for(
@@ -393,33 +407,48 @@ def plan_for(
 
     An allow-list narrows exactly that tail and nothing else; `_extras` carries that rule.
 
+    `present` and `types` have the tables' own names. `sql_names` finds Better Auth's columns among
+    them, for each table on its own, and refuses a table with two columns for one a verdict rests
+    on. The plan then knows them by Better Auth's names alone.
+
     `types` is what reflection said about each column's type, read for the id columns alone;
     without it (or for a column it does not name) an id is text, the default Better Auth id.
     `dialect` (the reflecting dialect's name) fixes how wide an integer id column is; without it
     the width is the signed 64-bit bound.
     """
+    session_names = _names(session_table, present, SESSION_COLUMNS)
     session_columns = _accepted(
         session_table,
-        present,
+        session_names,
         SESSION_REQUIRED,
         SESSION_OPTIONAL,
         SESSION_ADMIN,
         allowed=session_allowed,
     )
+    user_names = _names(user_table, present, USER_COLUMNS)
     user_columns = _accepted(
-        user_table, present, USER_REQUIRED, USER_OPTIONAL, USER_ADMIN, allowed=user_allowed
+        user_table, user_names, USER_REQUIRED, USER_OPTIONAL, USER_ADMIN, allowed=user_allowed
     )
     reflected_types = types or {}
-    session_ids = _id_columns(reflected_types.get(session_table, {}), SESSION_IDS, dialect)
-    user_ids = _id_columns(reflected_types.get(user_table, {}), USER_IDS, dialect)
+    session_types = reflected_types.get(session_table, {})
+    session_ids = _id_columns(session_types, SESSION_IDS, session_names, dialect)
+    user_ids = _id_columns(reflected_types.get(user_table, {}), USER_IDS, user_names, dialect)
     metadata = MetaData(schema=schema)
     session = Table(
         session_table,
         metadata,
-        *(_column(name, session_ids.get(name, TEXT_ID)) for name in session_columns),
+        *(
+            _column(name, session_names.in_table(name), session_ids.get(name, TEXT_ID))
+            for name in session_columns
+        ),
     )
     user = Table(
-        user_table, metadata, *(_column(name, user_ids.get(name, TEXT_ID)) for name in user_columns)
+        user_table,
+        metadata,
+        *(
+            _column(name, user_names.in_table(name), user_ids.get(name, TEXT_ID))
+            for name in user_columns
+        ),
     )
     return Plan(
         session_columns=session_columns,
@@ -431,23 +460,28 @@ def plan_for(
     )
 
 
+def _names(table: str, present: Columns, fields: tuple[str, ...]) -> TableNames:
+    columns = present.get(table)
+    if columns is None:
+        raise ConfigurationError(MISSING_TABLE.format(table=table))
+    return names_in(table, columns, fields)
+
+
 def _accepted(
     table: str,
-    present: Columns,
+    names: TableNames,
     required: tuple[str, ...],
     optional: tuple[str, ...],
     admin: tuple[str, ...],
     *,
     allowed: tuple[str, ...] | None = None,
 ) -> tuple[str, ...]:
-    columns = present.get(table)
-    if columns is None:
-        raise ConfigurationError(MISSING_TABLE.format(table=table))
-    absent = tuple(name for name in required if name not in columns)
+    columns = names.columns
+    absent = tuple(both_spellings(name) for name in required if name not in columns)
     if absent:
         raise ConfigurationError(MISSING_REQUIRED.format(table=table, columns=", ".join(absent)))
     if allowed is not None:
-        unknown = tuple(name for name in allowed if name not in columns)
+        unknown = tuple(name for name in allowed if names.known_as(name) not in columns)
         if unknown:
             raise ConfigurationError(UNKNOWN_COLUMN.format(table=table, columns=", ".join(unknown)))
     drift = tuple(name for name in optional if name not in columns)
