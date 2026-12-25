@@ -155,6 +155,21 @@ async def test_a_small_z_is_read_as_the_same_instant(build: StoreFixture, column
         assert found.payload[column] == CREATED
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("suffix", ["Z", "z"])
+async def test_a_stray_digit_before_the_suffix_is_passed_over_on_every_python(
+    build: StoreFixture, suffix: str
+) -> None:
+    """Better Auth writes no such text. The row holds Python 3.10 to what a newer one reads, so that
+    a session does not count on one version and fail on another."""
+    store, _ = build(**written(session={"expiresAt": f"2999-12-31T10:04:175{suffix}"}))
+
+    found = await store.fetch_session_by_token(TOKEN)
+
+    assert found is not None
+    assert found.expires_at == EXPIRES.replace(microsecond=0)
+
+
 # ---------------------------------------------------------------- what the dates decide
 
 
@@ -168,10 +183,14 @@ async def test_a_session_counts_until_it_expires(
     answer: int,
     records: list[logging.LogRecord],
 ) -> None:
-    """The real clock. An expired session is refused because it was read, not because it was not."""
-    expires = iso(datetime.now(timezone.utc) + left)
-    store, _ = build(**written(column_type, session={"expiresAt": expires}))
+    """The real clock. An expired session is refused because it was read, not because it was not:
+    a session the store did not find is a 401 as well."""
+    expires = (datetime.now(timezone.utc) + left).replace(microsecond=0)
+    store, _ = build(**written(column_type, session={"expiresAt": iso(expires)}))
 
+    found = await store.fetch_session_by_token(TOKEN)
+    assert found is not None
+    assert found.expires_at == expires
     assert await status(store) == answer
 
     assert outages(records) == []
@@ -187,9 +206,14 @@ async def test_a_ban_counts_until_it_ends(
     answer: int,
     records: list[logging.LogRecord],
 ) -> None:
-    ends = iso(datetime.now(timezone.utc) + left)
-    store, _ = build(**written(column_type, user={"banned": True, "banExpires": ends}))
+    """As above: the ban has to be read, because a user the store did not find is a 401 as well."""
+    ends = (datetime.now(timezone.utc) + left).replace(microsecond=0)
+    store, _ = build(**written(column_type, user={"banned": True, "banExpires": iso(ends)}))
 
+    found = await store.fetch_session_by_token(TOKEN)
+    assert found is not None
+    assert found.user is not None
+    assert (found.user.banned, found.user.ban_expires) == (True, ends)
     assert await status(store) == answer
 
     assert outages(records) == []
