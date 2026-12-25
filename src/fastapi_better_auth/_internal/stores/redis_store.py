@@ -241,13 +241,18 @@ class RedisSessionStore:
     puts in `secondaryStorage` is what a record carries.
 
     **A value it cannot read is a miss, with a warning naming a fingerprint of the key.** Not
-    JSON, not an object, no session, no user, no usable `expiresAt`, or a stored session naming a
-    *different* token than the key it was found under: all of them answer `None`. The last is
-    compared in constant time and is the one that matters - honouring it would authenticate
-    whoever wrote that key. A failure of Redis itself - on either read - propagates untranslated,
-    because a store cannot know what an unreachable cache means to the request that needed it;
-    the frames it unwinds through here hold neither the token, the key nor the stored document by
-    then. The client's own frames are its own: redis-py's hold the key it was asked for.
+    JSON, not an object, no session, no user, no usable `expiresAt`, a stored session naming a
+    *different* token than the key it was found under, or a session and a user naming two
+    different users: all of them answer `None`. The token is compared in constant time and is the
+    one that matters most - honouring another would authenticate whoever wrote that key. A
+    failure of Redis itself - on either read - propagates untranslated, because a store cannot
+    know what an unreachable cache means to the request that needed it; the frames it unwinds
+    through here hold neither the token, the key nor the stored document by then. The client's
+    own frames are its own: redis-py's hold the key it was asked for.
+
+    **One session is one user.** The revocation time is read by `session.userId` and the user
+    handed on is the embedded one, so a document where `session.userId` and `user.id` differ is
+    refused. Better Auth writes one id into both; an application's own code can make them differ.
 
     The token is compared as UTF-8 bytes. A `str` carrying an unpaired surrogate cannot be
     encoded and raises rather than returning a miss - but it is unreachable through the real entry
@@ -424,9 +429,11 @@ class RedisSessionStore:
             key = ""
 
     def _record(self, document: Mapping[str, Any], token: str, key: str) -> StoredSession | None:
-        # The `{session, user}` promotion is the shared seam (session_document); the one check
-        # that stays here is the store's own: does the value name the key it was found under.
-        # Honouring a mismatch would authenticate whoever wrote that key.
+        # The `{session, user}` promotion is the shared seam (session_document); the two checks
+        # that stay here are the store's own. Does the value name the key it was found under:
+        # honouring a mismatch would authenticate whoever wrote that key. Do its session and its
+        # user name one user: the watermark is read by the first and the second is handed on.
+        # Neither belongs in the parser, which remote mode shares.
         try:
             record = parse_session_document(document, key)
             if record is None:
@@ -435,6 +442,11 @@ class RedisSessionStore:
                 unusable(
                     SESSION_KEY, "it names a different session than the key it was found under", key
                 )
+                return None
+            if record.user is None or not hmac.compare_digest(
+                record.user_id.encode("utf-8"), record.user.id.encode("utf-8")
+            ):
+                unusable(SESSION_KEY, "its session and its user carry two different user ids", key)
                 return None
             return record
         finally:

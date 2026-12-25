@@ -66,6 +66,14 @@ def as_text(value: Any) -> str | None:
     return value
 
 
+def as_integer_text(value: Any) -> str | None:
+    """The decimal text of an integer id, or `None` when the value is not an integer."""
+    # `bool` is an `int` subclass; a `True` where an id belongs is not the id 1.
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return str(value)
+
+
 def as_flag(value: Any) -> bool | None:
     """A real boolean, or `None`. Anything else is a value this library will not guess at.
 

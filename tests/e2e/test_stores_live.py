@@ -38,6 +38,7 @@ from .conftest import (
     sign_out,
     sign_up,
 )
+from .redis_sessions import ONE_USER, one_user
 from .response_note import response_note
 
 try:
@@ -234,6 +235,17 @@ class TestRedisTopology:
         about that shape is asserted here against the value better-auth actually wrote."""
         cookie = sign_in(redis_harness, SEED_EMAIL, SEED_PASSWORD)
         token = raw_token(cookie)
+        import redis.asyncio as aioredis
+
+        raw = aioredis.from_url(REDIS_URL)
+        try:
+            document = await raw.get(token)
+        finally:
+            await raw.aclose()
+        # Ahead of the store's read, so that a changed upstream is named and not met as a miss.
+        assert isinstance(document, bytes), "the session is not in secondary storage"
+        same_user = one_user(document)
+        assert same_user, ONE_USER
 
         record = await redis_store.fetch_session_by_token(token)
 

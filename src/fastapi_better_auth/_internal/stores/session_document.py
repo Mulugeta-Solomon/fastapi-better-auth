@@ -13,6 +13,9 @@ key-addressed store has a key to compare. `RemoteVerifier` compares the stored t
 cookie it forwarded instead, in its own frame. Both comparisons stay out of this module so the
 one thing a document parser must never do - decide a credential matches - is never its job.
 
+Nor does the check that `session.userId` and `user.id` name one user. It is the Redis store's:
+remote mode reads this shape too, and there an application may reshape either id on purpose.
+
 Every refusal answers `None` and warns through `unusable()`, naming the subject by fingerprint
 and never by value (D-018). The subject is whatever the caller is keyed by - a Redis key, a
 forwarded token's fingerprint - so an operator can correlate the miss.
@@ -25,7 +28,7 @@ from typing import Any, cast
 
 from .diagnostics import unusable
 from .records import StoredSession, StoredUser
-from .upstream import as_flag, as_moment, as_text
+from .upstream import as_flag, as_integer_text, as_moment, as_text
 
 SESSION_KEY = "session"
 USER_KEY = "user"
@@ -75,7 +78,9 @@ def parse_session_document(document: Mapping[str, Any], subject: str) -> StoredS
                 expires_at=expires_at,
                 payload=payload,
                 user=user,
-                impersonated_by=as_text(payload.get("impersonatedBy")),
+                # Better Auth writes text; an application's own writer may store a number.
+                impersonated_by=as_text(payload.get("impersonatedBy"))
+                or as_integer_text(payload.get("impersonatedBy")),
                 id=as_text(payload.get("id")),
             )
         except BaseException as exc:  # noqa: BLE001 - the same object is raised below

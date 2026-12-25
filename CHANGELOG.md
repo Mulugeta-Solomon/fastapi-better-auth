@@ -10,6 +10,19 @@ notes". The full release notes for each version are on the
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Do not use a SQL store while Better Auth's `preserveSessionInDatabase` is on.** Together with
+  `secondaryStorage` and `storeSessionInDatabase`, that option keeps the database row of a session
+  that was signed out or revoked. Before Better Auth 1.7.0, `SqlAlchemySessionStore` and
+  `SyncStoreAdapter` accept such a session's cookie until its `expiresAt`.
+  [Stores](docs/stores.md) says what to use instead, and what to do about rows that were already kept.
+- **`RedisSessionStore` refuses a stored session whose `session.userId` and `user.id` differ.** Better
+  Auth writes one id into both. Code of your own can make them differ: a hook that gives a session
+  another `userId`, or an id handed to Better Auth in a spelling that only your database takes for
+  the same one, such as an upper-case uuid from the passkey plugin's `resolveUser`. Such a session is
+  now answered as signed out, with a `WARNING`.
+
 ### Added
 
 - **`RemoteVerifier` logs a `WARNING` when it cannot use the auth server.** An auth server that
@@ -34,6 +47,9 @@ notes". The full release notes for each version are on the
   raises at startup. If you search your logs for `[TransportFailure]`, search for the class names
   instead. A timeout reads as before, and so does an error from a `Transport` of your own, unless its
   class name is no plain label (ASCII letters, digits and `_`, at most 64): it reads `[<redacted>]`.
+- **One stored session is one user.** `RedisSessionStore` read the revocation time by
+  `session.userId` and handed on the user in the same document, without comparing the two. It now
+  compares them and answers a miss when they differ. `RemoteVerifier` does not compare them.
 
 ### Fixed
 
@@ -43,6 +59,9 @@ notes". The full release notes for each version are on the
 - **A log filter or handler of yours that raised on that warning made the request fail,** even with a
   valid session cookie, once for each `CookieVerifier`. An ordinary error from the logging is now
   dropped there, and the request goes on.
+- **`Session.impersonated_by` was `None` when the stored `impersonatedBy` was a number.**
+  `RedisSessionStore` and `RemoteVerifier` now read an integer as its decimal text, as the SQL
+  stores do for an integer column. `Session.raw` still holds the number.
 
 ## [0.10.0] - 2026-12-24
 
