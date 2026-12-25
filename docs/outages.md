@@ -44,6 +44,7 @@ import contextlib
 import logging
 from collections.abc import AsyncGenerator
 
+import anyio
 from fastapi import FastAPI
 
 from fastapi_better_auth import BetterAuth, JwtVerifier, Outage
@@ -67,11 +68,13 @@ async def tell_changes(told: dict[str, Outage]) -> None:
     for source, outage in listed.items():
         if source not in told:
             text = f"{source}: refusing, no session since {outage.since:%Y-%m-%d %H:%M} UTC"
-            await asyncio.wait_for(send(text), SEND_WITHIN)
+            with anyio.fail_after(SEND_WITHIN):
+                await send(text)
         told[source] = outage
     for source in told.keys() - listed.keys():
-        text = f"{source}: verifies again. Last refusal {told[source].last:%Y-%m-%d %H:%M} UTC"
-        await asyncio.wait_for(send(text), SEND_WITHIN)
+        text = f"{source}: verifies again. Last refusal seen {told[source].last:%Y-%m-%d %H:%M} UTC"
+        with anyio.fail_after(SEND_WITHIN):
+            await send(text)
         del told[source]
 
 

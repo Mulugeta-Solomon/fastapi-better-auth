@@ -12,18 +12,19 @@ import logging
 from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any
 
+import anyio
 import pytest
 from fastapi import FastAPI
 
 from fastapi_better_auth import AuthServiceUnavailable, Outage
-from tests.deadlines import until
+from tests.deadlines import GUARD, until
 from tests.outage_support import SOURCE, Answering, Asked, unavailable, wind_outage_clocks
 from tests.test_readme import DOCS, Heading, fences_under, run
 from tests.tokens import Clock
 
 RECIPE = Heading(DOCS / "outages.md", "## One alert and one all-clear")
 ALERT = f"{SOURCE}: refusing, no session since 2026-12-25 09:00 UTC"
-ALL_CLEAR = f"{SOURCE}: verifies again. Last refusal 2026-12-25 09:01 UTC"
+ALL_CLEAR = f"{SOURCE}: verifies again. Last refusal seen 2026-12-25 09:01 UTC"
 
 
 class Undelivered(Exception):
@@ -80,7 +81,11 @@ async def never_sending() -> None:
 
 
 def on_asyncio(row: Callable[[], Coroutine[Any, Any, None]]) -> None:
-    asyncio.run(row())
+    async def guarded() -> None:
+        with anyio.fail_after(10 * GUARD):  # so a task that never ends fails a row, and hangs none
+            await row()
+
+    asyncio.run(guarded())
 
 
 # ---------------------------------------------------------------- one look after another
@@ -125,7 +130,7 @@ def test_the_all_clear_names_the_last_refusal_and_not_the_one_the_alert_was_for(
 
 @pytest.mark.parametrize(
     ("failing", "error"),
-    [(refusing_to_send, Undelivered), (never_sending, asyncio.TimeoutError)],
+    [(refusing_to_send, Undelivered), (never_sending, TimeoutError)],
     ids=["raises", "hangs"],
 )
 def test_a_message_that_was_not_sent_is_sent_at_the_next_look(
@@ -206,6 +211,30 @@ def test_the_task_goes_on_after_a_failed_send_and_ends_with_the_application(
 
     assert recipe.sent == [ALERT, ALL_CLEAR]
     assert set(lines(caplog)) == {(logging.ERROR, Undelivered)}
+
+
+def test_the_application_stops_at_the_moment_a_message_was_sent(recipe: Recipe) -> None:
+    """The task is cancelled as `send` returns, before it runs again. On Python 3.10
+    `asyncio.wait_for` loses that cancellation, and the lifespan then waits for ever."""
+    recipe.module["LOOK_EVERY"] = 0
+
+    async def row() -> None:
+        sending = asyncio.Event()
+
+        async def delivered() -> None:
+            sending.set()
+
+        recipe.failing = delivered
+        await recipe.down()
+        before = asyncio.all_tasks()
+        async with recipe.module["lifespan"](FastAPI()):
+            await sending.wait()
+            recipe.module["LOOK_EVERY"] = 3600
+        assert asyncio.all_tasks() == before
+
+    on_asyncio(row)
+
+    assert recipe.sent == [ALERT]
 
 
 @pytest.mark.parametrize("fatal", [asyncio.CancelledError, Fatal])
