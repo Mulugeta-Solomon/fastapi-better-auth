@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Awaitable, Callable, Coroutine
+from types import SimpleNamespace
 from typing import Any
 
 import anyio
@@ -19,13 +20,21 @@ from fastapi import FastAPI
 
 from fastapi_better_auth import AuthServiceUnavailable, Outage
 from tests.deadlines import GUARD, until
-from tests.outage_support import SOURCE, Answering, Asked, unavailable, wind_outage_clocks
+from tests.outage_support import (
+    SOURCE,
+    Answering,
+    Asked,
+    entry,
+    unavailable,
+    wind_outage_clocks,
+)
 from tests.test_readme import DOCS, Heading, fences_under, run
 from tests.tokens import Clock
 
 RECIPE = Heading(DOCS / "outages.md", "## One alert and one all-clear")
 ALERT = f"{SOURCE}: refusing, no session since 2026-12-25 09:00 UTC"
 ALL_CLEAR = f"{SOURCE}: verifies again. Last refusal seen 2026-12-25 09:01 UTC"
+SECOND_ALERT = ALERT.replace("09:00", "09:05")
 
 
 class Undelivered(Exception):
@@ -59,6 +68,11 @@ class Recipe:
     async def down(self) -> None:
         self.verifier.error = unavailable
         await self.asked.down_for(0, 30, 60)
+
+    async def down_again(self) -> None:
+        """Another outage, five minutes after the first one began."""
+        self.verifier.error = unavailable
+        await self.asked.down_for(300, 330, 360)
 
     async def up(self) -> None:
         self.verifier.error = None
@@ -135,7 +149,10 @@ def test_the_all_clear_names_the_last_refusal_and_not_the_one_the_alert_was_for(
     ids=["raises", "hangs"],
 )
 def test_a_message_that_was_not_sent_is_sent_at_the_next_look(
-    recipe: Recipe, failing: Callable[[], Awaitable[None]], error: type[Exception]
+    recipe: Recipe,
+    caplog: pytest.LogCaptureFixture,
+    failing: Callable[[], Awaitable[None]],
+    error: type[Exception],
 ) -> None:
     recipe.module["SEND_WITHIN"] = 0.01
 
@@ -143,8 +160,7 @@ def test_a_message_that_was_not_sent_is_sent_at_the_next_look(
         told: dict[str, Outage] = {}
         await recipe.down()
         recipe.failing = failing
-        with pytest.raises(error):
-            await recipe.look(told)
+        await recipe.look(told)
         assert told == {}
         recipe.failing = None
         await recipe.look(told)
@@ -152,8 +168,7 @@ def test_a_message_that_was_not_sent_is_sent_at_the_next_look(
 
         await recipe.up()
         recipe.failing = failing
-        with pytest.raises(error):
-            await recipe.look(told)
+        await recipe.look(told)
         recipe.failing = None
         await recipe.look(told)
         await recipe.look(told)
@@ -161,20 +176,82 @@ def test_a_message_that_was_not_sent_is_sent_at_the_next_look(
 
     on_asyncio(row)
 
+    assert lines(caplog) == [(logging.ERROR, error)] * 2
+
 
 def test_an_outage_that_ended_before_its_alert_was_sent_is_never_mentioned(recipe: Recipe) -> None:
     async def row() -> None:
         told: dict[str, Outage] = {}
         await recipe.down()
         recipe.failing = refusing_to_send
-        with pytest.raises(Undelivered):
-            await recipe.look(told)
+        await recipe.look(told)
 
         await recipe.up()
         recipe.failing = None
         await recipe.look(told)
 
         assert recipe.sent == []
+
+    on_asyncio(row)
+
+
+def test_an_all_clear_that_was_not_sent_outlives_the_next_outage(recipe: Recipe) -> None:
+    async def row() -> None:
+        told: dict[str, Outage] = {}
+        await recipe.down()
+        await recipe.look(told)
+        await recipe.up()
+        recipe.failing = refusing_to_send
+        await recipe.look(told)
+
+        await recipe.down_again()
+        await recipe.look(told)
+        recipe.failing = None
+        for _ in range(3):
+            await recipe.look(told)
+
+        assert recipe.sent == [ALERT, ALL_CLEAR, SECOND_ALERT]
+
+    on_asyncio(row)
+
+
+def test_two_outages_with_no_look_between_them_are_two(recipe: Recipe) -> None:
+    async def row() -> None:
+        told: dict[str, Outage] = {}
+        await recipe.down()
+        await recipe.look(told)
+        await recipe.up()
+        await recipe.down_again()
+        await recipe.look(told)
+
+        assert recipe.sent == [ALERT, ALL_CLEAR, SECOND_ALERT]
+
+    on_asyncio(row)
+
+
+def test_a_message_that_is_not_taken_holds_up_no_other(recipe: Recipe) -> None:
+    """One verifier's messages are refused for good; the other verifiers' arrive all the same."""
+    listed = [entry(0, 60, 3, source) for source in ("first", "refused", "last")]
+    recipe.module["auth"] = SimpleNamespace(outages=lambda: tuple(listed))
+
+    async def picky(text: str) -> None:
+        if text.startswith("refused:"):
+            raise Undelivered
+        recipe.sent.append(text)
+
+    recipe.module["send"] = picky
+
+    async def row() -> None:
+        told: dict[str, Outage] = {}
+        await recipe.look(told)
+        assert [text.split(":")[0] for text in recipe.sent] == ["first", "last"]
+
+        told["refused"] = listed[1]
+        recipe.sent.clear()
+        listed.clear()
+        await recipe.look(told)
+        assert [text.split(":")[0] for text in recipe.sent] == ["first", "last"]
+        assert list(told) == ["refused"]
 
     on_asyncio(row)
 

@@ -36,8 +36,8 @@ asking changes nothing. **Empty means "no lasting refusals". It does not mean "h
 
 ## One alert and one all-clear
 
-This task looks every 30 seconds. It sends one alert when a verifier is listed, and one all-clear
-when it is no longer listed.
+This task looks every 30 seconds. It sends one alert when it finds a verifier listed, and one
+all-clear when that outage is over. An outage that is listed and over between two looks is not seen.
 
 ```python
 import asyncio
@@ -63,30 +63,40 @@ async def send(text: str) -> None:
     logger.error("%s", text)
 
 
+async def delivered(text: str) -> bool:
+    """Whether `send` took the message. One that it did not take is tried at the next look."""
+    try:
+        with anyio.fail_after(SEND_WITHIN):
+            await send(text)
+    except Exception:
+        logger.exception("an outage message was not sent; it is tried again at the next look")
+        return False
+    return True
+
+
 async def tell_changes(told: dict[str, Outage]) -> None:
     """Send what has changed since the last look. `told` holds what an alert was sent for."""
     listed = {outage.credential_source: outage for outage in auth.outages()}
+    for source, outage in list(told.items()):
+        now = listed.get(source)
+        if now is not None and now.since == outage.since:
+            told[source] = now  # the same outage, still going on
+            continue
+        text = f"{source}: verifies again. Last refusal seen {outage.last:%Y-%m-%d %H:%M} UTC"
+        if await delivered(text):
+            del told[source]
     for source, outage in listed.items():
         if source not in told:
             text = f"{source}: refusing, no session since {outage.since:%Y-%m-%d %H:%M} UTC"
-            with anyio.fail_after(SEND_WITHIN):
-                await send(text)
-        told[source] = outage
-    for source in told.keys() - listed.keys():
-        text = f"{source}: verifies again. Last refusal seen {told[source].last:%Y-%m-%d %H:%M} UTC"
-        with anyio.fail_after(SEND_WITHIN):
-            await send(text)
-        del told[source]
+            if await delivered(text):
+                told[source] = outage
 
 
 async def watch() -> None:
     told: dict[str, Outage] = {}
     while True:
         await asyncio.sleep(LOOK_EVERY)
-        try:
-            await tell_changes(told)
-        except Exception:
-            logger.exception("an outage message was not sent; it is tried again at the next look")
+        await tell_changes(told)
 
 
 def ended(task: asyncio.Task[None]) -> None:
@@ -113,15 +123,20 @@ app = FastAPI(lifespan=lifespan)
 ```
 
 - **A message that cannot be sent is not lost.** `told` changes only after `send` has returned. If
-  `send` raises, or takes longer than `SEND_WITHIN`, the same message is tried at the next look, so
-  one that did arrive can arrive twice. If the outage is over by then and the alert was never sent,
-  nothing is sent at all.
-- **The task does not die unseen.** An error in a look is logged, and the task goes on. If the task
-  ends in some other way, `ended` logs one `CRITICAL` line, and the application goes on serving.
+  `send` raises, or takes longer than `SEND_WITHIN`, that is logged and the same message is tried at
+  the next look, so one that did arrive can arrive twice. Messages about other verifiers do not wait
+  for it. If the outage is over before its alert was taken, nothing more is sent, not even an
+  all-clear.
+- **Every outage has its own pair.** An outage is told from the next one by its `since`. If an
+  all-clear cannot be sent and the verifier fails again, the all-clear is sent first and the new
+  alert after it.
+- **The task does not die unseen.** If it ends before the application stops, `ended` logs one
+  `CRITICAL` line, and the application goes on serving.
 - **The application stops cleanly.** The lifespan cancels the task and waits for it.
 - **`told` is lost with the process.** After a restart during an outage, the alert comes a second
-  time. If the outage ends while the application restarts, no all-clear comes. Keep `told` outside
-  the process if that matters to you.
+  time. If the outage ends while the application restarts, no all-clear comes. Do not hand `told` over
+  to the new process: that one has counted nothing yet, so the task would send an all-clear while the
+  outage goes on.
 
 `await auth.startup()` is what `lifespan=auth.lifespan` would run; see
 [Mode C](mode-c-remote.md#quickstart). Pass this `lifespan` in its place: with the other one the task
