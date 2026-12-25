@@ -451,12 +451,7 @@ def test_an_outage_is_built_by_keyword_and_cannot_be_changed() -> None:
 
 
 class Label(str):
-    """A `str` subclass a verifier could declare its source with: its own code must not run later."""
-
-    __slots__ = ()
-
-    def __str__(self) -> str:
-        raise AssertionError("the label's own code ran")
+    """A `str` subclass a verifier could declare its source with."""
 
 
 def test_the_source_is_copied_as_plain_text(clock: Clock) -> None:

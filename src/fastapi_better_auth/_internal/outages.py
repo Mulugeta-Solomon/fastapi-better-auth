@@ -97,13 +97,13 @@ class OutageState:
     __slots__ = ("_lock", "_source", "_state")
 
     def __init__(self, source: str) -> None:
-        self._source = str.__str__(source)
+        self._source = f"{source}"
         self._lock = threading.Lock()
         self._state: tuple[int, _Stretch | None] = (0, None)
 
     def __reduce__(self) -> tuple[type[OutageState], tuple[str]]:
-        """A lock cannot be copied or pickled, and a bridge can be: the copy counts from nothing, as
-        a new process does."""
+        """A lock cannot be deep-copied or pickled, and a bridge can be: the copy counts from
+        nothing, as a new process does."""
         return OutageState, (self._source,)
 
     @property

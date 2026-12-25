@@ -8,6 +8,7 @@ is one whose verifier the row controls. asyncio only, because the recipe is writ
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any
@@ -251,6 +252,30 @@ def test_the_application_stops_at_the_moment_a_message_was_sent(recipe: Recipe) 
     on_asyncio(row)
 
     assert recipe.sent == [ALERT]
+
+
+def test_the_application_stops_when_a_cancellation_is_lost(recipe: Recipe) -> None:
+    """On Python 3.10 one can be lost where a deadline runs out in the same moment. Here `send`
+    loses it, on every version."""
+    recipe.module["LOOK_EVERY"] = 0
+
+    async def row() -> None:
+        sending = asyncio.Event()
+
+        async def losing_it() -> None:
+            sending.set()
+            recipe.module["LOOK_EVERY"] = 3600
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.Event().wait()
+
+        recipe.failing = losing_it
+        await recipe.down()
+        before = asyncio.all_tasks()
+        async with recipe.module["lifespan"](FastAPI()):
+            await sending.wait()
+        assert asyncio.all_tasks() == before
+
+    on_asyncio(row)
 
 
 @pytest.mark.parametrize("fatal", [asyncio.CancelledError, Fatal])

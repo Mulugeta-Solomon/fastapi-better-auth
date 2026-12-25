@@ -12,7 +12,7 @@ import pathlib
 import pickle
 import threading
 from collections.abc import Callable
-from typing import Any, NoReturn
+from typing import Any, NoReturn, cast
 
 import anyio
 import pytest
@@ -137,6 +137,36 @@ async def test_an_entry_names_the_verifier_as_it_was_at_construction(clock: Cloc
     await asked.down_for(0, 15, 30)
 
     assert asked.listed == (entry(0, 30, 3),)
+
+
+class Standing:
+    """Stands for a `str` and is none, as a transparent proxy does."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    @property
+    def __class__(self) -> type:  # pyright: ignore[reportIncompatibleMethodOverride]
+        return str
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.text, name)
+
+    def __str__(self) -> str:
+        return self.text
+
+
+@pytest.mark.anyio
+async def test_a_name_that_only_stands_for_text_is_listed_as_text(clock: Clock) -> None:
+    verifier = down()
+    verifier.credential_source = cast("str", Standing(verifier.credential_source))
+    asked = Asked(clock, verifier)
+
+    await asked.down_for(0, 15, 30)
+
+    (listed,) = asked.listed
+    assert type(listed.credential_source) is str
+    assert listed == entry(0, 30, 3)
 
 
 def through_pickle(auth: BetterAuth) -> BetterAuth:

@@ -21,7 +21,8 @@ application about it:
 A verifier is listed once it has refused with `AuthServiceUnavailable` at least **three times, one
 after another, over at least 30 seconds**, with no session verified in between. It stays listed
 until it verifies a session. These two numbers are fixed. If you want to wait longer, compare
-`last - since` yourself.
+`last - since` yourself. Both are times of the wall clock, so a clock that is set in between
+changes the difference.
 
 | Field | What it says |
 |---|---|
@@ -103,8 +104,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         yield
     finally:
         watching.remove_done_callback(ended)
-        watching.cancel()
-        await asyncio.wait([watching])
+        while not watching.done():  # Python 3.10 can lose a cancellation, so it is sent again
+            watching.cancel()
+            await asyncio.wait([watching], timeout=1)
 
 
 app = FastAPI(lifespan=lifespan)
@@ -122,7 +124,9 @@ app = FastAPI(lifespan=lifespan)
   the process if that matters to you.
 
 `await auth.startup()` is what `lifespan=auth.lifespan` would run; see
-[Mode C](mode-c-remote.md#quickstart).
+[Mode C](mode-c-remote.md#quickstart). Pass this `lifespan` in its place: with the other one the task
+never starts, and nothing says so. An application that is mounted in another one does not run its
+lifespan at all, so there the task belongs in the outer application's.
 
 ## Several workers
 
