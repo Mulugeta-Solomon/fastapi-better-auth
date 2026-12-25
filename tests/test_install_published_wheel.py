@@ -22,6 +22,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import venv
 from collections.abc import Callable, Sequence
 from typing import Protocol, cast
 
@@ -85,8 +86,6 @@ class InstallScript(Protocol):
 
 @pytest.fixture(scope="module")
 def script() -> InstallScript:
-    # The script imports the guard by its bare name, as the runner's python3 finds it beside it.
-    load_script_module("assert_published_wheel")
     return cast(InstallScript, load_script_module("install_published_wheel"))
 
 
@@ -525,6 +524,34 @@ def test_the_default_reader_answers_none_for_a_distribution_that_is_not_installe
     assert script.installed_version(sys.executable, "no-such-distribution-wp92") is None
 
 
+def interpreter_holding(folder: pathlib.Path, dist: str, version_header: str) -> str:
+    """An interpreter of a fresh environment with `dist` installed as metadata alone."""
+    venv.EnvBuilder(symlinks=sys.platform != "win32").create(folder)
+    python = folder / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    ask = "import sysconfig; print(sysconfig.get_path('purelib'))"
+    purelib = subprocess.check_output([str(python), "-I", "-c", ask], text=True).strip()
+    info = pathlib.Path(purelib) / f"{dist.replace('-', '_')}-1.2.3.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(
+        f"Metadata-Version: 2.1\nName: {dist}\nVersion: {version_header}\n", encoding="utf-8"
+    )
+    return str(python)
+
+
+def test_the_default_reader_hands_back_every_line_of_a_version_that_spans_two(
+    script: InstallScript, tmp_path: pathlib.Path
+) -> None:
+    """A folded `Version` header reads as two lines. A reader that kept only the first would
+    hand back `1.2.3`, which settles a wait for it."""
+    python = interpreter_holding(tmp_path / "env", "folded-version", "1.2.3\n version=9.9.9")
+
+    found = script.installed_version(python, "folded-version")
+
+    assert found is not None
+    assert [line.strip() for line in found.splitlines()] == ["1.2.3", "version=9.9.9"]
+    assert script.VERSION.fullmatch(found) is None
+
+
 def test_the_default_reader_answers_none_when_its_command_outlives_the_timeout(
     script: InstallScript, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -569,7 +596,7 @@ def test_the_install_step_calls_the_script_with_the_input_only_through_env() -> 
     assert 'uv venv --python 3.13 "$WHEEL_VENV"' in block
     assert "python3 .github/scripts/install_published_wheel.py" in block
     assert '--python "$WHEEL_VENV/bin/python"' in block
-    assert '--expect-version "$EXPECTED_WHEEL_VERSION"' in block
+    assert '--expect-version="$EXPECTED_WHEEL_VERSION"' in block
     assert "EXPECTED_WHEEL_VERSION: ${{ inputs.wheel-version }}" in step
     for requirement in (
         '"fastapi-better-auth-bridge[httpx,httpx2]"',
@@ -614,7 +641,7 @@ GUARD_STEP = """\
           EXPECTED_WHEEL_VERSION: ${{ inputs.wheel-version }}
         run: |
           "$WHEEL_VENV/bin/python" .github/scripts/assert_published_wheel.py \\
-            --expect-version "$EXPECTED_WHEEL_VERSION"
+            --expect-version="$EXPECTED_WHEEL_VERSION"
 """
 
 

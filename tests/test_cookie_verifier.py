@@ -13,6 +13,8 @@ from __future__ import annotations
 import base64
 import hmac
 import logging
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Any
 
 import pytest
@@ -54,8 +56,9 @@ from tests.cookies import (
     stored_user,
     verifier,
 )
-from tests.fakes import GOOD_CREDENTIAL, FakeVerifier, resolver_of
+from tests.fakes import GOOD_CREDENTIAL, FakeVerifier, client, resolver_of, session_app
 from tests.fakes import connection as fake_connection
+from tests.log_hygiene import broken_log_filter, broken_log_handler
 from tests.wall_clock import INSTANT, freeze_wall_clock
 
 APP = "https://app.example.com"
@@ -670,6 +673,21 @@ def test_a_session_data_cookie_is_observed_once_and_never_parsed(
     assert "secret-value" not in warnings[0].getMessage(), "the session_data value was rendered"
 
 
+@pytest.mark.parametrize("broken", [broken_log_filter, broken_log_handler])
+@pytest.mark.parametrize("name", ["better-auth.session_data", "better-auth.session_data.0"])
+def test_a_log_that_raises_on_the_session_data_warning_refuses_nobody(
+    name: str, broken: Callable[[], AbstractContextManager[None]], client_backend: str
+) -> None:
+    """The warning is a hint to the operator. A user with a valid session does not pay for it."""
+    app = session_app(BetterAuth(verifiers=[verifier(store=seeded_store())]))
+    cookie = f"{COOKIE}={sign(CAPTURED_TOKEN)}; {name}=cached"
+
+    with broken(), client(app, client_backend) as asking:
+        answer = asking.get("/required", headers={"cookie": cookie})
+
+    assert answer.status_code == 200
+
+
 def test_an_odd_named_session_data_cookie_is_another_cookie_and_logs_nothing(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -713,3 +731,65 @@ def test_two_verifiers_each_warn_on_their_own_first_session_data_cookie(
     assert len(warnings) == 2, "each verifier must warn once on its own first session_data cookie"
     rendered = " ".join(record.getMessage() for record in warnings)
     assert "secret-one" not in rendered and "secret-two" not in rendered
+
+
+@pytest.mark.parametrize("secure_cookies", [False, True])
+def test_a_split_session_data_cookie_is_observed_under_the_secure_choice(
+    secure_cookies: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Better Auth writes `<name>.0`, `<name>.1` and so on, and no whole name, when the value is
+    too long for one cookie. The parts under the other `__Secure-` choice are another cookie's."""
+    name = "better-auth.session_data"
+    mine, other = (f"__Secure-{name}", name) if secure_cookies else (name, f"__Secure-{name}")
+    built = verifier(secure_cookies=secure_cookies)
+
+    with caplog.at_level(logging.WARNING, logger="fastapi_better_auth"):
+        built.extract(http(cookie=f"{other}.0=planted-value; {other}.1=planted-value"))
+        assert caplog.records == []
+
+        built.extract(http(cookie=f"{mine}.0=first-part-value; {mine}.1=second-part-value"))
+        built.extract(http(cookie=f"{mine}=whole-value"))
+
+    [record] = caplog.records
+    assert record.levelno == logging.WARNING
+    assert f"{mine}.0" in record.getMessage()
+    for value in ("planted-value", "first-part-value", "second-part-value", "whole-value"):
+        assert value not in record.getMessage()
+
+
+def test_a_renamed_session_cookie_keeps_the_split_session_data_name_aligned(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    built = verifier(cookie_name="shop.session_token")
+
+    with caplog.at_level(logging.WARNING, logger="fastapi_better_auth"):
+        built.extract(http(cookie="better-auth.session_data.0=default-name-value"))
+        assert caplog.records == []
+
+        built.extract(http(cookie="shop.session_data.0=renamed-value"))
+
+    assert len(caplog.records) == 1
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "better-auth.session_data.1",
+        "better-auth.session_data.00",
+        "better-auth.session_data.0x",
+        "better-auth.session_datax.0",
+    ],
+)
+def test_a_name_that_only_looks_like_a_split_session_data_cookie_logs_nothing(
+    name: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Two exact names and no more. It does not use up the one warning either."""
+    built = verifier()
+
+    with caplog.at_level(logging.WARNING, logger="fastapi_better_auth"):
+        built.extract(http(cookie=f"{name}=planted"))
+        assert caplog.records == []
+
+        built.extract(http(cookie="better-auth.session_data.0=real"))
+
+    assert len(caplog.records) == 1

@@ -204,12 +204,16 @@ baseline may be newer than the pin, and then the test passes.
 ## When the canary reports a Dependabot run
 
 Dependabot's own update runs are listed in Actions as "Dependabot Updates", and a failed one turns
-nothing red. Every canary run reads the last 21 days of them and keeps two kinds of issue on
-`main`. "Dependabot's scheduled run failed: `<ecosystem>` in `<directory>`" means the latest
-scheduled run for that ecosystem and directory failed (a run for named dependencies never counts,
-for or against): open the run the issue links, read its log, and fix the cause. It closes by itself
-at the next canary run after a later scheduled run of that ecosystem and directory passes; closing
-it by hand does not stop it, because the next run files it again while that run is still the latest.
+nothing red. Every canary run reads the last 21 days of them, from the start of that day in UTC, and
+keeps two kinds of issue on `main`. "Dependabot's scheduled run failed: `<ecosystem>` in
+`<directory>`" means the latest scheduled run for that ecosystem and directory failed (a run for
+named dependencies never counts, for or against): open the run the issue links, read its log, and
+fix the cause. It also means that a configured ecosystem and directory had none completed in that
+window: that issue links no run, so look at the repository's Dependabot page and at its block in
+`.github/dependabot.yml`. An open issue keeps the text it was filed with, also when the one state
+turns into the other: the latest canary run says which it is now. It closes by itself at the next
+canary run after a later scheduled run of that ecosystem and directory passes; closing it by hand
+does not stop it, because the next run files it again while that is still so.
 "Dependabot's own runs cannot be checked" means the job could not read them (GitHub's answer was
 not what it must be, no scheduled run completed in the window, or the job was cancelled, most
 likely by its time limit): read that job's error in the canary run. It closes at the next run that

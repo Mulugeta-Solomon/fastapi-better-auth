@@ -136,6 +136,13 @@ KEY_SET_CLOCK = (
 """Why the key-set client's reads have no row; held true by
 `test_the_key_set_clock_is_not_injectable_through_a_public_constructor`."""
 
+THE_LINE = (
+    "what reads it is not the answer but the line about it: UpstreamOutage.failed"
+    " (_internal/remote_outage.py:70) contains whatever the clock raises, so nothing escapes verify"
+)
+"""Why the latch's read has no row here; held true by `test_remote_outage_hygiene.py`, which makes
+the clock raise at exactly that read and finds the refusal unchanged and nothing left in a frame."""
+
 READS = (
     Read("_internal/negative_cache.py", "holds", "_clock", row="negative_cache.py:holds"),
     Read("_internal/negative_cache.py", "remember", "_clock", row="negative_cache.py:remember"),
@@ -150,6 +157,7 @@ READS = (
         "_clock",
         row="remote_verifier.py:_attempt_probe",
     ),
+    Read("_internal/stores/outage.py", "admit", "_clock", no_row=THE_LINE),
     Read("_internal/jwks.py", "_now", "_clock", no_row=KEY_SET_CLOCK),
     Read("_internal/jwks.py", "_is_fresh", "_now", no_row=KEY_SET_CLOCK),
     Read("_internal/jwks.py", "_honoured", "_now", no_row=KEY_SET_CLOCK),

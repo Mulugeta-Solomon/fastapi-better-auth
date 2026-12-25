@@ -88,19 +88,22 @@ def cookie_pairs(header: str) -> tuple[tuple[str, str], ...]:
 def session_data_names(
     cookie_name: str, secure_prefix: str, secure_cookies: bool
 ) -> frozenset[str]:
-    """The name of the cookie-cache `session_data` cookie this verifier must never parse.
+    """The names of the cookie-cache `session_data` cookie this verifier must never parse.
 
     Derived from the token cookie by swapping the `session_token` suffix for `session_data`, so a
     renamed token cookie keeps them aligned; falls back to Better Auth's default when the name does
     not carry that suffix. One base, matching the `secure_cookies` choice the token cookie uses, so
-    both names carry the prefix or neither does. The verifier warns once if it sees one
-    (CVE-2026-67337) and reads it for nothing else.
+    the token and data cookies carry the prefix or neither does. Two exact names, the whole one and
+    `<name>.0`: a value too long for one cookie is written as numbered parts instead, always from
+    0, and a browser sends them all. The verifier warns once if it sees one (CVE-2026-67337) and
+    reads it for nothing else.
     """
     if cookie_name.endswith(SESSION_TOKEN_SUFFIX):
         data = cookie_name[: -len(SESSION_TOKEN_SUFFIX)] + SESSION_DATA_SUFFIX
     else:
         data = DATA_COOKIE_FALLBACK
-    return frozenset({f"{secure_prefix}{data}" if secure_cookies else data})
+    base = f"{secure_prefix}{data}" if secure_cookies else data
+    return frozenset({base, f"{base}.0"})
 
 
 def resolve_named_cookie(pairs: tuple[tuple[str, str], ...], base: str) -> tuple[str, str]:

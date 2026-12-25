@@ -334,7 +334,8 @@ class CookieVerifier:
             frameless(starved)
             raise starved
         finally:
-            # The operator's policy and the log call above can raise: nothing raw rides out.
+            # The operator's policy can raise, and an interrupt can end the log call above: nothing
+            # raw rides out.
             header = pairs = matched = None
             facts = NO_FACTS
             failure = starved = None
@@ -507,16 +508,19 @@ class CookieVerifier:
         return _store_timed_out(marker, self._lookup_timeout)
 
     def _observe_session_data(self, names: tuple[str, ...]) -> None:
-        # Names only: the log call below can raise (a deployment's filter), and a cookie value
-        # held here would ride that traceback out.
+        # Names only: an interrupt while the line is written leaves with this frame on it, and a
+        # cookie value held here would ride that traceback out.
         observed = next((name for name in names if name in self._data_names), None)
         if observed is not None and self._session_data_once.fire():
-            logger.warning(
-                "a %s cookie was observed; the session-data cookie cache is out of scope in this"
-                " version (CVE-2026-67337, a 2FA bypass through exactly that cache) and is never"
-                " parsed",
-                safe_label(observed),
-            )
+            try:
+                logger.warning(
+                    "a %s cookie was observed; the session-data cookie cache is out of scope in this"
+                    " version (CVE-2026-67337, a 2FA bypass through exactly that cache) and is never"
+                    " parsed",
+                    safe_label(observed),
+                )
+            except Exception:  # noqa: BLE001, S110 - a hint may not refuse the request
+                pass
 
 
 def _joined_cookie_header(connection: HTTPConnection) -> str:

@@ -46,6 +46,7 @@ import ast
 import contextlib
 import logging
 import pathlib
+import sys
 from collections.abc import Generator, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, TypeVar
@@ -73,6 +74,12 @@ WRONG_KEY = ed25519_signer("wp6-1")
 
 ORIGIN = "https://auth.example.com"
 HOSTILE_KID = 'evil-kid-9f3ab21c"\n2026-01-01 CRITICAL forged log line'
+HOSTILE_NAMES = {
+    "a newline": "Broken\n2026-01-01 CRITICAL forged log line",
+    "an escape": "Broken\x1b[31m",
+    "thousands of characters": "x" * 5000,
+}
+"""Names a class can be made with, none of which belongs in a log line."""
 LEAKY_SECRET = "Zt7Qv1oXbK4mPr9wCyHnLdEuAsJf2Ng6"
 STORE_TOKEN = "wBNhqX3M2CKkT7bmDTmeEMA1S1qCcWnn"
 STORED_USER_ID = "cIrUeXmXVG5Kg0Pzt4rCozIxLv3oeOMG"
@@ -206,8 +213,33 @@ COVERED_BY: Mapping[LogSite, str] = {
     LogSite(
         module="jwks",
         level="warning",
-        template="jwks refresh failed for %s; serving the key set on hand",
+        template="jwks refresh failed for %s; serving the key set on hand (%s)",
     ): "test_a_jwks_refresh_failure_logs_no_attacker_chosen_kid",
+    LogSite(
+        module="jwks",
+        level="warning",
+        template=(
+            "jwks fetch failed for %s (%s) and no usable key set is on hand; every token"
+            " is refused until a fetch succeeds"
+        ),
+    ): "test_a_key_set_that_was_never_fetched_logs_no_token_and_no_kid",
+    LogSite(
+        module="remote_outage",
+        level="warning",
+        template=(
+            "get-session at %s could not be used: %s. Every request that meets this is"
+            " refused as AuthServiceUnavailable. The same cause is logged again only after"
+            " a call has completed, and no more than once in %d seconds."
+        ),
+    ): "test_an_unusable_answer_warning_carries_no_credential",
+    LogSite(
+        module="remote_outage",
+        level="warning",
+        template=(
+            "get-session at %s could not be used in more than %d distinct ways. Further"
+            " causes are not logged until a call has completed and %d seconds have passed."
+        ),
+    ): "test_the_further_causes_notice_carries_no_credential",
     LogSite(
         module="jwks",
         level="warning",
@@ -321,6 +353,11 @@ SHARED_LOG_FUNCTIONS: Mapping[str, Mapping[str, str]] = {
     "lookup_kinds_suppressed": {
         "outage": "test_the_suppressed_kinds_notice_carries_no_token",
     },
+    "failed": {
+        "remote_probe": "test_an_unanswered_probe_warning_carries_no_credential",
+        "remote_response": "test_an_unusable_answer_warning_carries_no_credential",
+        "remote_verifier": "test_an_unanswered_call_warning_carries_no_credential",
+    },
 }
 """The report path's functions, each calling module, and the scenario that drives it.
 
@@ -329,6 +366,9 @@ material - R47's line takes a store's error in one and a verifier-contained one 
 each caller is enumerated from `src/` by AST and driven by a scenario of its own (R47a). Both go
 through `outage.report_once`, and the two log functions behind it are pinned to that one caller,
 so nothing can reach either line around the best-effort guard (D-410).
+
+`failed` is `UpstreamOutage`'s: a call without an answer, an answer that is no use, and the readiness
+probe each hand it a cause of their own.
 """
 
 
@@ -413,6 +453,64 @@ def broken_log_filter() -> Generator[None, None, None]:
         yield
     finally:
         library.removeFilter(broken)
+
+
+class _BrokenHandler(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        raise RuntimeError("a deployment's log handler is broken")
+
+
+@contextlib.contextmanager
+def broken_log_handler() -> Generator[None, None, None]:
+    """A handler on this library's logger whose `emit` raises, with nothing of its own to
+    contain it: the raise leaves through `logger.warning` too."""
+    library = logging.getLogger(LIBRARY_LOGGER)
+    broken = _BrokenHandler()
+    library.addHandler(broken)
+    try:
+        yield
+    finally:
+        library.removeHandler(broken)
+
+
+class _InterruptingHandler(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        raise KeyboardInterrupt
+
+
+@contextlib.contextmanager
+def interrupted_log() -> Generator[None, None, None]:
+    """`Ctrl-C` while a line is written. It is no `Exception`, so no guard around a report contains
+    it, and it leaves with every frame below the log call on its traceback."""
+    library = logging.getLogger(LIBRARY_LOGGER)
+    interrupting = _InterruptingHandler()
+    library.addHandler(interrupting)
+    try:
+        yield
+    finally:
+        library.removeHandler(interrupting)
+
+
+class _InFlightHandler(logging.Handler):
+    def __init__(self, into: list[BaseException | None]) -> None:
+        super().__init__()
+        self._into = into
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self._into.append(sys.exc_info()[1])
+
+
+@contextlib.contextmanager
+def errors_in_flight() -> Generator[list[BaseException | None], None, None]:
+    """What `sys.exc_info()` gives a handler for each line, which some formatters add to it."""
+    library = logging.getLogger(LIBRARY_LOGGER)
+    seen: list[BaseException | None] = []
+    handler = _InFlightHandler(seen)
+    library.addHandler(handler)
+    try:
+        yield seen
+    finally:
+        library.removeHandler(handler)
 
 
 @contextlib.contextmanager

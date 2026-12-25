@@ -85,6 +85,16 @@ the raw-token key Better Auth's `secondaryStorage` writes. **A store reads; it n
 `touch`, no `EXPIRE`-on-read — because a write here would extend or resurrect a session this side was
 only asked to verify.
 
+**Do not use a SQL store while Better Auth's `preserveSessionInDatabase` is on.** Together with
+`secondaryStorage` and `storeSessionInDatabase`, that option keeps the database row of a session that
+was signed out or revoked. The rows are then a record, not a list of live sessions. Before Better Auth
+1.7.0 such a row is left as it was, so a SQL store accepts its cookie until `expiresAt`. From 1.7.0
+its `expiresAt` is set to the moment the session ended, but Better Auth itself still decides from the
+secondary storage. Use `RedisSessionStore` if that storage is Redis, or turn the option off. Rows that
+were already kept stay in the table, so after turning it off, revoke every user's sessions once.
+`RemoteVerifier` needs Better Auth 1.5.6 or newer here: older versions accept such a session
+themselves.
+
 **On Postgres, the SQL store's role needs `SELECT` on `session` and `user` and nothing else**
 (`GRANT SELECT ON "session", "user" TO <role>`): the admin plugin's columns and your
 `additionalFields` are columns of `user`, not separate grants, and the `USAGE` it needs on their

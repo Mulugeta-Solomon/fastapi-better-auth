@@ -45,7 +45,6 @@ from fastapi_better_auth import (
     User,
     Verifier,
 )
-from fastapi_better_auth._internal import core
 from tests import cookies, remote_fixtures
 from tests.emit_frames import Emitted, Looking, library_locals, walked, watching
 from tests.fakes import (
@@ -56,7 +55,7 @@ from tests.fakes import (
     session_app,
     websocket,
 )
-from tests.log_hygiene import broken_log_filter
+from tests.log_hygiene import interrupted_log
 from tests.refusal_frames import (
     COOKIE_NAME,
     COOKIE_VALUE,
@@ -562,24 +561,16 @@ def test_an_uncaught_jwt_library_error_leaves_no_token_in_a_library_frame(
     } == dict.fromkeys(("shown at emit", "held at emit", "shown after", "held after"), ())
 
 
-# ---------------------------------------------------------------- a log filter that raises
+# ---------------------------------------------------------------- an interrupt while a line is written
 
 SESSION_DATA_VALUE = "session-data-cookie-value-0123456789abcdef"
 
 
 @pytest.mark.anyio
-async def test_a_raising_log_filter_on_the_session_data_warning_carries_no_cookie_value(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The filter's raise escapes `extract` and then the containment's own log call, as today.
-
-    The clean-up of `own_frames.py` is switched off, so the row holds what `extract` itself does:
+async def test_an_interrupt_on_the_session_data_warning_carries_no_cookie_value() -> None:
+    """An ordinary error of the logging stays in `_observe_session_data`; an interrupt leaves it,
+    and the dispatcher does not contain it. So the row holds what `extract` itself does:
     `_observe_session_data` is handed the cookies' names and no value."""
-
-    def nothing(error: BaseException | None) -> None:
-        del error
-
-    monkeypatch.setattr(core, "empty_own_frames", nothing)
     store = Store(session=stored_session())
     verifier = CookieVerifier(
         secret=SECRET,
@@ -592,7 +583,7 @@ async def test_a_raising_log_filter_on_the_session_data_warning_carries_no_cooki
     )
     resolve = resolver_of(BetterAuth(verifiers=[verifier]).current_session())
 
-    with broken_log_filter(), pytest.raises(RuntimeError) as escaped:
+    with interrupted_log(), pytest.raises(KeyboardInterrupt) as escaped:
         await resolve(connection)
 
     needles = (TOKEN, COOKIE_VALUE, COOKIE_VALUE.rpartition(".")[2], SESSION_DATA_VALUE)
