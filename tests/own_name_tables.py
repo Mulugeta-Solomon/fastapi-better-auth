@@ -1,10 +1,11 @@
 """Tables with Better Auth's own column names, and what a SQL store makes of each.
 
-`vectors/own_name_tables.json` holds the plan and the answers that release 0.10.0 gave for every
-table here, recorded once from that code: which column each name is read from and with which type,
-what kind each id is, which names an allow-list may give, what a request is answered and what its
-payloads hold. `test_own_name_tables.py` holds the store to it. Such a table can have snake-case
-columns of the application's own beside Better Auth's, whatever they are called and hold.
+`vectors/own_name_tables.json` holds the plan and the answers for every table here, recorded once
+from the code as it was before a store read snake-case names: which column each name is read from
+and with which type, what kind each id is, which names an allow-list may give, what a request is
+answered and what its payloads hold. `test_own_name_tables.py` holds the store to it. Such a table
+can have snake-case columns of the application's own beside Better Auth's, whatever they are called
+and hold.
 
 The columns are written out, and not taken from the store: a table made from the store's own idea
 of the names would agree with it by construction.
