@@ -74,6 +74,7 @@ pytestmark = pytest.mark.e2e
 
 CSRF_REASON = "a direct verify carries no unsafe method; the rung is unit-tested"
 NO_ROW = "the server keeps no row for this session, so this case would prove nothing"
+NOT_ENDED = "the control: Redis still holds the session, so it did not end"
 FAR_AHEAD = dt.timedelta(hours=1)
 """A new session expires days ahead, far from any moment at which the case can end it."""
 
@@ -141,6 +142,8 @@ class Kept:
     before: dt.datetime
     after: dt.datetime
     """The database's clock on either side of the end."""
+    redis_after: bool
+    """Whether Redis still held the session once it ended."""
 
 
 @pytest.fixture(params=tuple(ENDS))
@@ -165,6 +168,7 @@ async def kept(
     ENDS[cast("str", request.param)](preserve_harness, session)
     after = await database_now(engine)
 
+    redis_after = await redis_holds(redis_store, session.token)
     left = await kept_expiry(engine, session.token)
     assert left is not None, NO_ROW
     return Kept(
@@ -178,6 +182,7 @@ async def kept(
         kept=left,
         before=before,
         after=after,
+        redis_after=redis_after,
     )
 
 
@@ -194,6 +199,7 @@ class TestAKeptSession:
         the session ended."""
         fate = row_fate(kept.signed_in, kept.kept, kept.before, kept.after)
 
+        assert not kept.redis_after, NOT_ENDED
         assert kept.signed_in > kept.after + FAR_AHEAD, "the control: the new session was short"
         assert fate == promised(kept.version).row, (
             f"{named(kept.version)}: the kept row's expiresAt was {fate}"
@@ -216,6 +222,7 @@ class TestAKeptSession:
         accepted from the kept row, until that row's `expiresAt`. From 1.7.0 it is refused."""
         accepted = await sql_store_accepts(sql_verifier(engine), kept.session.cookie)
 
+        assert not kept.redis_after, NOT_ENDED
         assert kept.sql_before, "the control: the SQL store refused the session while it lived"
         assert accepted == promised(kept.version).sql_store_accepts, (
             f"{named(kept.version)}: the SQL store {'accepts' if accepted else 'refuses'} the"
@@ -225,11 +232,13 @@ class TestAKeptSession:
     @pytest.mark.anyio
     async def test_the_remote_verifier_refuses_it_from_1_5_6(self, kept: Kept) -> None:
         """Better Auth decides from its secondary storage, so from 1.5.6 its own answer and
-        `RemoteVerifier`'s are a refusal; older versions accept the session themselves."""
+        `RemoteVerifier`'s are a refusal; older versions accept the session themselves. No lane runs
+        a version older than 1.6.30, so `tests/test_kept_sessions.py` alone holds that half."""
         remote = await remote_verdict(kept.base, kept.session.cookie)
         upstream = upstream_accepts(kept.base, kept.session.cookie, kept.session.token)
         expected = promised(kept.version).upstream_accepts
 
+        assert not kept.redis_after, NOT_ENDED
         assert kept.remote_before, "the control: the session was refused while it lived"
         assert upstream == expected, (
             f"{named(kept.version)}: get-session {'accepts' if upstream else 'refuses'} the ended"

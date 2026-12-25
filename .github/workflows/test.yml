@@ -157,7 +157,8 @@ jobs:
           version-file: pyproject.toml
           python-version: "3.13"
       - name: Start harness (every posture)
-        # --profile redis brings up auth-redis on :3101 alongside the default :3100 server.
+        # --profile redis brings up auth-redis on :3101 alongside the default :3100 server, and
+        # auth-preserve on :3107, which keeps the database rows of sessions that ended.
         # Both gate: the stores answer two different truths and only one of them is Postgres.
         # strict (:3102) and throttled (:3103) are the two postures Mode C's conformance legs
         # need: a bearer plugin with requireSignature on, and a real rate limit on get-session.
