@@ -38,7 +38,6 @@ from typing import Any, cast
 
 from sqlalchemy import (
     BindParameter,
-    Boolean,
     Column,
     Connection,
     DateTime,
@@ -60,7 +59,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.types import TypeEngine
 
 from ..errors import AuthServiceUnavailable, ConfigurationError
-from ..once import Once
+from ..once import Once, OnceByKey
 from ..reasons import fingerprint
 from .diagnostics import created_ahead, drifted, spelled_twice, unusable
 from .records import StoredSession, StoredUser
@@ -79,7 +78,15 @@ from .sqlalchemy_bound import (
     timeout_statement,
 )
 from .stored_times import AHEAD_MINUTES, is_ahead
-from .upstream import NoDate, as_db_flag, as_moment, as_text, millisecond_moment, text_moment
+from .upstream import (
+    NoDate,
+    as_db_flag,
+    as_moment,
+    as_text,
+    as_verified,
+    millisecond_moment,
+    text_moment,
+)
 
 # Re-exported so the two store modules can name the exception class in an `except` without
 # importing `sqlalchemy` itself - they have to import cleanly when the extra is absent (D-146). The
@@ -120,12 +127,11 @@ USER_COLUMNS = USER_REQUIRED + USER_OPTIONAL + USER_ADMIN
 KNOWN = frozenset(SESSION_COLUMNS + USER_COLUMNS)
 
 MOMENTS = frozenset({"expiresAt", "createdAt", "updatedAt", "banExpires"})
-# `emailVerified` keeps SQLAlchemy's `Boolean`, which coerces the 0/1 SQLite/MySQL store back to
-# a bool for the payload. `banned` deliberately does NOT: it is promoted to the record and a
-# security decision keys on it, so it is read raw and validated by `as_db_flag` (A3), which lets
-# a malformed value be a miss instead of a coerced `True`.
-TYPED_BOOL = frozenset({"emailVerified"})
-RAW_FLAGS = frozenset({"banned"})
+# Read as the driver answers them, and never through SQLAlchemy's `Boolean`: on SQLite, MySQL and SQL
+# Server it makes `True` of every value it does not know. A `banned` that `as_db_flag` cannot read is a miss,
+# because a decision keys on it (A3). An `emailVerified` that `as_verified` cannot read is handed on
+# as it is, for the application's user model to judge.
+RAW_FLAGS = frozenset({"banned", "emailVerified"})
 
 SESSION_PREFIX = "s_"
 USER_PREFIX = "u_"
@@ -370,7 +376,7 @@ def _type_of(name: str, id_column: IdColumn) -> TypeEngine[Any] | None:
     whatever the driver hands back reaches the payload unchanged - the only honest treatment of
     a column whose type is the deployment's business rather than ours.
 
-    An integer or uuid id column is untyped for the same reason `banned` is: `sql_ids.read_id`
+    An integer or uuid id column is untyped for the same reason a flag is: `sql_ids.read_id`
     validates the raw driver value, and a typed result processor would run first - SQLAlchemy's
     `Uuid` raises `ValueError` on malformed stored text, outside the error handling every lookup
     has, where `read_id` answers a miss.
@@ -379,8 +385,6 @@ def _type_of(name: str, id_column: IdColumn) -> TypeEngine[Any] | None:
         return None
     if name in MOMENTS:
         return STORED_MOMENT
-    if name in TYPED_BOOL:
-        return Boolean()
     if name in KNOWN and name not in RAW_FLAGS:
         return Text()
     return None
@@ -396,6 +400,7 @@ def plan_for(
     dialect: str | None = None,
     session_allowed: tuple[str, ...] | None = None,
     user_allowed: tuple[str, ...] | None = None,
+    drift_once: OnceByKey | None = None,
 ) -> Plan:
     """Decide what to select, refusing a schema no lookup could work against.
 
@@ -418,7 +423,9 @@ def plan_for(
     `present` and `types` have the tables' own names. `sql_names` finds how each table is named and
     which of its columns are Better Auth's, and refuses a table with two columns for one a verdict
     rests on. The plan then knows them by Better Auth's names alone. What it only reports is written
-    once both tables are accepted: a refused table is read again on every lookup.
+    once both tables are accepted: a refused table is read again on every lookup. The line about
+    missing optional columns is written before that, so `drift_once`, the store's own latch, lets it
+    out once for each table and its missing columns.
 
     `types` is what reflection said about each column's type, read for the id columns alone;
     without it (or for a column it does not name) an id is text, the default Better Auth id.
@@ -433,10 +440,17 @@ def plan_for(
         SESSION_OPTIONAL,
         SESSION_ADMIN,
         allowed=session_allowed,
+        drift_once=drift_once,
     )
     user_names = _names(user_table, present, USER_COLUMNS)
     user_columns = _accepted(
-        user_table, user_names, USER_REQUIRED, USER_OPTIONAL, USER_ADMIN, allowed=user_allowed
+        user_table,
+        user_names,
+        USER_REQUIRED,
+        USER_OPTIONAL,
+        USER_ADMIN,
+        allowed=user_allowed,
+        drift_once=drift_once,
     )
     for table, names in ((session_table, session_names), (user_table, user_names)):
         for own, snake in names.twice.items():
@@ -487,6 +501,7 @@ def _accepted(
     admin: tuple[str, ...],
     *,
     allowed: tuple[str, ...] | None = None,
+    drift_once: OnceByKey | None = None,
 ) -> tuple[str, ...]:
     columns = names.columns
     missing = names.missing(required)
@@ -500,7 +515,7 @@ def _accepted(
         if unknown:
             raise ConfigurationError(UNKNOWN_COLUMN.format(table=table, columns=", ".join(unknown)))
     drift = tuple(name for name in optional if name not in columns)
-    if drift:
+    if drift and (drift_once is None or drift_once.fire((table, drift))):
         drifted(table, drift)
     known = required + tuple(name for name in optional + admin if name in columns)
     return known + _extras(columns, known, allowed)
@@ -615,6 +630,11 @@ def session_from(
                 "session", "it names a different session than the token it was found under", token
             )
             return None
+        # The join's equality is the database's too, for the user's id: the same guard, and the
+        # Redis store's words for the same refusal.
+        if not hmac.compare_digest(user_id.encode("utf-8"), user.id.encode("utf-8")):
+            unusable("session", "its session and its user carry two different user ids", token)
+            return None
         # Off the row: `_payload` has already given a value with no zone the one it is read in.
         if (
             ahead_once is not None
@@ -674,8 +694,8 @@ def user_from(
             return None
         # `check_identity` re-checks the returned id against `subject` (constant-time): a
         # collation-folding `WHERE id = :subject` can return a different row. The session-join
-        # path leaves it off - there the user is FK-bound and `subject` is the token, not an id
-        # (D-191).
+        # path leaves it off - there `subject` is the token, not an id, and `session_from`
+        # compares the user's id with the session's (D-191).
         if check_identity and not hmac.compare_digest(
             identifier.encode("utf-8"), subject.encode("utf-8")
         ):
@@ -759,11 +779,16 @@ def _no_date(row: Mapping[str, Any], columns: tuple[str, ...], prefix: str) -> s
 
 
 def _payload(row: Mapping[str, Any], columns: tuple[str, ...], prefix: str) -> dict[str, Any]:
-    """The row under upstream's own key names, with every moment made timezone-aware."""
+    """The row under upstream's own key names, with every moment made timezone-aware and an encoded
+    `emailVerified` made the boolean it is. `user_from` reads `banned`, which it can refuse."""
     built: dict[str, Any] = {}
     for name in columns:
         value = row[f"{prefix}{name}"]
-        built[name] = as_moment(value) if name in MOMENTS and value is not None else value
+        if name in MOMENTS and value is not None:
+            value = as_moment(value)
+        elif name == "emailVerified":
+            value = as_verified(value)
+        built[name] = value
     return built
 
 

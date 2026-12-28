@@ -81,6 +81,13 @@ SQL_RECORDS: Mapping[str, tuple[str, dict[str, Any]]] = {
         "sqlalchemy_core.py:user_from",
         {"users": ({**USER_ROW, "banned": 7},)},
     ),
+    "a session and a user naming two people": (
+        "sqlalchemy_core.py:session_from",
+        {
+            "session_types": {"userId": "TEXT NOT NULL COLLATE NOCASE"},
+            "sessions": ({**SESSION_ROW, "userId": USER_ID.swapcase()},),
+        },
+    ),
 }
 """Each planted record, the function whose `unusable` call refuses it, and the schema keywords."""
 

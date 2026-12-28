@@ -16,6 +16,8 @@ EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 FIRST_MILLISECOND = 100_000_000_000
 LAST_MILLISECOND = 253_402_300_799_999
 """March 1973 and the end of the year 9999. Seconds up to the year 5138 lie below the first."""
+BIT = (b"\x00", b"\x01")
+"""A MySQL `BIT(1)` that holds 0, and one that holds 1, as `asyncmy` and `PyMySQL` answer it."""
 NOT_MILLISECONDS = "is a number, but not whole milliseconds since 1970"
 
 
@@ -160,3 +162,15 @@ def as_db_flag(value: Any) -> bool | None:
     if isinstance(value, int) and value in (0, 1):
         return bool(value)
     return None
+
+
+def as_verified(value: Any) -> Any:
+    """An `emailVerified` from a database column: the boolean it encodes, or the value as it is.
+
+    The encodings are `as_db_flag`'s and the one byte of a `BIT(1)`. Nothing is decided on this
+    field here, so a value that is none of them is the application's user model to judge.
+    """
+    if isinstance(value, bytes) and value in BIT:
+        return value == BIT[1]
+    flag = as_db_flag(value)
+    return value if flag is None else flag

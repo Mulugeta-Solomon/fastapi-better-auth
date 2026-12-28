@@ -1,7 +1,7 @@
 {
  "plans": {
   "session, as migrated": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime",
    "ids": "id:UUID",
    "log": []
   },
@@ -125,32 +125,32 @@
    "refused": "is missing"
   },
   "user, as migrated": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime",
    "ids": "id:UUID",
    "log": []
   },
   "user, no admin plugin": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime",
    "ids": "id:UUID",
    "log": []
   },
   "user, no admin plugin, own ban_expires": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime ban_expires:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime ban_expires:NullType",
    "ids": "id:UUID",
    "log": []
   },
   "user, no admin plugin, own ban_reason": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime ban_reason:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime ban_reason:NullType",
    "ids": "id:UUID",
    "log": []
   },
   "user, no admin plugin, own banned ban_expires": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime banned:NullType ban_expires:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime banned:NullType ban_expires:NullType",
    "ids": "id:UUID",
    "log": []
   },
   "user, no admin plugin, own role banned ban_reason ban_expires": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType ban_reason:NullType ban_expires:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType ban_reason:NullType ban_expires:NullType",
    "ids": "id:UUID",
    "log": []
   },
@@ -162,46 +162,46 @@
    ]
   },
   "user, createdAt in snake case": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime created_at:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime created_at:NullType",
    "ids": "id:UUID",
    "log": [
     "table user is missing better-auth columns this store reads: createdAt; the fields they feed will be absent from every record"
    ]
   },
   "user, updatedAt in snake case": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime updated_at:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime updated_at:NullType",
    "ids": "id:UUID",
    "log": [
     "table user is missing better-auth columns this store reads: updatedAt; the fields they feed will be absent from every record"
    ]
   },
   "user, banReason in snake case": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banExpires:DateTime ban_reason:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banExpires:DateTime ban_reason:NullType",
    "ids": "id:UUID",
    "log": []
   },
   "user, banExpires in snake case": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text ban_expires:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text ban_expires:NullType",
    "ids": "id:UUID",
    "log": []
   },
   "user, createdAt and an own created_at": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime created_at:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime created_at:NullType",
    "ids": "id:UUID",
    "log": []
   },
   "user, updatedAt and an own updated_at": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime updated_at:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime updated_at:NullType",
    "ids": "id:UUID",
    "log": []
   },
   "user, banReason and an own ban_reason": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime ban_reason:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime ban_reason:NullType",
    "ids": "id:UUID",
    "log": []
   },
   "user, only emailVerified in its own name": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text role:Text banned:NullType created_at:NullType updated_at:NullType ban_reason:NullType ban_expires:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text role:Text banned:NullType created_at:NullType updated_at:NullType ban_reason:NullType ban_expires:NullType",
    "ids": "id:UUID",
    "log": [
     "table user is missing better-auth columns this store reads: createdAt, updatedAt; the fields they feed will be absent from every record"
@@ -222,22 +222,22 @@
    ]
   },
   "user, BanExpires, own ban_expires": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text BanExpires:NullType ban_expires:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text BanExpires:NullType ban_expires:NullType",
    "ids": "id:UUID",
    "log": []
   },
   "user, ban_until, own ban_expires": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text ban_until:NullType ban_expires:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text ban_until:NullType ban_expires:NullType",
    "ids": "id:UUID",
    "log": []
   },
   "user, is_banned and ban_until": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime is_banned:NullType ban_until:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime is_banned:NullType ban_until:NullType",
    "ids": "id:UUID",
    "log": []
   },
   "user, no banExpires": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text",
    "ids": "id:UUID",
    "log": []
   },
@@ -256,12 +256,12 @@
    ]
   },
   "user, the other table's names": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime expires_at:NullType expiresAt:DateTime user_id:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime expires_at:NullType expiresAt:DateTime user_id:NullType",
    "ids": "id:UUID",
    "log": []
   },
   "user, additional fields": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime phoneNumber:NullType two_factor_enabled:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime phoneNumber:NullType two_factor_enabled:NullType",
    "ids": "id:UUID",
    "log": []
   },
@@ -301,12 +301,12 @@
    "refused": "has no column"
   },
   "user_columns=[]": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime",
    "ids": "id:UUID",
    "log": []
   },
   "user_columns=['ban_expires']": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime ban_expires:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime ban_expires:NullType",
    "ids": "id:UUID",
    "log": []
   },
@@ -314,12 +314,12 @@
    "refused": "has no column"
   },
   "user_columns=['created_at', 'tenant_id']": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime tenant_id:NullType created_at:NullType",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime tenant_id:NullType created_at:NullType",
    "ids": "id:UUID",
    "log": []
   },
   "user_columns=['emailVerified']": {
-   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime",
+   "read": "id:NullType name:Text email:Text emailVerified:NullType image:Text createdAt:DateTime updatedAt:DateTime",
    "ids": "id:UUID",
    "log": []
   },

@@ -14,11 +14,12 @@ from typing import TYPE_CHECKING, Any
 from ..errors import ConfigurationError
 from ..frameless import frameless
 from ..newest_first import NewestFirstLock
-from ..once import Once
+from ..once import Once, OnceByKey
 from .outage import OutageLatch, report_once
 from .records import StoredSession, StoredUser
 from .statement_timeout import MILLISECONDS_PER_SECOND, validated_statement_timeout
 from .task_handoff import TaskHandoff
+from .upstream import as_text
 
 if TYPE_CHECKING:
     from sqlalchemy import Connection, Select
@@ -83,6 +84,7 @@ class CoreStore(ABC):
         self._plan: Plan | None = None
         self._outage = OutageLatch()
         self._ahead_once = Once()
+        self._drift_once = OnceByKey()
 
     # Not a `property`, here or for `engine`: a subclass that already assigns the name must
     # still be built, and a `property` without a setter would refuse it.
@@ -106,7 +108,8 @@ class CoreStore(ABC):
 
         Raises:
             ConfigurationError: If a table is absent, is missing a column every lookup reads, has
-                two columns for one a verdict rests on, or has a ban's end and no `banned`.
+                two columns for one a verdict rests on, or has a ban's end or reason and no
+                `banned`.
             SQLAlchemyError: A database error while reading, as SQLAlchemy raised it (a
                 `DBAPIError`, the driver's own error under `.orig`) - one a
                 `statement_timeout=` bound ended included. Nothing is kept: the next call, or
@@ -127,13 +130,14 @@ class CoreStore(ABC):
     async def fetch_session_by_token(self, token: str) -> StoredSession | None:
         """The session stored under this raw token, with its user, in one SELECT.
 
-        See `SessionStore.fetch_session_by_token`. A blank token never reaches the database.
+        See `SessionStore.fetch_session_by_token`. A blank token never reaches the database, nor
+        does one that UTF-8 cannot write.
         """
         starved: MemoryError | None = None
         found: Rows = ()
         try:
             try:
-                if not token.strip():
+                if not token.strip() or as_text(token) is None:
                     return None
                 plan = await self._ready()
                 found = await self._select(plan.session_statement, {self._sql.TOKEN_PARAM: token})
@@ -156,14 +160,15 @@ class CoreStore(ABC):
 
         Where the database generates ids, `user_id` is the text Better Auth writes for one -
         `"7"` for a serial id, lowercase hyphenated for a uuid - and is bound as the column's own
-        type. Any other spelling of it (`"07"`, upper-case hex) is a miss, never a query.
+        type. Any other spelling of it (`"07"`, upper-case hex) is a miss, never a query, and so is
+        a blank id and one that UTF-8 cannot write (an unpaired surrogate).
         """
         starved: MemoryError | None = None
         bound: object = None
         found: Rows = ()
         try:
             try:
-                if not user_id.strip():
+                if not user_id.strip() or as_text(user_id) is None:
                     return None
                 plan = await self._ready()
                 bound = self._sql.bound_user_id(plan, user_id)
@@ -215,6 +220,7 @@ class CoreStore(ABC):
                     dialect=discovered.dialect,
                     session_allowed=session_allowed,
                     user_allowed=user_allowed,
+                    drift_once=self._drift_once,
                 )
             return self._plan
 
@@ -223,8 +229,11 @@ class CoreStore(ABC):
 
     def _unavailable(self, error: BaseException, marker: str) -> AuthServiceUnavailable:
         """The refusal a lookup's database error becomes, the operator told once per kind (R47)."""
-        report_once(self._outage, error, marker)
-        return self._sql.lookup_unavailable(marker)
+        try:
+            report_once(self._outage, error, marker)
+            return self._sql.lookup_unavailable(marker)
+        finally:
+            del error  # as `report_once`
 
     @abstractmethod
     async def _columns(self) -> Discovered:
@@ -297,7 +306,7 @@ class SqlAlchemySessionStore(CoreStore):
     has one way of naming, `expiresAt` or `expires_at`, and records carry Better Auth's names either
     way. In a table with Better Auth's own names, a snake-case column is the application's. A table
     with two columns for a field a verdict rests on is a `ConfigurationError`, and so is a `user`
-    table with `banExpires` and no `banned`. See "Which schemas the SQL stores read" in
+    table with `banExpires` or `banReason` and no `banned`. See "Which schemas the SQL stores read" in
     `docs/stores.md`.
 
     **Ids the database generates.** Discovery also reads the type of the id columns
@@ -398,8 +407,8 @@ class SqlAlchemySessionStore(CoreStore):
             a positive, finite number of seconds within what Postgres accepts or is set on an
             engine that is not PostgreSQL, or - from `connect()` or the first lookup - if the
             schema cannot answer a lookup at all, if a table has two columns for a field a verdict
-            rests on, if a `user` table has the end of a ban and no `banned`, if an allow-list
-            names a column the table does not have, or if
+            rests on, if a `user` table has the end of a ban or its reason and no `banned`, if an
+            allow-list names a column the table does not have, or if
             `statement_timeout` is set on an engine in `AUTOCOMMIT` (from a lookup too, when the
             engine was switched after `connect()`).
     """
@@ -449,16 +458,19 @@ class SqlAlchemySessionStore(CoreStore):
     async def _select(self, statement: Select[Any], params: Mapping[str, Any]) -> Rows:
         # Only the database call is handed off. Its error is translated here, in the caller's
         # task, so an abandoned call that fails late has nobody to report to and trips no latch.
+        failed: Exception | None = None
         try:
             try:
                 return await self._handoff.run(partial(self._queried, statement, dict(params)))
             except self._sql.SQLAlchemyError as exc:
-                failure = self._unavailable(exc, self._sql.lookup_marker(params))
-            # Raised outside the `except` so no `__context__` links back to the DBAPIError whose
-            # str() embeds the token; `from None` clears `__cause__` as well (A1).
-            raise failure from None
+                failed = exc
+            # Reported and raised outside the `except`, so that no log handler finds the DBAPIError
+            # in flight and no `__context__` links back to it: its str() embeds the token. `from
+            # None` clears `__cause__` as well (A1).
+            raise self._unavailable(failed, self._sql.lookup_marker(params)) from None
         finally:
             params = {}  # as `fetch_session_by_token`; rebound, never cleared in place
+            failed = None
 
     async def _queried(self, statement: Select[Any], params: dict[str, Any]) -> Rows:
         try:

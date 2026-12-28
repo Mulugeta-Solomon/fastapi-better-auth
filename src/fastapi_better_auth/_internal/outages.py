@@ -9,9 +9,10 @@ A refusal counts only if nothing has been counted since its request began. That 
 things. Refusals that overlap count once, so a burst that fails together is one refusal and not
 fifty. And a lookup that began before the last verified session, and fails after it, says nothing.
 
-Two threads can run two event loops over one bridge, so a change is made under a
-`threading.Lock`, with no `await` inside. The state is one tuple and is replaced whole, so reading
-it takes no lock.
+A change is made under a `threading.Lock`, with no `await` inside, whichever thread makes it. The
+state is one tuple and is replaced whole, so reading it takes no lock. That is said of this state
+alone: a bridge belongs to one event loop, and a request that waits for a verifier's lock in a second
+loop is not woken by the first.
 """
 
 from __future__ import annotations

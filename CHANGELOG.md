@@ -22,7 +22,8 @@ each version are on the
   Auth writes one id into both. Code of your own can make them differ: a hook that gives a session
   another `userId`, or an id handed to Better Auth in a spelling that only your database takes for
   the same one, such as an upper-case uuid from the passkey plugin's `resolveUser`. Such a session is
-  now answered as signed out, with a `WARNING`.
+  now answered as signed out, with a `WARNING`. `SqlAlchemySessionStore` and `SyncStoreAdapter` answer
+  it the same way when your database takes the two ids for one.
 - **A `Transport` of your own has to give `status_code` as an `int`.** An answer whose status is
   anything else, such as `200.0` or a number type of another library, is now refused in every mode;
   a value that merely equalled 200 was taken for a 200. The `reason` says `<redacted>` where the
@@ -35,10 +36,11 @@ each version are on the
   generated `"expiresAt"` column that only copies `expires_at` for this library: the store reads
   `expires_at` itself. This refusal, and the one in the next note, comes at `await store.connect()`.
   Without that call the application starts, and every request that needs the store is a `500`.
-- **A SQL store does not start on a `user` table with `banExpires` and no `banned`,** nor on one with
-  snake-case names that has `ban_expires` and no `banned`. Better Auth's admin plugin declares the two
-  together, so `banned` may have another name there, and the store would not see a ban. Give the store
-  a view that names it `banned`; see
+- **A SQL store does not start on a `user` table with `banExpires` or `banReason` and no `banned`,** nor
+  on one with `ban_expires` or `ban_reason` and no `banned`, unless `emailVerified`, `createdAt` or
+  `updatedAt` shows that the table has Better Auth's own names: a snake-case column is yours there.
+  Better Auth's admin plugin declares them together with `banned`, so `banned` may have another name
+  there, and the store would not see a ban. Give the store a view that names it `banned`; see
   [Which schemas the SQL stores read](docs/stores.md#which-schemas-the-sql-stores-read).
 - **A `user` table with snake-case names, beside a `session` table with Better Auth's own, is read as
   Better Auth's.** Your user model gets `emailVerified`, `createdAt` and `updatedAt` where it got
@@ -49,6 +51,15 @@ each version are on the
   `ban_expires`. If `ban_expires` or `ban_reason` there is a column of your own, give the store a view
   without it. On SQLite a date that cannot be read, such as one in seconds, is a `401`. In a table with
   Better Auth's own names, a snake-case column is still yours.
+- **From a SQL store, an `emailVerified` that is no boolean reaches your user model as it is
+  stored,** on every database. A boolean is `true` or `false`, `0` or `1`, or a single byte 0 or 1.
+  On PostgreSQL two of these were a `401` and are accepted now: a `bytea` of one such byte, and a
+  number 0 or 1 where your user model takes only a real boolean. The library's `User` still reads a
+  word or a number that pydantic takes for a boolean, such as `'false'`, and it refuses anything
+  else, such as the time of the verification: that request is a `401`. This refusal writes no line
+  in the log: only its `reason` names the field. If your column holds such a value, declare
+  `email_verified` in your user model as what it is, or give the store a view that has a boolean
+  there.
 - **The `reason` of a failed fetch names the HTTP client's own error,** such as `[ConnectError]`,
   where it said `[TransportFailure]` for every one of them. This is the `reason` of an
   `AuthServiceUnavailable` from `RemoteVerifier` or `JwtVerifier` with `HttpxTransport` or
@@ -56,6 +67,25 @@ each version are on the
   raises at startup. If you search your logs for `[TransportFailure]`, search for the class names
   instead. A timeout reads as before, and so does an error from a `Transport` of your own, unless its
   class name is no plain label (ASCII letters, digits and `_`, at most 64): it reads `[<redacted>]`.
+
+### Security
+
+- **`SqlAlchemySessionStore` and `SyncStoreAdapter` could hand on `emailVerified` as true when the
+  database says false.** Where the database has no boolean type of its own, such as SQLite and
+  MySQL, they read every value that is neither empty nor the number 0 as `True`, also a MySQL
+  `BIT(1)` that holds 0, or the text `'false'` on SQLite. You are affected if your `emailVerified`
+  column holds such values and your application decides something on `session.user.email_verified`.
+  Better Auth's own migration makes neither column. The stores now read a `BIT(1)` as the boolean
+  it is and hand on any other value as it is stored; see the upgrade note above. Upgrade, and look
+  again at what was allowed to users whose column does not say true.
+- **`SqlAlchemySessionStore` and `SyncStoreAdapter` could answer a session with another user.** They
+  left it to the database to find the user of a session. Where its collation ignores case or accents,
+  as MySQL's default does, or spaces at the end, a session whose own user no longer exists could be
+  answered with a user whose `id` differs only in that, such as `ann` for `Ann`. You are affected on
+  such a database if sessions can outlive their user and two of your ids can differ only in that. The
+  stores now compare the session's `userId` with the `id` of the user they read, both as text, and
+  answer a miss with a `WARNING` when the two differ. Upgrade, and delete the sessions whose user is
+  gone.
 
 ### Added
 
@@ -108,6 +138,20 @@ each version are on the
 - **`Session.impersonated_by` was `None` when the stored `impersonatedBy` was a number.**
   `RedisSessionStore` and `RemoteVerifier` now read an integer as its decimal text, as the SQL
   stores do for an integer column. `Session.raw` still holds the number.
+- **A token or a user id that UTF-8 cannot write is a miss in every store,** and nothing is sent to the
+  database or to Redis. `fetch_session_by_token()` and `fetch_user_by_id()` raised a
+  `UnicodeEncodeError` for a `str` with an unpaired surrogate. No cookie can carry one; an id that
+  your own route hands to the store can.
+- **The `WARNING` that names Better Auth's columns a table does not have comes once per store object,**
+  also while the store refuses the other table with a `ConfigurationError` and reads the schema again
+  on every lookup. It comes again only when other columns are missing.
+- **A line about a session store is written after its error has been handled,** so a log handler of
+  yours that reads `sys.exc_info()` by itself finds no error there. What the lines say, and how often
+  they come, has not changed.
+- **An error of your own keeps its cause when a log handler raises it again.** An exception that
+  escapes your verifier, rule or membership lookup is logged at `ERROR`, and what a handler raises
+  there is dropped. If that is the same exception, it now keeps its traceback and its cause for
+  another handler that writes its records later.
 
 ### Documentation
 

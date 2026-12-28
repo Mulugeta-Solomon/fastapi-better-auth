@@ -157,6 +157,18 @@ because a ban is this library's business to enforce. A name the live table does 
 `ConfigurationError` at `connect()`, beside the missing-column one. `RedisSessionStore` has no
 equivalent — it reads one stored JSON document, and a document has no SELECT to narrow.
 
+**`emailVerified` and `banned` are booleans when the column holds one:** `true` or `false`, or `0`
+or `1`. A `banned` that holds anything else is a miss (a `401`) with a `WARNING`: with a MySQL
+`BIT(1)`, that is every user who has a value there. An `emailVerified` may also be a single byte 0
+or 1, and one that holds anything else reaches your user model as it is stored. The library's
+`User` reads the words and numbers that pydantic takes for a boolean, such as `'false'`, and
+refuses the rest, such as a date: the request is then a `401`.
+
+**The session's `userId` and the user's `id` must be the same.** The database finds the user, and its
+collation can match another spelling, such as `Ann` for `ann`. The store compares the two after the
+read. If they differ, the lookup is a miss and a `WARNING` is logged. Give both columns the same type:
+an upper-case uuid kept as text, beside a real uuid column, is refused.
+
 ### Which schemas the SQL stores read
 
 Both SQL stores read the tables these make, and need no setting to tell them apart:
@@ -176,7 +188,8 @@ the store decides once for each table:
   `createdAt`, `updatedAt`, `ipAddress` and `userAgent` without its snake-case form beside it, or has
   none of the six in snake case. For the `user` table the three `emailVerified`, `createdAt` and
   `updatedAt` decide in the same way. A snake-case column in such a table is yours: it keeps its name
-  and its value, and the store gives it no meaning, also when it is called `ban_expires`.
+  and its value, and the store gives it no meaning, also when it is called `ban_expires`. There is one
+  exception, a table without `banned`: see below.
 - **Snake-case names**, otherwise.
 
 `session.raw` and your user model get Better Auth's own names either way, such as `expiresAt`. That
@@ -196,21 +209,23 @@ Two columns for `impersonatedBy` or `emailVerified` are one `WARNING`, and the o
 own name is read. Beside any other Better Auth column, the snake-case one is taken for your own and
 passed on.
 
-**A `user` table with `banExpires` and no `banned` stops the store**, and so does one with snake-case
-names that has `ban_expires` and no `banned`. Better Auth's admin plugin declares the two together,
-so `banned` may have another name there, and the store would not see a ban. Give the store a view
-that names it `banned`, as below. If Better Auth does not use the admin plugin, remove the column, or
-give the store a view without it.
+**A `user` table with `banExpires` or `banReason` and no `banned` stops the store**, and so does one
+with `ban_expires` or `ban_reason` and no `banned`, unless `emailVerified`, `createdAt` or `updatedAt`
+shows that the table has Better Auth's own names: there the snake-case column is yours. A table or a
+view with none of the three shows nothing, so it is stopped too. Better Auth's admin plugin declares
+these columns together with `banned`, so `banned` may have another name there, and the store would not
+see a ban. Give the store a view that names it `banned`, as below. If Better Auth does not use the
+admin plugin, remove the column, or give the store a view without it.
 
 **The SQL stores do not read these two:**
 
 - **A column renamed with Better Auth's `fields` option.** The store looks for no other names than
   those above, and in a table with Better Auth's own names a snake-case one is such another name. A
   renamed `expiresAt` or `userId` stops the store, unless the table has a column of your own under
-  one of the two names: the store then reads yours. A renamed `banned` beside `banExpires` stops it
-  as well. **If `banned` and `banExpires` are both renamed, the store takes the table for one
-  without the admin plugin: it sees no ban, refuses nobody for one, and logs nothing.** If only
-  `banExpires` is renamed, a ban that has ended is still refused.
+  one of the two names: the store then reads yours. A renamed `banned` beside `banExpires` or
+  `banReason` stops it as well. **If `banned`, `banExpires` and `banReason` are all renamed, the store
+  takes the table for one without the admin plugin: it sees no ban, refuses nobody for one, and logs
+  nothing.** If only `banExpires` is renamed, a ban that has ended is still refused.
 - **SQLite dates in seconds.** Better Auth's Drizzle generator declared dates
   `{ mode: "timestamp" }`, which is seconds, before 1.3.24. Such a session is a miss (a `401`), and
   a `WARNING` on every lookup names the column and says that it "is a number, but not whole

@@ -3,7 +3,7 @@
 One table has one way of naming: Better Auth's own names, or the snake-case ones its Drizzle
 generator makes. `test_own_name_tables.py` holds the first kind; this holds the second, and what a
 table of either kind is refused for: two columns for a field a verdict rests on, and a ban's end
-with no `banned` beside it.
+or reason with no `banned` beside it.
 """
 
 from __future__ import annotations
@@ -394,7 +394,7 @@ async def test_a_refused_table_repeats_no_line_about_the_other_one(
     assert said(records) == []
 
 
-# ---------------------------------------------------------------- a ban's end without `banned`
+# ---------------------------------------------------------------- a ban's columns without `banned`
 
 
 @pytest.mark.anyio
@@ -419,13 +419,71 @@ async def test_a_bans_end_without_banned_is_refused(
     )
 
 
-@pytest.mark.parametrize("columns", [USER_COLUMNS, SNAKE_USER], ids=["own", "snake"])
-def test_a_bans_reason_without_banned_is_no_reason_to_refuse(columns: tuple[str, ...]) -> None:
-    ends = {"banned", "banExpires", "ban_expires"}
+NARROW = ("id", "email", "is_banned")
+"""None of the fields that say which way of naming a `user` table has."""
+UNSEEN: dict[str, tuple[tuple[str, ...], str]] = {
+    "own names, a reason": (("id", "createdAt", "banReason"), "banReason"),
+    "snake-case names, a reason": (("id", "created_at", "ban_reason"), "ban_reason"),
+    "snake-case names, an own reason": (("id", "created_at", "banReason"), "banReason"),
+    "neither, an end": ((*NARROW, "banExpires"), "banExpires"),
+    "neither, a snake-case end": ((*NARROW, "ban_expires"), "ban_expires"),
+    "neither, a reason": ((*NARROW, "banReason"), "banReason"),
+    "neither, a snake-case reason": ((*NARROW, "ban_reason"), "ban_reason"),
+    "neither, both": ((*NARROW, "ban_reason", "ban_expires"), "ban_expires"),
+    "own names, both": (("id", "createdAt", "banReason", "banExpires"), "banExpires"),
+    "own names, a reason and an own ban_expires": (
+        ("id", "createdAt", "ban_expires", "banReason"),
+        "banReason",
+    ),
+}
 
-    plan = planned(user=tuple(name for name in columns if name not in ends))
 
-    assert "banReason" in plan.user_columns
+@pytest.mark.parametrize(("columns", "sign"), UNSEEN.values(), ids=list(UNSEEN))
+def test_a_column_of_a_ban_without_banned_is_refused_by_its_name(
+    columns: tuple[str, ...], sign: str
+) -> None:
+    with pytest.raises(ConfigurationError) as caught:
+        planned(user=columns)
+
+    assert str(caught.value).startswith(f"table user has {sign} and no column named banned. ")
+    assert f"remove {sign}, or give the store a view without it." in str(caught.value)
+
+
+@pytest.mark.parametrize("columns", [columns for columns, _ in UNSEEN.values()], ids=list(UNSEEN))
+def test_with_banned_beside_it_each_of_them_is_read(columns: tuple[str, ...]) -> None:
+    assert "banned" in planned(user=(*columns, "banned")).user_columns
+
+
+@pytest.mark.parametrize("sign", ["ban_expires", "ban_reason"])
+@pytest.mark.parametrize("own", ["emailVerified", "createdAt", "updatedAt"])
+def test_beside_better_auths_own_names_a_snake_case_column_is_the_applications(
+    own: str, sign: str
+) -> None:
+    plan = planned(user=("id", own, sign))
+
+    assert plan.user_columns[-1] == sign
+
+
+@pytest.mark.parametrize("columns", [("id",), NARROW, ("id", "email", "ban_until")], ids=" ".join)
+def test_a_narrow_table_with_no_column_of_a_ban_is_read(columns: tuple[str, ...]) -> None:
+    assert planned(user=columns).user_columns[0] == "id"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("call", ["connect", "lookup", "request"])
+async def test_a_view_that_shows_neither_way_of_naming_is_refused_at_each_way_in(
+    build: StoreFixture, call: str
+) -> None:
+    path = build.fresh_path()
+    opened(build, "drizzle")
+    run_sql(
+        path,
+        'CREATE VIEW narrow AS SELECT id, email, banned AS is_banned, ban_expires FROM "user"',
+    )
+    store, _ = build.over(path, user_table="narrow")
+
+    with pytest.raises(ConfigurationError, match="table narrow has ban_expires and no column"):
+        await called(store, call)
 
 
 def test_of_several_reasons_the_two_columns_are_said_first_and_the_ban_last() -> None:

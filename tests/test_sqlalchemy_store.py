@@ -156,8 +156,8 @@ class TestFetchSessionByToken:
 
     @pytest.mark.anyio
     async def test_a_session_whose_user_row_is_gone_is_a_miss(self, build: Build) -> None:
-        """The foreign key cascades, so this cannot happen upstream; if it ever does, a session
-        with no user behind it is not one anybody should be authenticated by."""
+        """A foreign key that cascades removes such a session, and not every database has one. A
+        session with no user behind it is not one anybody should be authenticated by."""
         store, _log = build(users=())
 
         assert await store.fetch_session_by_token(TOKEN) is None
