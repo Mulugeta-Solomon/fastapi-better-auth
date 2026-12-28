@@ -42,9 +42,10 @@ BETTER_AUTH_TABLE_HEADING = "## Better Auth"
 BETTER_AUTH_COLUMN = "better-auth"
 CANARY_LANE = "canary"
 GATING_LANE = "gating"
-GATING_ROWS = 7
+GATING_ROWS = 9
 """One gating row per harness posture: the default, Redis secondary storage, strict, throttled,
-the production cookie posture, and database-generated serial and uuid ids."""
+the production cookie posture, database-generated serial and uuid ids, kept session rows, and the
+`customSession` plugin."""
 HARNESS_PINNED = ("better-auth", "auth")
 """The two npm packages the harness pins to one Better Auth release: the server and its CLI."""
 CANARY_MATRICES = 2

@@ -1,5 +1,5 @@
 import { betterAuth } from "better-auth";
-import { admin, bearer, jwt } from "better-auth/plugins";
+import { admin, bearer, customSession, jwt } from "better-auth/plugins";
 import Redis from "ioredis";
 import { pool } from "./database.mjs";
 
@@ -73,6 +73,11 @@ const session = {
   ...(storeSessionInDatabase !== undefined && { storeSessionInDatabase }),
   ...(preserveSessionInDatabase !== undefined && { preserveSessionInDatabase }),
 };
+// The custom-session server (:3108): the plugin replaces what `get-session` answers, so it goes
+// last. `customised` in a body is how the live lane knows that the plugin wrote it.
+const customised = switchSetting("CUSTOM_SESSION")
+  ? [customSession(async ({ user, session }) => ({ user, session, customised: true }))]
+  : [];
 const advanced = {
   ...(useSecureCookies !== undefined && { useSecureCookies }),
   ...(cookiePrefix !== undefined && { cookiePrefix }),
@@ -89,7 +94,7 @@ export const auth = betterAuth({
   emailAndPassword: { enabled: true },
   // admin() is what puts banned/banReason/banExpires on user and impersonatedBy on
   // session; without it those columns do not exist at all.
-  plugins: [jwt(), bearer({ requireSignature }), admin()],
+  plugins: [jwt(), bearer({ requireSignature }), admin(), ...customised],
   ...(rateLimit && { rateLimit }),
   ...(Object.keys(advanced).length > 0 && { advanced }),
   ...(Object.keys(session).length > 0 && { session }),

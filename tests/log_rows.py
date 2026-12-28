@@ -327,7 +327,11 @@ ROWS: dict[str, Row] = {
     ),
     "a 503 to the bearer rung": Row(
         TRANSIENT,
-        lambda: remote_twice(bearer_answering(UNAVAILABLE), refuse_unsigned_bearer=True),
+        lambda: remote_twice(
+            bearer_answering(UNAVAILABLE),
+            refuse_unsigned_bearer=True,
+            secret=remote_fixtures.SECRET,
+        ),
         (401, 401),
     ),
     "a session get-session answers that cannot be read": Row(

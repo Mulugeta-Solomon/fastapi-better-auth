@@ -224,8 +224,11 @@ class RemoteVerifier:
             Off, that rung logs one advisory warning per process and serves. On, it is a contract
             failure: `prepare()` raises `ConfigurationError` naming
             `bearer({ requireSignature: true })`, and a lazily-probed verifier raises on every
-            request. Either way it reads only whether a `set-cookie` came back, never its value,
-            and never replays a real credential.
+            request. It needs `secret` or `secrets`: the probe also signs a cookie of a session that
+            does not exist and refuses a server that does not set it again, because there it could
+            not have seen a permissive posture. Only `prepare()` finds a wrong secret this way: on a
+            request the signature check comes first, and refuses it. It reads the names of the
+            cookies that come back, never a value, and never replays a real credential.
         clock: A monotonic clock, injected so the cache TTL, the backoff latch, the probe-retry
             window and the minute between two log lines about one cause are testable without
             sleeping. It never decides a refusal; `now` does.
@@ -246,7 +249,7 @@ class RemoteVerifier:
             not an origin, a `csrf` that is `None` or not a `CsrfPolicy`, a `transport` that is not
             one, both of `secret`/`secrets`, a non-`SharedSecret` entry, a blank or illegal
             `cookie_name`/`secure_prefix`, a non-bool `secure_cookies` or `refuse_unsigned_bearer`,
-            a malformed `base_path`, a
+            `refuse_unsigned_bearer` without `secret` or `secrets`, a malformed `base_path`, a
             `concurrency`/`queue_timeout`/`negative_ttl`/`max_remembered`/`max_bytes` out of range,
             a non-callable `clock`, or a `now` that is neither `None` nor callable.
     """
@@ -288,7 +291,9 @@ class RemoteVerifier:
         self._concurrency = validated_concurrency(concurrency)
         self._queue_timeout = validated_queue_timeout(queue_timeout)
         self._max_bytes = validated_cap(max_bytes)
-        self._refuse_unsigned_bearer = validated_refuse_unsigned_bearer(refuse_unsigned_bearer)
+        self._refuse_unsigned_bearer = validated_refuse_unsigned_bearer(
+            refuse_unsigned_bearer, self._secrets
+        )
         self._clock = validated_clock(clock)
         self._refusal_clock = RefusalClock(now, owner="RemoteVerifier")
         self._uri = f"{self._origin}{self._base_path}{GET_SESSION_PATH}{GET_SESSION_QUERY}"
@@ -373,7 +378,8 @@ class RemoteVerifier:
         Two failure classes are handled differently. A **contract** failure - a redirect, a `4xx`
         other than `408`/`425`/`429`, a non-JSON or non-null body, a session document from a bare
         request, an answer whose status is no `int`, which only a `Transport` of your own can give,
-        and under `refuse_unsigned_bearer=True` an upstream that accepts an unsigned bearer token -
+        and under `refuse_unsigned_bearer=True` an upstream that accepts an unsigned bearer token, or
+        that does not show whether it does -
         is a permanent fact about the deployment: it is remembered, and every later `prepare()`
         and `verify()` re-raises it. A **reachability** failure at startup - a
         timeout, a refused connection, or a transient status (`408`, `425`, `429`, any `5xx`) - is
@@ -418,7 +424,8 @@ class RemoteVerifier:
         detector: a session document from a bare request means the transport is replaying a
         retained cookie. A second request checks whether the bearer plugin is in the permissive
         `requireSignature: false` posture: with `refuse_unsigned_bearer=False` it logs one warning
-        and never refuses, with `True` it refuses.
+        and never refuses, with `True` it refuses, and then a third request with a cookie signed by
+        the configured secret checks that a cookie the server sets arrives here.
 
         This is the raw one-shot probe. `prepare()` is the memoized, fail-closed version an
         operator wires into startup.
@@ -428,7 +435,7 @@ class RemoteVerifier:
                 `408`/`425`/`429`, a non-JSON or non-null body, a session document from a bare
                 request, an answer whose status is no `int`, which only a `Transport` of your own
                 can give, or (under `refuse_unsigned_bearer`) an upstream that accepts an unsigned
-                bearer token. The reason names the URI.
+                bearer token or does not show whether it does. The reason names the URI.
             AuthServiceUnavailable: A reachability failure - the server could not be reached, or
                 answered a transient status (`408`, `425`, `429`, any `5xx`).
         """
@@ -440,6 +447,8 @@ class RemoteVerifier:
                     uri=self._uri,
                     max_bytes=self._max_bytes,
                     refuse_unsigned_bearer=self._refuse_unsigned_bearer,
+                    keyring=self._secrets,
+                    cookie_name=self._base,
                 )
                 return
             except MemoryError as exc:
@@ -600,8 +609,8 @@ class RemoteVerifier:
         outbound gate, because the probe is itself outbound).
 
         A confirmed probe returns at once. A remembered contract failure re-raises permanently. An
-        unconfirmed verifier probes under the lock, throttled to one attempt per
-        `PROBE_RETRY_INTERVAL`; between attempts every request is `AuthServiceUnavailable` - never
+        unconfirmed verifier probes under the lock, and not within `PROBE_RETRY_INTERVAL` of the end
+        of an attempt that failed; between attempts every request is `AuthServiceUnavailable` - never
         fail-open. The lock collapses a first-request burst into one probe. A transient status
         (`408`, `425`, `429`, any `5xx`) takes the same window as a timeout: the probe raises it
         as `AuthServiceUnavailable`, so it is never remembered and the stamp spaces the retry.
@@ -635,27 +644,42 @@ class RemoteVerifier:
 
     async def _attempt_probe(self, to_a_request: bool) -> None:
         """One probe attempt under the lock. Contract failures are remembered permanently; a
-        reachability failure (a transient status included) keeps its stamp, which is what spaces
-        the next attempt; a cancelled attempt rolls back its stamp so it does not spend the retry
-        window (D-196)."""
+        reachability failure (a transient status included) is stamped again as it ends, which is
+        what spaces the next attempt; a cancelled attempt rolls back its stamp so it does not spend
+        the retry window (D-196).
+
+        As it ends, because several slow answers can outlast the window: counted from the start, it
+        would be over already, and each request that waited for this attempt would make another."""
         previous = self._probe_attempted_at
         self._probe_attempted_at = self._clock()
         cancelled = anyio.get_cancelled_exc_class()
+        unavailable: AuthServiceUnavailable | None = None
         try:
             await run_probe(
                 self._transport,
                 uri=self._uri,
                 max_bytes=self._max_bytes,
                 refuse_unsigned_bearer=self._refuse_unsigned_bearer,
+                keyring=self._secrets,
+                cookie_name=self._base,
                 outage=self._probe_outage,
                 unreachable=self._outage if to_a_request else None,
             )
         except ConfigurationError as contract:
             self._contract_failure = str(contract)
             raise
+        except AuthServiceUnavailable as refusal:
+            unavailable = refusal
         except cancelled:
             self._probe_attempted_at = previous
             raise
+        if unavailable is not None:
+            try:
+                # Outside the handler, so a clock that raises carries no chain.
+                self._probe_attempted_at = self._clock()
+                raise unavailable
+            finally:
+                unavailable = None
         self._probed_ok = True
         self._outage.completed()
 

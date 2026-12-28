@@ -66,8 +66,9 @@ excluded by default (`addopts = "-m 'not e2e and not mysql'"` in `pyproject.toml
 
 The servers are defined in `harness/docker-compose.yml`: Better Auth on Node with Postgres, and
 optional profiles for Redis secondary storage, the strict `bearer` posture, a rate-limited
-`get-session`, and `postures`, which runs the production cookie settings and the two servers whose
-database generates serial or uuid ids. Start every profile, as CI does, then run the marked tests:
+`get-session`, and `postures`, which runs the production cookie settings, the `customSession`
+plugin and the two servers whose database generates serial or uuid ids. Start every profile, as CI
+does, then run the marked tests:
 
 ```bash
 docker compose -f harness/docker-compose.yml --profile redis --profile strict --profile throttled --profile postures up --build -d --wait
@@ -92,11 +93,12 @@ published on `127.0.0.1` only. If a default port is taken on your machine, set t
 `HARNESS_*_PORT` variable (for example `HARNESS_POSTGRES_PORT`) before both commands: Compose and
 the tests read the same variables. The tests can also be pointed at other servers with
 `HARNESS_URL`, `REDIS_HARNESS_URL`, `STRICT_HARNESS_URL`, `THROTTLED_HARNESS_URL`,
-`COOKIES_HARNESS_URL`, `SERIAL_HARNESS_URL`, `UUID_HARNESS_URL`, `HARNESS_POSTGRES_URL`,
-`HARNESS_SERIAL_POSTGRES_URL`, `HARNESS_UUID_POSTGRES_URL` and `HARNESS_REDIS_URL` (defaults in
-`tests/e2e/conftest.py`). A Postgres volume created before the serial and uuid databases existed
-lacks them: take the harness down with `down -v` once. Locally, a test whose profile is not
-running is skipped with a reason; in CI it fails. `harness/README.md` describes each server.
+`COOKIES_HARNESS_URL`, `PRESERVE_HARNESS_URL`, `CUSTOM_SESSION_HARNESS_URL`, `SERIAL_HARNESS_URL`,
+`UUID_HARNESS_URL`, `HARNESS_POSTGRES_URL`, `HARNESS_SERIAL_POSTGRES_URL`,
+`HARNESS_UUID_POSTGRES_URL` and `HARNESS_REDIS_URL` (defaults in `tests/e2e/conftest.py`). A Postgres
+volume created before the serial and uuid databases existed lacks them: take the harness down with
+`down -v` once. Locally, a test whose profile is not running is skipped with a reason; in CI it
+fails. `harness/README.md` describes each server.
 
 ### The tests on MySQL
 
