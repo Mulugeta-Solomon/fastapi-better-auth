@@ -84,10 +84,9 @@ async def prove(store: SessionStore, lookup_timeout: float | None) -> None:
         # Outside the handler, and from None: the driver's error can carry the DSN and the token.
         raise ConfigurationError(
             f"CookieVerifier could not {doing} in its {safe_label(class_name(type(store)))} during"
-            f" startup ({failure}). Every request with a session cookie would be refused. A store"
-            " that cannot answer at boot is a deployment that should not take traffic. Fix"
-            " reachability, or what the store's login may read, or omit startup()/lifespan to"
-            " leave it to the first request."
+            f" startup ({failure}). A request with a session cookie may be refused. Fix"
+            " reachability, what the store's login may read, or what a store of your own needs"
+            " before it can answer; or omit startup()/lifespan to leave it to the first request."
         ) from None
     finally:
         MADE_UP_LOOKUP.reset(noting)

@@ -212,13 +212,13 @@ async def read_a_watermark(store: object, user_id: str) -> None:
     store itself is asked for its lookup, not its class: a test puts a stub on either.
     """
     lookup: object = getattr(store, "fetch_session_by_token", None)
-    if getattr(lookup, "__func__", None) is not OUR_LOOKUP:
+    owner: Any = getattr(lookup, "__self__", None)
+    if getattr(lookup, "__func__", None) is not OUR_LOOKUP or owner is None:
         return
-    # As `statement_bound`: the client and the prefix are no public names. Of the store the lookup
-    # belongs to, which a store that lends it is not.
-    kept = vars(getattr(lookup, "__self__", None))
-    client: _Client = kept["_client"]
-    await client.get(watermark_key(kept["_prefix"], user_id))
+    # Read as the lookup reads them, since a subclass may have either as a property. Of the store
+    # the lookup belongs to, which a store that lends it is not.
+    client: _Client = owner._client
+    await client.get(watermark_key(owner._prefix, user_id))
 
 
 class RedisSessionStore:

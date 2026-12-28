@@ -227,8 +227,8 @@ class JwksClient:
             every key is past its grace period, until it signs the next token.
 
         Raises:
-            ConfigurationError: One of ours that the transport raises, as it is; so does any other
-                error `_refresh` lets through. Inside the window of such a fetch, one that names
+            ConfigurationError: One that the transport raises, as it is; so does any other error
+                `_refresh` lets through. Inside the window of such a fetch, one that names
                 its class: nothing else would say why there is no key.
         """
         fault: str | None = None
@@ -249,8 +249,8 @@ class JwksClient:
         if raised is not None:
             raise ConfigurationError(
                 f"JwtVerifier has no key set: the last fetch of {self._uri} raised {raised}, and"
-                f" the next may start {self._refetch_interval:g} seconds after it. Put right what"
-                " that error named."
+                f" the next may start {self._refetch_interval:g} seconds after it. That error says"
+                " why there is no key set."
             )
         return fault
 

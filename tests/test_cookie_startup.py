@@ -599,11 +599,11 @@ async def test_a_redis_store_that_gives_its_client_through_a_property_is_asked_f
 
     class Lazy(RedisSessionStore):
         @property
-        def _client(self) -> Any:  # pyright: ignore[reportIncompatibleVariableOverride]
+        def _client(self) -> Any:
             return client
 
         @_client.setter
-        def _client(self, value: Any) -> None:
+        def _client(self, value: Any) -> None:  # pyright: ignore[reportIncompatibleVariableOverride]
             """What the constructor was given is not kept."""
 
     await verifier(Lazy(client=RecordingRedis())).prepare()

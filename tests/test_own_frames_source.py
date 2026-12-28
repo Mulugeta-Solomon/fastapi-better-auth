@@ -119,7 +119,7 @@ UNCOVERED_CALLS: dict[Named, Exempt] = {
         7,
         "its place in the queue, and its task's id",
     ),
-    ("redis_store.py", "read_a_watermark"): (7, "a made-up user id"),
+    ("redis_store.py", "read_a_watermark"): (6, "a made-up user id"),
     ("redis_store.py", "RedisSessionStore.__aexit__"): (2, LEAVES),
     ("redis_store.py", "RedisSessionStore.aclose"): (2, CLIENT),
     ("remote_probe.py", "_advise"): (10, "a made-up token"),

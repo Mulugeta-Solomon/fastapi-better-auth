@@ -59,9 +59,12 @@ answer it. The `ConfigurationError` names the store's class and the driver's err
   reached, or refused the login.
 - A class of your own: a store you wrote raised it. For a token it does not know, a store answers
   `None`; it is asked for one here, also in a test that runs the lifespan.
-- `RuntimeError`, `AttributeError` or `InterfaceError`, only in a test suite: the application was
-  started a second time, on another event loop. See
-  [Testing](testing.md#when-the-application-has-a-lifespan).
+- `RuntimeError`, `AttributeError` or `InterfaceError`: the store's connections belong to another
+  event loop. A test suite started the application a second time, see
+  [Testing](testing.md#when-the-application-has-a-lifespan); or a script ran
+  `asyncio.run(auth.startup())` before the server, see
+  [Session stores](stores.md#reading-the-schema-at-startup). Or the pool is not open yet: your
+  lifespan opens it after `auth.startup()`.
 
 A message about a missing table or column comes from the store itself. See
 [Mode A](mode-a-cookie.md#start-up).

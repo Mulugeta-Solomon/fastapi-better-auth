@@ -145,8 +145,8 @@ application a stub store and a stub `Transport`. `TestClient(app)` without `with
 An application that is started twice, each time on an event loop of its own, can fail at the second
 start: asyncpg and redis-py keep connections that belong to the first loop. Close them in the lifespan,
 after the `yield`: `await engine.dispose()`, `await store.aclose()` for a `RedisSessionStore(url=...)`,
-or `aclose()` on a client of your own. An application per test, or one `TestClient` for all of them,
-works too.
+or `aclose()` on a client of your own. One `TestClient` for all tests works too, and so does an
+application per test, if each has an engine or a client of its own.
 
 ## Moving the verifier's clock
 

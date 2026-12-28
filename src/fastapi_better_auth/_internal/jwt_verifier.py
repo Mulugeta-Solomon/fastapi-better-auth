@@ -219,9 +219,11 @@ class JwtVerifier:
         seconds. It spends the window of ten seconds between two fetches, as any fetch does.
 
         Raises:
-            ConfigurationError: A wrong answer. The message names the address and what was wrong. An
-                error of this library's that a transport raises itself leaves as it is; a second
-                call in the ten seconds after it raises this one, with the first one's class.
+            ConfigurationError: A wrong answer. The message names the address and what was wrong.
+                One that a transport raises itself leaves as it is, and so does a `SessionError`,
+                such as `InvalidCredential`; an `AuthServiceUnavailable` does not, it is the
+                `WARNING` and a start. A second call in the ten seconds after such an error raises
+                this one, with the first one's class.
         """
         starved: MemoryError | None = None
         try:
@@ -231,9 +233,9 @@ class JwtVerifier:
                     return
                 raise ConfigurationError(
                     f"JwtVerifier got no key set it can use during startup: {fault}. Every bearer"
-                    " token would be refused. Check base_url=, that Better Auth's jwt plugin is"
-                    " mounted there, and algorithms=; or omit startup()/lifespan to let the first"
-                    " token fetch the key set instead."
+                    " token would be refused. Unless the fault itself says what to change, check"
+                    " base_url=, that Better Auth's jwt plugin is mounted there, and algorithms=;"
+                    " or omit startup()/lifespan to let the first token fetch the key set instead."
                 )
             except MemoryError as exc:
                 starved = exc

@@ -45,16 +45,18 @@ each version are on the
   leave a fault to the first request, as it was, do not pass `auth.lifespan` and do not call
   `auth.startup()`.
 - **With several workers, one that cannot start can make the server stop the others too,** as uvicorn
-  does. So a worker that is replaced while the database is away can take healthy ones with it. That is
-  already so with `await store.connect()` in a lifespan, and in Mode C.
+  does since 0.50.0; before, it started a new worker again and again. So a worker that is
+  replaced while the database is away can take healthy ones with it. That is already so with
+  `await store.connect()` in a lifespan, and in Mode C.
 - **A test that runs `auth.lifespan` now reaches the store and the key set.** A stub store gets one
   `fetch_session_by_token()` with a token it was never given, and a stub `Transport` gets one `get()`
   that a test may not have counted. A stub store that raises there stops the application. So does a
   stub `Transport` that answers something that is no key set, such as `{}` or a mock's own status;
-  one that raises is a `WARNING`, and the application starts. `app.dependency_overrides` does not
-  change that: it replaces what a route asks, not what the lifespan runs. Without a stub, the test
-  asks your real database and auth server. A suite that starts one application more than once can fail
-  at the second start; [Testing](docs/testing.md#when-the-application-has-a-lifespan) says what helps.
+  one that raises is a `WARNING`, and the application starts, except for a `ConfigurationError` or an
+  `InvalidCredential` of this library, which stops it. `app.dependency_overrides` does not change
+  that: it replaces what a route asks, not what the lifespan runs. Without a stub, the test asks your
+  real database and auth server. A suite that starts one application more than once can fail at the
+  second start; [Testing](docs/testing.md#when-the-application-has-a-lifespan) says what helps.
 - **`CookieVerifier` and `JwtVerifier` have a `prepare()`,** so `isinstance(verifier,
   PreparedVerifier)` is true for them, and for a subclass of yours, which then takes part in the
   start.

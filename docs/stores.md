@@ -576,11 +576,13 @@ driver's own `connect_timeout`. `connect()` has no limit of its own.
 
 **Start up on the event loop that serves the requests,** as a lifespan does. The connections an
 asynchronous driver and redis-py keep in their pool belong to the loop that opened them. After
-`asyncio.run(auth.startup())` in a script that then runs the server, the first request can be refused.
+`asyncio.run(auth.startup())` in a script that then runs the server, an application with
+`auth.lifespan` can fail to start, and without it the first request can be refused.
 
 **With several workers, one that cannot start can make the server stop the others too,** as uvicorn
-does. So a worker that is replaced while the database is away can take healthy ones with it. That
-holds for `auth.startup()` in every mode, and for `connect()` in a lifespan.
+does since 0.50.0; before, it started a new worker again and again. So a worker that is replaced
+while the database is away can take healthy ones with it. That holds for
+`auth.startup()` in every mode, and for `connect()` in a lifespan.
 
 ## Integer and uuid ids
 
