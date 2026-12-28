@@ -46,6 +46,9 @@ GOLDEN_CLAIMS: dict[str, Any] = VECTOR["claims"]
 GOLDEN_KID: str = VECTOR["header"]["kid"]
 
 LIFETIME = 900
+OUTLASTS_A_RUN = 86_400
+"""Seconds, for a token signed when its module is imported: a run can reach it more than `LIFETIME`
+later. The verifier that reads it takes this as `max_token_lifetime`; none accepts a higher one."""
 OTHER_ORIGIN = "https://auth.other.example"
 SUBJECT = "cIrUeXmXVG5Kg0Pzt4rCozIxLv3oeOMG"
 

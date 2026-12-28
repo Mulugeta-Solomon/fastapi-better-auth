@@ -7,6 +7,7 @@ of our supported surface untested.
 
 from __future__ import annotations
 
+import gc
 import importlib.util
 import os
 from collections.abc import Generator
@@ -77,6 +78,31 @@ def pytest_configure(config: pytest.Config) -> None:
         f"{REACHES_RECURSION_LIMIT}: the test drives the interpreter to its recursion limit;"
         " automatic garbage collection is paused for it (tests/recursion_limit.py)",
     )
+
+
+def _make_hypothesis_random() -> None:
+    """Run one property, so that Hypothesis has made its own random source.
+
+    It asks `gc.get_referrers` once who holds that source, and warns if nobody does. A holder that
+    is frozen by then is not named, and the warning fails whichever property test runs first."""
+    if importlib.util.find_spec("hypothesis") is None:
+        return
+    from hypothesis import given, settings
+    from hypothesis import strategies as st
+
+    @settings(max_examples=1, database=None)
+    @given(st.none())
+    def draws_once(_value: None) -> None: ...
+
+    draws_once()
+
+
+def pytest_collection_finish() -> None:
+    # A test's `gc.collect()`, and hundreds call it, reads everything pytest made while collecting.
+    # Frozen once, after a full collection, those objects are not read again.
+    _make_hypothesis_random()
+    gc.collect()
+    gc.freeze()
 
 
 @pytest.fixture(autouse=True)
