@@ -121,7 +121,6 @@ UNCOVERED_CALLS: dict[Named, Exempt] = {
         7,
         "its place in the queue, and its task's id",
     ),
-    ("proof.py", "prove"): (6, "a made-up token"),
     ("redis_store.py", "read_a_watermark"): (6, "a made-up user id"),
     ("redis_store.py", "RedisSessionStore.__aexit__"): (2, LEAVES),
     ("redis_store.py", "RedisSessionStore.aclose"): (2, CLIENT),
@@ -139,6 +138,7 @@ UNCOVERED_CALLS: dict[Named, Exempt] = {
     ("sqlalchemy_store.py", "SqlAlchemySessionStore._inspected"): (2, SCHEMA),
     ("sqlalchemy_store.py", "_closed_again"): (2, CONNECTION),
     ("sqlalchemy_store.py", "_returned"): (4, CONNECTION),
+    ("store_proof.py", "prove"): (6, "a made-up token"),
     ("sync_store.py", "SyncStoreAdapter._columns"): (3, SCHEMA),
     ("task_handoff.py", "TaskHandoff.settled"): (3, "tasks, none of which it reads"),
 }

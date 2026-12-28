@@ -54,7 +54,7 @@ class FailureKind:
 
 
 class MadeUpLookup:
-    """The lookup a start-up makes with a token nobody has (`proof.py`), and how it failed.
+    """The lookup a start-up makes with a token nobody has (`store_proof.py`), and how it failed.
 
     It is no request's, so its failure is noted here for the error that stops the application, and
     neither writes the line nor uses up the latch: the first request that fails is still news.

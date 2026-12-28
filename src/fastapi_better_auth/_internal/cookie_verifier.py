@@ -61,9 +61,9 @@ from .reasons import fingerprint, safe_label
 from .refusal_clock import RefusalClock, check_ban, check_expiry
 from .shared_secret import SharedSecret
 from .signing import verify_signature
+from .store_proof import prove
 from .stores.diagnostics import bound_not_below_deadline
 from .stores.outage import OutageLatch, report_once
-from .stores.proof import prove
 from .stores.protocol import SessionStore
 from .stores.records import StoredSession, StoredUser
 from .stores.sqlalchemy_store import statement_bound

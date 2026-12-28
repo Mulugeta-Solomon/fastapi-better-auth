@@ -38,7 +38,7 @@ from fastapi_better_auth import (
     StoredUser,
     SyncStoreAdapter,
 )
-from fastapi_better_auth._internal.stores import proof
+from fastapi_better_auth._internal import store_proof
 from fastapi_better_auth._internal.stores.outage import MADE_UP_LOOKUP
 from tests.cookies import SECRET, FakeStore, stored_session
 from tests.deadlines import (
@@ -535,7 +535,7 @@ async def test_a_redis_store_with_a_lookup_of_its_own_is_asked_through_that_alon
 async def test_a_store_that_never_answers_stops_the_application_at_the_limit(
     monkeypatch: pytest.MonkeyPatch, records: list[logging.LogRecord]
 ) -> None:
-    monkeypatch.setattr(proof, "START_UP_LIMIT", 0.02)
+    monkeypatch.setattr(store_proof, "START_UP_LIMIT", 0.02)
 
     for lookup_timeout in (None, 0.01):
         with anyio.fail_after(GUARD):
@@ -579,7 +579,7 @@ async def test_a_driver_that_blocks_its_thread_does_not_hold_the_start(
 ) -> None:
     """The start fails at the limit. The thread cannot be interrupted, and gives its slot back when
     the database answers."""
-    monkeypatch.setattr(proof, "START_UP_LIMIT", 0.05)
+    monkeypatch.setattr(store_proof, "START_UP_LIMIT", 0.05)
     build = StoreFixture(tmp_path, "sync")
     store, _ = build()
     assert isinstance(store, SyncStoreAdapter)

@@ -18,16 +18,16 @@ from typing import TYPE_CHECKING
 
 import anyio
 
-from ..errors import AuthServiceUnavailable, BetterAuthError, ConfigurationError, SessionError
-from ..lookup_deadline import LookupDeadlineExceeded
-from ..reasons import class_name, fingerprint, safe_label
-from ..start_up import START_UP_LIMIT
-from .outage import MADE_UP_LOOKUP, FailureKind, MadeUpLookup, failure_kind
-from .redis_store import read_a_watermark
-from .revocation import WATERMARK_PREFIX
+from .errors import AuthServiceUnavailable, BetterAuthError, ConfigurationError, SessionError
+from .lookup_deadline import LookupDeadlineExceeded
+from .reasons import class_name, fingerprint, safe_label
+from .start_up import START_UP_LIMIT
+from .stores.outage import MADE_UP_LOOKUP, FailureKind, MadeUpLookup, failure_kind
+from .stores.redis_store import read_a_watermark
+from .stores.revocation import WATERMARK_PREFIX
 
 if TYPE_CHECKING:
-    from .protocol import SessionStore
+    from .stores.protocol import SessionStore
 
 ALPHABET = string.ascii_letters + string.digits
 """What Better Auth makes a session token and a user id of."""
