@@ -212,8 +212,11 @@ CONTRACT = (
     " body for Mode C to read it."
 )
 POSTURE = (
-    f"get-session answered <redacted> at {URI} to a manufactured bearer token; an answer whose"
-    " status is no number does not show whether an unsigned bearer is accepted."
+    f"get-session answered <redacted> at {URI} to a manufactured bearer token, which does not show"
+    " whether an unsigned bearer token is accepted, and RemoteVerifier(refuse_unsigned_bearer=True)"
+    " passes no server it could not judge. The bare request was answered 200 with null, so look for"
+    " what answers in front of Better Auth when a request carries an Authorization header, or drop"
+    " the flag to go back to the advisory check."
 )
 
 
@@ -374,8 +377,8 @@ RAW_STATUS_READS: Mapping[str, str] = {
 NUMBERED_STATUS_READS: Mapping[str, int] = {
     "jwks.py:_check_answer": 1,
     "remote_backoff.py:observe": 1,
-    "remote_probe.py:_advise": 1,
     "remote_probe.py:_assert_null_contract": 1,
+    "remote_probe.py:_read": 1,
     "remote_probe.py:run_probe": 1,
     "remote_response.py:_status_failure": 1,
     "remote_response.py:is_cacheable_null": 1,
