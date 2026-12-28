@@ -227,7 +227,8 @@ class RemoteVerifier:
             request. With a `secret` or `secrets` as well, the probe signs a cookie of a session that
             does not exist and refuses a server that does not set it again, because there it could
             not have seen a permissive posture; without one, a server that passes is logged as not
-            controlled. It reads the names of the cookies that come back, never a value, and
+            controlled. Only `prepare()` finds a wrong secret this way: on a request the signature
+            check comes first, and refuses it. It reads the names of the cookies that come back, never a value, and
             never replays a real credential.
         clock: A monotonic clock, injected so the cache TTL, the backoff latch, the probe-retry
             window and the minute between two log lines about one cause are testable without

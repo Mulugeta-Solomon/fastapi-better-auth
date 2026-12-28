@@ -45,8 +45,9 @@ Give the policy a `SharedSecret` of its own, and rotating this one does not touc
 A secret with the right *shape* and the wrong *value* is accepted at construction and then fails one
 request at a time, as a constant-time comparison miss inside the verifier — the same uniform `401` a
 forged cookie earns, and by default not logged at all. Two deployment configs, two secret stores, one
-stale copy, and the symptom is "nobody can sign in" with nothing anywhere saying why. Only Mode C with
-`refuse_unsigned_bearer=True` refuses to start instead.
+stale copy, and the symptom is "nobody can sign in" with nothing anywhere saying why. Only Mode C
+with `refuse_unsigned_bearer=True` refuses to start instead, and only where `auth.startup()` or
+`auth.lifespan` runs: without them each request is that `401`.
 
 `SharedSecret.fingerprint` closes that, and it costs one line on each side. It is `tok_fp=` followed
 by the first eight hex characters of SHA-256 over the secret's UTF-8 bytes: stable for a given value,

@@ -61,11 +61,12 @@ each version are on the
   again in its answer. An application that started before stops with a `ConfigurationError` if the
   secret is not the server's, if `cookie_name`, `secure_prefix` or `secure_cookies` do not spell the
   server's cookie, if the server runs the `customSession` plugin on Better Auth before 1.7.8, if a
-  proxy removes `set-cookie`, or if a `Transport` of your own hands over only one of several
-  `Set-Cookie` lines. Startup now also needs the auth server's database: that cookie is the first
-  request that reads it. With or without a secret, an answer to the made-up bearer token that is not
-  `200` with `null`, and no temporary status, is refused as well: a `401` or a login page from a proxy,
-  for example.
+  proxy removes `set-cookie` or sets that cookie on every answer, or if a `Transport` of your own
+  hands over only one of several `Set-Cookie` lines. One that runs neither `auth.startup()` nor
+  `auth.lifespan` still starts, and refuses every request with a session cookie. Startup now also
+  needs the auth server's database: that cookie is the first request that reads it. With or without a
+  secret, an answer to the made-up bearer token that is not `200` with `null`, and no temporary
+  status, is refused as well: a `401` or a login page from a proxy, for example.
   [`requireSignature`](docs/better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential)
   says what to check. Without the flag nothing new is refused.
 
@@ -136,7 +137,8 @@ each version are on the
   the cookies with those of its bare request.
 - **The ten seconds between two readiness probes count from the end of a failed one.** With
   a slow auth server, the requests that waited for a `RemoteVerifier`'s probe are refused together
-  with the one that sent it, and none of them sends another.
+  with the one that sent it, and none of them sends another. So a server that does not answer is asked
+  again later than before, with `refuse_unsigned_bearer=True` or without it.
 
 ### Documentation
 

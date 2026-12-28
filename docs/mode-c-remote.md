@@ -153,15 +153,17 @@ the server will still be up on the next request. It proves the URI and the contr
 secret, nor any of several `secrets=`, under the cookie name you configured.
 
 Without the lifespan, the probe still runs — lazily, on the first request that gets that far. A
-contract failure there is remembered permanently, and every later request raises the same
+cookie that fails the signature check does not, so with a wrong `secret=` every request with a
+session cookie is a plain `401` and the probe never runs. A contract failure of the lazy probe is
+remembered permanently, and every later request raises the same
 `ConfigurationError`. A temporary failure is not remembered: the request is refused with a 401
 (`AuthServiceUnavailable`, or a `503` under
 [the `503` opt-in](errors.md#answering-503-while-the-auth-service-is-down)) and the probe is
 tried again no sooner than ten seconds after it failed, so an auth service that comes up a moment
-after yours, or answers `503` while it restarts, recovers on its own. A `WARNING` says why the
-probe failed: a
-temporary status has a line of its own, once per verifier, and a probe that got no answer has the line
-that [When the auth server cannot be used](#when-the-auth-server-cannot-be-used) describes.
+after yours, or answers `503` while it restarts, recovers on its own. A `WARNING` says why the probe
+failed: a temporary status has a line of its own, once per verifier, and a probe that got no answer
+has the line that [When the auth server cannot be used](#when-the-auth-server-cannot-be-used)
+describes.
 
 ## What one request costs
 

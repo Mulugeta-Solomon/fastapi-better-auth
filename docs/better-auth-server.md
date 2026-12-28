@@ -34,7 +34,7 @@ nothing. By default that check is advisory — one warning per process naming th
 else. It reads the cookies' names and never a value, and it never replays a real credential.
 
 **Make it a hard gate with `RemoteVerifier(refuse_unsigned_bearer=True)`.** The same request becomes
-a rung of the probe: a new cookie is a `ConfigurationError` naming
+a rung of the probe: a new cookie beside a `200` with `null` is a `ConfigurationError` naming
 `bearer({ requireSignature: true })`, so `prepare()` refuses and a server wired through
 `FastAPI(lifespan=auth.lifespan)` never starts. It is remembered like every other contract failure —
 a deployment that skipped the lifespan and probes lazily refuses every request instead. Its own
@@ -42,22 +42,22 @@ reachability failure is *not* a verdict, and neither is a `408`, `425`, `429` or
 sets no new cookie: each is a temporary failure, the `AuthServiceUnavailable` the unreachable-at-boot
 path already handles, and is retried rather than remembered. Any other answer but `200` with `null`
 does not show the posture and is a `ConfigurationError` too: a `401` or a login page from something
-in front of Better Auth, for example, or the `403` of an API-key plugin that reads the same header. A
-new cookie is the verdict whatever status comes with it. The flag is opt-in because the posture is
-your server's to set.
+in front of Better Auth, for example, or the `403` of an API-key plugin that reads the same header.
+An answer that sets a new cookie is refused for good whatever status comes with it. The flag is
+opt-in because the posture is your server's to set.
 
 **Give it `secret=` as well.** An answer with no new cookie is what a strict server sends. It is also
 what is left of a permissive server's answer when its `set-cookie` does not arrive: behind a proxy
 that removes the header, or with the `customSession` plugin of Better Auth before 1.7.8, which does
 not pass it on. With `secret=` the probe sends a third request to tell the two apart: a cookie it
 signs itself, for a session that does not exist. Better Auth clears such a cookie in either posture.
-If the answer does not set that cookie again, the posture cannot be proven and `prepare()` raises
-`ConfigurationError`. Check then that:
+If the answer does not set that cookie again, or if every answer sets it, the posture cannot be
+proven and `prepare()` raises `ConfigurationError`. Check then that:
 
 - `secret=` is the secret your Better Auth server signs with. Of several `secrets=`, one is enough;
 - `cookie_name`, `secure_prefix` and `secure_cookies` spell the name of the server's session cookie;
 - Better Auth is 1.7.8 or later, if it runs the `customSession` plugin;
-- no proxy removes `set-cookie` from the answers of `get-session`;
+- no proxy removes `set-cookie` from the answers of `get-session`, or sets that cookie on every one;
 - a `Transport` of your own hands over every `Set-Cookie` line, joined with commas, not one of several.
 
 **Without `secret=` the check cannot prove that a server is strict.** The server passes, and one

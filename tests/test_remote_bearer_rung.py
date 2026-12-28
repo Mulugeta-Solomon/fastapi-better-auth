@@ -504,6 +504,22 @@ async def test_start_up_and_the_first_request_are_controlled_too(label: str, ent
     assert tuple(server.asked) == (*case.asked, *forwarded)
 
 
+async def test_a_wrong_secret_is_found_at_start_up_and_never_by_a_request() -> None:
+    """Three pages say so. A cookie the server signed fails the signature check, which comes before
+    the lazy probe: nothing is sent, and the refusal is the one a forgery gets."""
+    server = StandIn()
+    async with reached_by(WAYS[0], server) as transport:
+        verifier = built(transport, refuse_unsigned_bearer=True, secret=OTHER)
+        credential = verifier.extract(request(cookies=(f"{COOKIE_NAME}={sign(TOKEN)}",)))
+        assert credential is not None
+        with pytest.raises(InvalidCredential):
+            await verifier.verify(credential, User)
+        assert server.asked == []
+
+        with pytest.raises(ConfigurationError, match="Check that secret= is the server's own"):
+            await verifier.prepare()
+
+
 async def entered(entry: str, verifier: RemoteVerifier) -> str:
     """What the probe did beneath `prepare()` or a request, as one of the words above."""
     try:

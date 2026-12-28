@@ -13,8 +13,9 @@ outage begins and when it is over, see [Outages](outages.md). To see why a reque
 
 **The two servers use different secrets.** A secret with the right shape and the wrong value is
 accepted at startup, then fails every request as a signature mismatch. (Mode C with
-`refuse_unsigned_bearer=True` refuses to start instead.) Log
-`SharedSecret.fingerprint` on both sides and compare; see [Shared secret](shared-secret.md).
+`refuse_unsigned_bearer=True` refuses to start instead, where `auth.startup()` or `auth.lifespan`
+runs.) Log `SharedSecret.fingerprint` on both sides and compare; see
+[Shared secret](shared-secret.md).
 
 **`secure_cookies` does not match the cookie Better Auth sets.** A verifier reads exactly one name:
 `__Secure-better-auth.session_token` under the default `secure_cookies=True`, or
@@ -53,7 +54,8 @@ loopback `base_url` directly, so there a proxy can answer only through a client 
 server's `bearer` plugin is at `requireSignature: false`; "was sent a cookie signed with secret= ...
 and did not set it again" means the probe could not prove the opposite; "does not show whether an
 unsigned bearer token is accepted" means the answer to a request with a credential was not the `200`
-with `null` that Better Auth gives where there is no session.
+with `null` that Better Auth gives where there is no session, or had a `set-cookie` in which no
+cookie name could be read.
 [`requireSignature`](better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential)
 lists what to check. An unreachable server, or a `408`, `425`, `429` or `5xx` answer, also
 stops startup but is not remembered: start again once the server answers. See
