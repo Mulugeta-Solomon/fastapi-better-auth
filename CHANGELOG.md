@@ -44,8 +44,9 @@ notes". The full release notes for each version are on the
   `validation_alias="email_verified"` falls back to its default: change the alias. **`user_columns=`
   no longer keeps these out, nor `ban_reason`:** Better Auth's own columns are selected whatever the
   list says, and they are now known as its own. Dates arrive as `datetime`, and a ban ends at its
-  `ban_expires`. On SQLite a date that cannot be read, such as one in seconds, is a `401`. In a table
-  with Better Auth's own names, a snake-case column is still yours.
+  `ban_expires`. If `ban_expires` or `ban_reason` there is a column of your own, give the store a view
+  without it. On SQLite a date that cannot be read, such as one in seconds, is a `401`. In a table with
+  Better Auth's own names, a snake-case column is still yours.
 
 ### Added
 
@@ -85,8 +86,9 @@ notes". The full release notes for each version are on the
   compares them and answers a miss when they differ. `RemoteVerifier` does not compare them.
 - **A stored SQLite date that cannot be read is a miss,** with a `WARNING` that names the column. The
   request is a `401`, also with `unavailable_status=503`: the database did answer.
-- **Text that names no instant is no date,** in every store and in remote mode: a day with no time, a
-  stray character before the `Z`, or a number written as text. Better Auth writes none of these.
+- **Text that names no instant is no date,** in every store and in remote mode: a day with a `Z` and no
+  time, such as `2099-01-01Z`; a character before the `Z` that is no digit; or a number written as
+  text. Better Auth writes none of these.
 
 ### Fixed
 
