@@ -221,9 +221,10 @@ class JwksClient:
 
         Returns:
             What the auth server's answer lacks, or which error of ours the last fetch raised, for
-            an operator, while no key is on hand that a token could be verified with. `None` otherwise, also when the server cannot answer now
-            or answers a set of no keys: `_report` has then said so. Upstream answers that set when
-            every key is past its grace period, until it signs the next token.
+            an operator, while no key is on hand that a token could be verified with. `None`
+            otherwise, also when the server cannot answer now or answers a set of no keys: `_report`
+            has then said so. Upstream answers that set when every key is past its grace period,
+            until it signs the next token.
         """
         fault: str | None = None
         with anyio.move_on_after(START_UP_LIMIT) as scope:

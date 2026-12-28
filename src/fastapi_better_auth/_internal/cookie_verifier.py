@@ -304,8 +304,9 @@ class CookieVerifier:
 
         Raises:
             ConfigurationError: What the store raises itself, such as for a missing table, or that
-                the store could not answer, or not in time, whatever it answers after that. The message names the store's class,
-                the driver's error class and its SQLSTATE, and nothing of the driver's text.
+                the store could not answer, or not in time, whatever it answers after that. The
+                message names the store's class, the driver's error class and its SQLSTATE, and
+                nothing of the driver's text.
         """
         starved: MemoryError | None = None
         try:

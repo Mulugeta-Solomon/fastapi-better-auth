@@ -231,9 +231,9 @@ class JwtVerifier:
                     return
                 raise ConfigurationError(
                     f"JwtVerifier got no key set it can use during startup: {fault}. Every bearer"
-                    " token would be refused. Check base_url=, that"
-                    " Better Auth's jwt plugin is mounted there, and algorithms=; or omit"
-                    " startup()/lifespan to let the first token fetch the key set instead."
+                    " token would be refused. Check base_url=, that Better Auth's jwt plugin is"
+                    " mounted there, and algorithms=; or omit startup()/lifespan to let the first"
+                    " token fetch the key set instead."
                 )
             except MemoryError as exc:
                 starved = exc

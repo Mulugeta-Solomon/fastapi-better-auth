@@ -54,12 +54,12 @@ async def prove(store: SessionStore, lookup_timeout: float | None) -> None:
         MemoryError: As it is. It says nothing about the store.
     """
     limit = START_UP_LIMIT if lookup_timeout is None else max(START_UP_LIMIT, lookup_timeout)
+    deadline = anyio.current_time() + limit
     token = made_up()
     asked = MadeUpLookup(fingerprint(token))
     noting = MADE_UP_LOOKUP.set(asked)
     doing = LOOKING_UP
     kind: FailureKind | None = None
-    deadline = anyio.current_time() + limit
     try:
         with anyio.CancelScope(deadline=deadline):
             try:
