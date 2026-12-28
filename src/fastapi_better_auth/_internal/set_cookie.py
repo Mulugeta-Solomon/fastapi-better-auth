@@ -38,13 +38,18 @@ def set_cookie_marks(header: object) -> frozenset[bytes]:
     Never raises for what a header holds. A transport of the operator's own hands over what it
     likes, and the advisory half of the probe refuses nobody.
     """
-    names: list[str] = []
+    marks: set[bytes] = set()
+    found = name = ""
     try:
         if header is None:
             return frozenset()
         if isinstance(header, str):
-            names = [found.strip(PADDING) for found in NAME.findall(header)]
-        return frozenset([cookie_mark(name) for name in names if name] or [UNREADABLE])
+            # A loop: below Python 3.12 a comprehension has a frame, which no `finally` here drops.
+            for found in NAME.findall(header):
+                name = found.strip(PADDING)
+                if name:
+                    marks.add(cookie_mark(name))
+        return frozenset(marks or {UNREADABLE})
     finally:
         header = None
-        names = []
+        found = name = ""
