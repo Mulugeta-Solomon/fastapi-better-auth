@@ -178,7 +178,8 @@ async def skipped_key(*entries: Mapping[str, Any]) -> Outcome:
 async def bearer_started(*answers: Reply) -> Outcome:
     """`startup()`, as an application's lifespan runs it, then a token."""
     transport = ScriptedTransport(*answers)
-    auth = BetterAuth(verifiers=[JwtVerifier(base_url=ORIGIN, transport=transport)])
+    verifier = JwtVerifier(base_url=ORIGIN, transport=transport, max_token_lifetime=OUTLASTS_A_RUN)
+    auth = BetterAuth(verifiers=[verifier])
     start = await started(auth.startup)
     answer = await ask(auth.current_session(), BEARER)
     return Outcome((answer,), (start, transport.calls))
