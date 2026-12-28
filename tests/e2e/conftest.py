@@ -37,6 +37,7 @@ AUTH_COOKIES_PORT = harness_port("HARNESS_AUTH_COOKIES_PORT", "3104")
 AUTH_SERIAL_PORT = harness_port("HARNESS_AUTH_SERIAL_PORT", "3105")
 AUTH_UUID_PORT = harness_port("HARNESS_AUTH_UUID_PORT", "3106")
 AUTH_PRESERVE_PORT = harness_port("HARNESS_AUTH_PRESERVE_PORT", "3107")
+AUTH_CUSTOM_SESSION_PORT = harness_port("HARNESS_AUTH_CUSTOM_SESSION_PORT", "3108")
 POSTGRES_PORT = harness_port("HARNESS_POSTGRES_PORT", "15432")
 REDIS_PORT = harness_port("HARNESS_REDIS_PORT", "16379")
 
@@ -51,6 +52,9 @@ SERIAL_HARNESS_URL = os.environ.get("SERIAL_HARNESS_URL", f"http://localhost:{AU
 UUID_HARNESS_URL = os.environ.get("UUID_HARNESS_URL", f"http://localhost:{AUTH_UUID_PORT}")
 PRESERVE_HARNESS_URL = os.environ.get(
     "PRESERVE_HARNESS_URL", f"http://localhost:{AUTH_PRESERVE_PORT}"
+)
+CUSTOM_SESSION_HARNESS_URL = os.environ.get(
+    "CUSTOM_SESSION_HARNESS_URL", f"http://localhost:{AUTH_CUSTOM_SESSION_PORT}"
 )
 HARNESS_SECRET = os.environ.get("HARNESS_SECRET", "harness-secret-do-not-use-in-production")
 SEED_EMAIL = os.environ.get("SEED_EMAIL", "seed@example.com")
@@ -309,6 +313,16 @@ def cookies_harness() -> str:
     is `__Secure-harness.session_token` with `Domain=harness.test`.
     """
     return _reachable(COOKIES_HARNESS_URL, label="cookie-posture", profile="postures")
+
+
+@pytest.fixture(scope="session")
+def custom_session_harness() -> str:
+    """The default server with one plugin more: `docker compose --profile postures up -d --wait`.
+
+    `customSession(async ({ user, session }) => ({ user, session, customised: true }))`, last in
+    the list, so `get-session` answers what the plugin returns.
+    """
+    return _reachable(CUSTOM_SESSION_HARNESS_URL, label="custom-session", profile="postures")
 
 
 LEFT_OVER_VOLUME_NOTE = (

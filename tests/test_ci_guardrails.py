@@ -61,10 +61,11 @@ HOST_PORT_VARIABLES = {
     "auth-serial": "HARNESS_AUTH_SERIAL_PORT",
     "auth-uuid": "HARNESS_AUTH_UUID_PORT",
     "auth-preserve": "HARNESS_AUTH_PRESERVE_PORT",
+    "auth-custom-session": "HARNESS_AUTH_CUSTOM_SESSION_PORT",
 }
-AUTH_SERVERS = 8
-"""auth, auth-redis, auth-strict, auth-throttled, auth-cookies, auth-serial, auth-uuid and
-auth-preserve."""
+AUTH_SERVERS = 9
+"""auth, auth-redis, auth-strict, auth-throttled, auth-cookies, auth-serial, auth-uuid,
+auth-preserve and auth-custom-session."""
 JOB_TIMEOUT = re.compile(r"^    timeout-minutes: (?P<minutes>\d+)\s*$", re.MULTILINE)
 """A job-level bound: four spaces deep, beside `runs-on:`, not a step's own six-space one."""
 MAX_JOB_MINUTES = 60

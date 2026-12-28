@@ -63,6 +63,7 @@ schema](../docs/better-auth-server.md#who-owns-the-database-schema) for the rule
 | `auth-strict` | 3102 | `--profile strict`: `bearer({ requireSignature: true })` |
 | `auth-throttled` | 3103 | `--profile throttled`: a real rate limit on `/get-session` (3 per 10 s) |
 | `auth-cookies` | 3104 | `--profile postures`: production cookie settings, so the session cookie is `__Secure-harness.session_token` with `Domain=harness.test` |
+| `auth-custom-session` | 3108 | `--profile postures`: `auth` with the `customSession` plugin, so `get-session` answers what the plugin returns |
 | `auth-serial` | 3105 | `--profile postures`: `generateId: "serial"`, on the `harness_serial` database, so every id column is an integer |
 | `auth-uuid` | 3106 | `--profile postures`: `generateId: "uuid"`, on the `harness_uuid` database, so every id column is Postgres's `uuid` |
 | `postgres` | 15432 | Exposed for vector capture and session manipulation in tests; holds the `harness`, `harness_serial` and `harness_uuid` databases |
@@ -72,13 +73,13 @@ Every port is published on `127.0.0.1` only: the harness ships a fixed database 
 secret, so it must not be reachable from another machine.
 Each host port can be moved with `HARNESS_POSTGRES_PORT`, `HARNESS_REDIS_PORT`, `HARNESS_AUTH_PORT`,
 `HARNESS_AUTH_REDIS_PORT`, `HARNESS_AUTH_STRICT_PORT`, `HARNESS_AUTH_THROTTLED_PORT`,
-`HARNESS_AUTH_COOKIES_PORT`, `HARNESS_AUTH_SERIAL_PORT`, `HARNESS_AUTH_UUID_PORT` or
-`HARNESS_AUTH_PRESERVE_PORT`; the e2e
+`HARNESS_AUTH_COOKIES_PORT`, `HARNESS_AUTH_SERIAL_PORT`, `HARNESS_AUTH_UUID_PORT`,
+`HARNESS_AUTH_PRESERVE_PORT` or `HARNESS_AUTH_CUSTOM_SESSION_PORT`; the e2e
 fixtures read the same variables. The defaults sit below 32768, outside Linux's ephemeral range and
 Windows' Hyper-V-reserved dynamic range, where another process can already hold a port.
 
-Every auth container runs `auth migrate` on start. The six text-id servers share the `harness`
-database, so the five optional ones wait for `auth` to be healthy rather than racing it. The two
+Every auth container runs `auth migrate` on start. The seven text-id servers share the `harness`
+database, so the six optional ones wait for `auth` to be healthy rather than racing it. The two
 id-mode servers each migrate a database of their own, so they wait only for Postgres.
 
 ### The three postures
@@ -161,6 +162,14 @@ secondary storage, one upstream `session` option each and no `session` key when 
 `tests/e2e/test_kept_sessions_live.py` holds what
 [the stores page](../docs/stores.md) says about such rows to it. What the page says differs by
 version, so every auth server answers `GET /version` with the `better-auth` version it imports.
+
+### The custom session
+
+`auth-custom-session` sets `CUSTOM_SESSION=1`, which adds Better Auth's `customSession` plugin after
+the others; unset, no such plugin is loaded. It returns `user` and `session` as they are, with
+`customised: true` beside them, so a test can see that the plugin wrote the answer.
+`tests/e2e/test_unknown_session_live.py` reads what `get-session` answers, there and on the other
+servers, to a cookie whose session does not exist.
 
 ## Seeded users
 

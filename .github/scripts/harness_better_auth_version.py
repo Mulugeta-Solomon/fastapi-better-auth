@@ -40,6 +40,7 @@ SERVICES = (
     "auth-strict",
     "auth-throttled",
     "auth-cookies",
+    "auth-custom-session",
     "auth-serial",
     "auth-uuid",
 )
