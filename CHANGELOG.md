@@ -47,6 +47,12 @@ notes". The full release notes for each version are on the
   `ban_expires`. If `ban_expires` or `ban_reason` there is a column of your own, give the store a view
   without it. On SQLite a date that cannot be read, such as one in seconds, is a `401`. In a table with
   Better Auth's own names, a snake-case column is still yours.
+- **From a SQL store, an `emailVerified` that is no boolean reaches your user model as it is stored,**
+  on every database. A boolean is `true` or `false`, `0` or `1`, or a single byte 0 or 1. The library's
+  `User` still reads a word or a number that pydantic takes for a boolean, such as `'false'`, and it
+  refuses anything else, such as the time of the verification: that request is a `401`. If your column
+  holds such a value, declare `email_verified` in your user model as what it is, or give the store a
+  view that has a boolean there.
 
 ### Added
 
@@ -106,6 +112,8 @@ notes". The full release notes for each version are on the
 - **`Session.impersonated_by` was `None` when the stored `impersonatedBy` was a number.**
   `RedisSessionStore` and `RemoteVerifier` now read an integer as its decimal text, as the SQL
   stores do for an integer column. `Session.raw` still holds the number.
+- **The SQL stores read `emailVerified` as the database holds it,** and make a boolean only of a value
+  that is one.
 
 ### Documentation
 

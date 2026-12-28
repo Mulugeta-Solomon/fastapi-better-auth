@@ -119,6 +119,12 @@ because a ban is this library's business to enforce. A name the live table does 
 `ConfigurationError` at `connect()`, beside the missing-column one. `RedisSessionStore` has no
 equivalent — it reads one stored JSON document, and a document has no SELECT to narrow.
 
+**`emailVerified` and `banned` are booleans when the column holds one:** `true` or `false`, or `0` or
+`1`. A `banned` that holds anything else is a miss (a `401`) with a `WARNING`. An `emailVerified` may
+also be a single byte 0 or 1, and one that holds anything else reaches your user model as it is
+stored. The library's `User` reads the words and numbers that pydantic takes for a boolean, such as
+`'false'`, and refuses the rest, such as a date: the request is then a `401`.
+
 ### Which schemas the SQL stores read
 
 Both SQL stores read the tables these make, and need no setting to tell them apart:

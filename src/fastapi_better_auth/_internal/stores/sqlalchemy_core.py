@@ -38,7 +38,6 @@ from typing import Any, cast
 
 from sqlalchemy import (
     BindParameter,
-    Boolean,
     Column,
     Connection,
     DateTime,
@@ -79,7 +78,15 @@ from .sqlalchemy_bound import (
     timeout_statement,
 )
 from .stored_times import AHEAD_MINUTES, is_ahead
-from .upstream import NoDate, as_db_flag, as_moment, as_text, millisecond_moment, text_moment
+from .upstream import (
+    NoDate,
+    as_db_flag,
+    as_moment,
+    as_text,
+    as_verified,
+    millisecond_moment,
+    text_moment,
+)
 
 # Re-exported so the two store modules can name the exception class in an `except` without
 # importing `sqlalchemy` itself - they have to import cleanly when the extra is absent (D-146). The
@@ -120,12 +127,11 @@ USER_COLUMNS = USER_REQUIRED + USER_OPTIONAL + USER_ADMIN
 KNOWN = frozenset(SESSION_COLUMNS + USER_COLUMNS)
 
 MOMENTS = frozenset({"expiresAt", "createdAt", "updatedAt", "banExpires"})
-# `emailVerified` keeps SQLAlchemy's `Boolean`, which coerces the 0/1 SQLite/MySQL store back to
-# a bool for the payload. `banned` deliberately does NOT: it is promoted to the record and a
-# security decision keys on it, so it is read raw and validated by `as_db_flag` (A3), which lets
-# a malformed value be a miss instead of a coerced `True`.
-TYPED_BOOL = frozenset({"emailVerified"})
-RAW_FLAGS = frozenset({"banned"})
+# Read as the driver answers them, and never through SQLAlchemy's `Boolean`: on SQLite, MySQL and SQL
+# Server it makes `True` of every value it does not know. A `banned` that `as_db_flag` cannot read is a miss,
+# because a decision keys on it (A3). An `emailVerified` that `as_verified` cannot read is handed on
+# as it is, for the application's user model to judge.
+RAW_FLAGS = frozenset({"banned", "emailVerified"})
 
 SESSION_PREFIX = "s_"
 USER_PREFIX = "u_"
@@ -370,7 +376,7 @@ def _type_of(name: str, id_column: IdColumn) -> TypeEngine[Any] | None:
     whatever the driver hands back reaches the payload unchanged - the only honest treatment of
     a column whose type is the deployment's business rather than ours.
 
-    An integer or uuid id column is untyped for the same reason `banned` is: `sql_ids.read_id`
+    An integer or uuid id column is untyped for the same reason a flag is: `sql_ids.read_id`
     validates the raw driver value, and a typed result processor would run first - SQLAlchemy's
     `Uuid` raises `ValueError` on malformed stored text, outside the error handling every lookup
     has, where `read_id` answers a miss.
@@ -379,8 +385,6 @@ def _type_of(name: str, id_column: IdColumn) -> TypeEngine[Any] | None:
         return None
     if name in MOMENTS:
         return STORED_MOMENT
-    if name in TYPED_BOOL:
-        return Boolean()
     if name in KNOWN and name not in RAW_FLAGS:
         return Text()
     return None
@@ -759,11 +763,16 @@ def _no_date(row: Mapping[str, Any], columns: tuple[str, ...], prefix: str) -> s
 
 
 def _payload(row: Mapping[str, Any], columns: tuple[str, ...], prefix: str) -> dict[str, Any]:
-    """The row under upstream's own key names, with every moment made timezone-aware."""
+    """The row under upstream's own key names, with every moment made timezone-aware and an encoded
+    `emailVerified` made the boolean it is. `user_from` reads `banned`, which it can refuse."""
     built: dict[str, Any] = {}
     for name in columns:
         value = row[f"{prefix}{name}"]
-        built[name] = as_moment(value) if name in MOMENTS and value is not None else value
+        if name in MOMENTS and value is not None:
+            value = as_moment(value)
+        elif name == "emailVerified":
+            value = as_verified(value)
+        built[name] = value
     return built
 
 
