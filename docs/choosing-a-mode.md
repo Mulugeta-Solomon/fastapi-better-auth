@@ -41,6 +41,9 @@ admin route, which deletes the user's sessions. A session key that the delete mi
 Better Auth and Mode A's Redis store refuse a session created before it. On an earlier Better Auth
 nothing refuses such a session, so run 1.7.16 or later with `secondaryStorage`.
 
+A refusal of your own inside Better Auth, in the `customSession` plugin or in a hook on
+`/get-session`, is seen by Mode C only. Modes A and B never ask that route.
+
 **Picking one.** If FastAPI can share the database or Redis your Node service writes sessions to,
 Mode A is the cheapest instant revocation. If it can only reach that service over the network, that
 is Mode C. If it has to verify with no dependency on the auth server being reachable at all, that
