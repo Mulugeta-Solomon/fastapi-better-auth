@@ -186,14 +186,23 @@ class TestTheCustomSessionPlugin:
         assert answered, "get-session answered no session to a cookie from its own sign-in"
         assert customised, "the answer is not the customSession plugin's"
 
-    def test_a_signed_cookie_of_no_session_is_answered_as_the_version_does(
-        self, custom_session_harness: str
+    @pytest.mark.parametrize("sent", ["cookie", "bearer"])
+    def test_a_token_of_no_session_is_answered_as_the_version_does(
+        self, custom_session_harness: str, sent: str
     ) -> None:
-        """The answer is `null`; the cleared cookie comes with it from `PASSED_ON_FROM`."""
+        """A signed cookie, and an unsigned bearer token, which the bearer plugin at its default
+        turns into the same cookie. Both are `null`; the cleared cookie comes with it from
+        `PASSED_ON_FROM`, and before it no cookie does."""
+        token = made_up_token()
+        headers = (
+            {"Cookie": f"{SESSION_COOKIE}={signed(token)}"}
+            if sent == "cookie"
+            else {"Authorization": f"Bearer {token}"}
+        )
         version = server_version(custom_session_harness)
         named = "better-auth " + ".".join(str(part) for part in version)
 
-        found = answer_to_cookie(custom_session_harness, SESSION_COOKIE, signed(made_up_token()))
+        found = answer(custom_session_harness, headers)
 
         assert found.null, named
         if version >= PASSED_ON_FROM:

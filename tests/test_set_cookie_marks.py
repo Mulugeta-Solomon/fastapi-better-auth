@@ -95,7 +95,7 @@ def test_the_mark_of_a_name_is_not_the_unreadable_one_and_does_not_show_the_name
     assert cookie_mark(SESSION.upper()) != mark, "a cookie's name is case-sensitive"
 
 
-@pytest.mark.parametrize("beneath", ["cookie_mark", "frozenset"])
+@pytest.mark.parametrize("beneath", ["cookie_mark", "frozenset", "hashlib"])
 def test_a_failure_leaves_no_part_of_the_header_in_a_frame(
     beneath: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -105,10 +105,13 @@ def test_a_failure_leaves_no_part_of_the_header_in_a_frame(
         del _args
         raise RuntimeError("broke")
 
-    monkeypatch.setattr(set_cookie, beneath, broken, raising=False)
+    plant: object = broken
+    if beneath == "hashlib":
+        plant = type("Hashlib", (), {"sha256": staticmethod(broken)})
+    monkeypatch.setattr(set_cookie, beneath, plant, raising=False)
 
     with pytest.raises(RuntimeError) as caught:
-        set_cookie_marks(f"a=1,{VALUE}=2")
+        set_cookie_marks(f"{VALUE}=1, a={VALUE}")
 
     held = [where for where in holding(caught.value, VALUE) if where.startswith("set_cookie.py")]
     assert held == []

@@ -223,7 +223,8 @@ class TestBearerPosture:
         postures apart. `Set-Cookie` can: the permissive posture self-signs the manufactured token,
         installs it as the session cookie, fails to find the session, and clears the cookie again;
         the strict posture ignores the header and never touches a cookie. Only the header's
-        *presence* is read here, exactly as the probe reads it.
+        *presence* is read here. The probe reads the cookies' names, and leaves out those a bare
+        request is answered with too.
         """
         header = {"Authorization": f"Bearer {_manufactured_bearer()}"}
 

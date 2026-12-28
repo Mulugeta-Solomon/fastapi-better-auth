@@ -197,15 +197,52 @@ async def test_a_cancelled_request_leaves_it_in_no_frame() -> None:
 
 
 async def test_a_failure_to_sign_leaves_it_in_no_frame(monkeypatch: pytest.MonkeyPatch) -> None:
-    def starved(*_args: object) -> bytes:
-        del _args
-        raise MemoryError
+    """No `MemoryError`: `probe()` cuts the traceback of one, and there would be no frame to walk."""
 
-    monkeypatch.setattr(signing, "base64", type("Base64", (), {"b64encode": staticmethod(starved)}))
+    def broken(*_args: object) -> bytes:
+        del _args
+        raise RuntimeError("broke")
+
+    monkeypatch.setattr(signing, "base64", type("Base64", (), {"b64encode": staticmethod(broken)}))
     upstream = Upstream(NULL)
 
-    with pytest.raises(MemoryError) as caught:
+    with pytest.raises(RuntimeError) as caught:
         await built(upstream).probe()
 
     assert upstream.controls == 0
+    assert {"signing.py:signed_cookie_value", CONTROL} <= set(library_frames(caught.value))
     assert held(caught.value, [upstream, SECRET]) == {}
+
+
+@pytest.mark.parametrize("reading", ["the bare answer", "the answer to the signed cookie"])
+async def test_a_failure_to_read_an_answer_leaves_it_in_no_frame(
+    reading: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each answer is held by one function while its cookies are read. No `MemoryError`, as above."""
+    passes = {"the bare answer": 0, "the answer to the signed cookie": 2}[reading]
+    asked_of: list[object] = []
+
+    def broken(header: object) -> frozenset[bytes]:
+        asked_of.append(None)
+        del header
+        if len(asked_of) > passes:
+            raise RuntimeError("broke")
+        return frozenset()
+
+    monkeypatch.setattr(remote_probe, "set_cookie_marks", broken)
+    upstream = EchoesAlways(ECHOED if passes else None)
+
+    with pytest.raises(RuntimeError) as caught:
+        await built(upstream).probe()
+
+    assert "remote_probe.py:_read" in library_frames(caught.value)
+    assert held(caught.value, [upstream, SECRET]) == {}
+
+
+class EchoesAlways(Upstream):
+    """Sets a cookie that names the token on its bare answer too."""
+
+    async def get(self, url: str, *, headers: Any = None, max_bytes: int) -> Any:
+        if "cookie" in headers:
+            return await super().get(url, headers=headers, max_bytes=max_bytes)
+        return Reply(b"null", headers=ECHOED.headers).response()

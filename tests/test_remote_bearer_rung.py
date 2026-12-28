@@ -52,7 +52,7 @@ from tests.remote_fixtures import (
     SECURE_NAME,
     URI,
 )
-from tests.remote_outage import lines
+from tests.remote_outage import LINE, Deployment, lines
 from tests.transports import Reply
 
 pytestmark = pytest.mark.anyio
@@ -111,6 +111,14 @@ CASES: dict[str, Case] = {
     ),
     "a cookie with no name on the bearer answer alone": Case(
         {"instead": {BEARER: Reply(b"null", headers=(("set-cookie", "=1"),))}}, ADVISES, ACCEPTED
+    ),
+    "a permissive server whose cookies are set on every answer too": Case(
+        {
+            "strict": False,
+            "adds": (f"{COOKIE_NAME}=", f"{COOKIE_NAME.replace('token', 'data')}="),
+        },
+        PASSES,
+        PASSES,
     ),
     "a cookie with no name on every answer": Case({"adds": ("=1",)}, PASSES, NO_ANSWER),
     **{
@@ -416,6 +424,17 @@ class Ticking:
     def __call__(self) -> float:
         self.now += 3600.0
         return self.now
+
+
+async def test_a_control_that_gets_no_answer_is_said_when_a_request_waits_for_it(
+    records: list[logging.LogRecord],
+) -> None:
+    async with reached_by(WAYS[0], StandIn(instead={COOKIE: TimeoutError()})) as transport:
+        deployment = Deployment(transport, refuse_unsigned_bearer=True, secret=SECRET)
+        refusal = await deployment.refused()
+
+    assert type(refusal) is AuthServiceUnavailable
+    assert lines(records) == [LINE % "the readiness probe timed out"]
 
 
 async def test_a_cancelled_control_does_not_spend_the_retry_window() -> None:
