@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 Row = Mapping[str, Any]
 Rows = Sequence[Row]
 
+NUL = chr(0)
+
 MISSING = (
     "{adapter} needs the sqlalchemy package, which is not installed. Install it with:"
     ' pip install "fastapi-better-auth-bridge[sqlalchemy]" - and an async driver'
@@ -62,6 +64,9 @@ class CoreStore(ABC):
 
     _timeout: int | None
     """The bound as applied, in whole milliseconds; each flavour sets it."""
+
+    _no_nul: bool
+    """Whether the engine's database can hold no NUL in text; each flavour sets it."""
 
     def __init__(
         self,
@@ -131,13 +136,13 @@ class CoreStore(ABC):
         """The session stored under this raw token, with its user, in one SELECT.
 
         See `SessionStore.fetch_session_by_token`. A blank token never reaches the database, nor
-        does one that UTF-8 cannot write.
+        does one that UTF-8 cannot write, nor, on PostgreSQL, one with a NUL.
         """
         starved: MemoryError | None = None
         found: Rows = ()
         try:
             try:
-                if not token.strip() or as_text(token) is None:
+                if not token.strip() or as_text(token) is None or (self._no_nul and NUL in token):
                     return None
                 plan = await self._ready()
                 found = await self._select(plan.session_statement, {self._sql.TOKEN_PARAM: token})
@@ -161,14 +166,19 @@ class CoreStore(ABC):
         Where the database generates ids, `user_id` is the text Better Auth writes for one -
         `"7"` for a serial id, lowercase hyphenated for a uuid - and is bound as the column's own
         type. Any other spelling of it (`"07"`, upper-case hex) is a miss, never a query, and so is
-        a blank id and one that UTF-8 cannot write (an unpaired surrogate).
+        a blank id, one that UTF-8 cannot write (an unpaired surrogate) and, on PostgreSQL, one
+        with a NUL: its text cannot hold it.
         """
         starved: MemoryError | None = None
         bound: object = None
         found: Rows = ()
         try:
             try:
-                if not user_id.strip() or as_text(user_id) is None:
+                if (
+                    not user_id.strip()
+                    or as_text(user_id) is None
+                    or (self._no_nul and NUL in user_id)
+                ):
                     return None
                 plan = await self._ready()
                 bound = self._sql.bound_user_id(plan, user_id)
@@ -433,6 +443,7 @@ class SqlAlchemySessionStore(CoreStore):
             user_columns=user_columns,
         )
         self._engine = self._sql.validated_async_engine(engine)
+        self._no_nul = self._sql.cannot_hold_a_nul(self._engine)
         self._timeout = self._sql.bounded_engine(
             self._engine, validated_statement_timeout(statement_timeout)
         )

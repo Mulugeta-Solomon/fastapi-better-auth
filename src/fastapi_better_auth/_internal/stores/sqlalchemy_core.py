@@ -67,6 +67,7 @@ from .sql_ids import INT64_RANGE, IdKind, IntegerRange, bind_id, read_id
 from .sql_names import TableNames, names_in, refuse_an_unseen_ban
 from .sql_widths import integer_range
 from .sqlalchemy_bound import (
+    POSTGRES,
     bounded_engine,
     confirmed_bound,
     new_probe,
@@ -572,6 +573,17 @@ def _user_statement(user: Table, user_columns: tuple[str, ...], id_column: IdCol
         else bindparam(USER_ID_PARAM, type_=id_column.bind_type)
     )
     return select(*labelled).where(user.c["id"] == parameter).limit(ROW_LIMIT)
+
+
+def cannot_hold_a_nul(engine: Engine | AsyncEngine) -> bool:
+    """Whether no text in this engine's database can have a NUL, so that nothing is asked for one.
+
+    True of PostgreSQL, whose drivers and server each refuse one in a way of their own. SQLite and
+    MySQL can hold it. Known by the dialect's own name alone: a dialect of another name that speaks
+    Postgres's protocol, such as CockroachDB's, is asked, because this library does not know what
+    that database's text can hold.
+    """
+    return engine.dialect.name == POSTGRES
 
 
 def bound_user_id(plan: Plan, user_id: str) -> str | int | uuid.UUID | None:
