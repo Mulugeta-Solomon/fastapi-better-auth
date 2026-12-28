@@ -303,6 +303,7 @@ RULE_STARVED = manifest_site("the %s raised", level="error")
 DISOBEYED = manifest_site("the %s refused with")
 DRIFTED = manifest_site("table %s is missing")
 TWICE = manifest_site("two columns of table %s may hold the same thing")
+UNREAD = manifest_site("a stored session has an impersonatedBy")
 
 ROWS: dict[str, Row] = {
     "a key that will not load": Row(
@@ -350,6 +351,11 @@ ROWS: dict[str, Row] = {
     ),
     "a Redis user that cannot be read": Row(
         UNUSABLE, lambda: redis_answering({TOKEN: stored(user=wire_user(banned="yes"))}), (401, 401)
+    ),
+    "a Redis session's impersonatedBy that cannot be read": Row(
+        UNREAD,
+        lambda: redis_answering({TOKEN: stored(session=wire_session(impersonatedBy=[7]))}),
+        (200, 200),
     ),
     "a revocation watermark that cannot be read": Row(
         UNUSABLE,
@@ -450,6 +456,9 @@ SQL_ROWS: dict[str, SqlRow] = {
         UNUSABLE,
         (401, 401),
         _seeded(({**SESSION_ROW, "expiresAt": None},), relax_session_columns=("expiresAt",)),
+    ),
+    "an impersonatedBy that cannot be read": SqlRow(
+        UNREAD, (200, 200), _seeded(({**SESSION_ROW, "impersonatedBy": b"admin"},))
     ),
     "a user that cannot be read": SqlRow(
         UNUSABLE, (401, 401), _seeded(users=({**USER_ROW, "banned": 7},))

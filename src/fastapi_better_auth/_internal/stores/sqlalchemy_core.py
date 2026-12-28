@@ -61,7 +61,7 @@ from sqlalchemy.types import TypeEngine
 from ..errors import AuthServiceUnavailable, ConfigurationError
 from ..once import Once, OnceByKey
 from ..reasons import fingerprint
-from .diagnostics import created_ahead, drifted, spelled_twice, unusable
+from .diagnostics import created_ahead, drifted, spelled_twice, unread_impersonator, unusable
 from .records import StoredSession, StoredUser
 from .sql_ids import INT64_RANGE, IdKind, IntegerRange, bind_id, read_id
 from .sql_names import TableNames, names_in, refuse_an_unseen_ban
@@ -603,10 +603,12 @@ def session_from(
     token: str,
     *,
     ahead_once: Once | None = None,
+    impersonator_once: Once | None = None,
 ) -> StoredSession | None:
     """Build a record from the joined row, or answer a miss and say why in the log.
 
-    `ahead_once` is the store's own latch for the one line about a session created in the future.
+    `ahead_once` is the store's own latch for the one line about a session created in the future,
+    and `impersonator_once` the one for an `impersonatedBy` that cannot be read.
     """
     failure: BaseException | None = None
     try:
@@ -654,6 +656,12 @@ def session_from(
             and ahead_once.fire()
         ):
             created_ahead(AHEAD_MINUTES)
+        impersonated_by = as_text(payload.get("impersonatedBy"))
+        if impersonator_once is not None:
+            # Off the row as well: `_with_ids` has already made an unreadable typed id `None`.
+            unread_impersonator(
+                impersonator_once, row.get(f"{SESSION_PREFIX}impersonatedBy"), impersonated_by
+            )
         try:
             return StoredSession(
                 token=stored_token,
@@ -661,7 +669,7 @@ def session_from(
                 expires_at=expires_at,
                 payload=payload,
                 user=user,
-                impersonated_by=as_text(payload.get("impersonatedBy")),
+                impersonated_by=impersonated_by,
                 id=session_id,
             )
         except BaseException as exc:  # noqa: BLE001 - the same object is raised below
@@ -681,7 +689,7 @@ def session_from(
         payload = {}
         token = ""
         stored_token = user = None
-        session_id = user_id = expires_at = None
+        session_id = user_id = expires_at = impersonated_by = None
         failure = None
 
 

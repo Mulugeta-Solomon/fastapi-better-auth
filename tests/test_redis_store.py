@@ -30,6 +30,7 @@ from fastapi_better_auth import (
     SharedSecret,
     User,
 )
+from fastapi_better_auth._internal.once import Once
 from fastapi_better_auth._internal.reasons import REDACTED
 from fastapi_better_auth._internal.stores import redis_store as redis_store_module
 from tests.stores import (
@@ -618,10 +619,13 @@ class TestFailures:
         database anywhere on this object, so the fallback D-008 forbids cannot be added by
         accident. C5: an allowlist, not a type denylist - a `_fallback_dsn = "postgresql://..."`
         is a `str` and would slip a name-based check, so this asserts the store's attributes ARE
-        exactly the four it should have and nothing has crept in."""
+        exactly the five it should have and nothing has crept in. `_impersonator_once` is the latch
+        of a line that is written once."""
         store, _client = store_over(**{TOKEN: stored()})
 
-        assert set(vars(store)) == {"_built", "_client", "_prefix", "_max_bytes"}
+        kept = vars(store)
+        assert set(kept) == {"_built", "_client", "_prefix", "_max_bytes", "_impersonator_once"}
+        assert type(kept["_impersonator_once"]) is Once
 
 
 class TestConstantTimeTokenCompare:

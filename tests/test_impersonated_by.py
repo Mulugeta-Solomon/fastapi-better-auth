@@ -1,11 +1,12 @@
 """`impersonatedBy` in a `{session, user}` document: what `Session.impersonated_by` reads of it.
 
 Text is read as it is, and an integer as its decimal digits, as the SQL stores read an integer
-column. Anything else is `None`, and never a refusal or a warning: the field says who is behind a
-session, not what the session may do. `Session.raw` keeps what was sent.
+column. Anything else is `None`, and never a refusal: the field says who is behind a session, not
+what the session may do. `Session.raw` keeps what was sent.
 
 Both readers of the document are walked: `RedisSessionStore` behind `CookieVerifier`, and
-`RemoteVerifier`.
+`RemoteVerifier`. `RemoteVerifier` says nothing of a value it cannot read. What a store says of one is
+in `test_unread_impersonator.py`, and its line is left out here.
 """
 
 from __future__ import annotations
@@ -88,4 +89,7 @@ async def test_what_is_read_and_what_stays_on_raw(
     else:
         assert type(session.raw["impersonatedBy"]) is type(sent)
         assert session.raw["impersonatedBy"] == sent
-    assert [each for each in caplog.records if each.name == "fastapi_better_auth"] == []
+    said = [each.getMessage() for each in caplog.records if each.name == "fastapi_better_auth"]
+    if read is through_the_redis_store:
+        said = [line for line in said if "impersonatedBy" not in line]
+    assert said == []

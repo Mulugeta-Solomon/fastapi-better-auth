@@ -89,6 +89,7 @@ class CoreStore(ABC):
         self._plan: Plan | None = None
         self._outage = OutageLatch()
         self._ahead_once = Once()
+        self._impersonator_once = Once()
         self._drift_once = OnceByKey()
 
     # Not a `property`, here or for `engine`: a subclass that already assigns the name must
@@ -147,7 +148,13 @@ class CoreStore(ABC):
                 plan = await self._ready()
                 found = await self._select(plan.session_statement, {self._sql.TOKEN_PARAM: token})
                 self._outage.rearm()
-                return self._sql.session_from(found, plan, token, ahead_once=self._ahead_once)
+                return self._sql.session_from(
+                    found,
+                    plan,
+                    token,
+                    ahead_once=self._ahead_once,
+                    impersonator_once=self._impersonator_once,
+                )
             except MemoryError as exc:
                 starved = exc
             frameless(starved)

@@ -11,8 +11,9 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
 
 from ..errors import ConfigurationError
 from ..frameless import frameless
+from ..once import Once
 from ..reasons import safe_label
-from .diagnostics import unusable
+from .diagnostics import unread_impersonator, unusable
 from .records import StoredSession, StoredUser
 from .revocation import Verdict, judge, watermark_key
 from .seconds import is_seconds
@@ -317,6 +318,7 @@ class RedisSessionStore:
         # a deadline the URL's query string set - drops a pool that has opened no connection.
         self._prefix = _validated_prefix(key_prefix)
         self._max_bytes = _validated_cap(max_bytes)
+        self._impersonator_once = Once()
         deadlines = _deadlines(socket_timeout, socket_connect_timeout, lent=client is not None)
         built = None if client is not None else _built_client(url, deadlines)
         # Only a client this store BUILT is ever closed; a borrowed pool is not ours to shut.
@@ -463,6 +465,11 @@ class RedisSessionStore:
             ):
                 unusable(SESSION_KEY, "its session and its user carry two different user ids", key)
                 return None
+            unread_impersonator(
+                self._impersonator_once,
+                record.payload.get("impersonatedBy"),
+                record.impersonated_by,
+            )
             return record
         finally:
             # As `_document`.
