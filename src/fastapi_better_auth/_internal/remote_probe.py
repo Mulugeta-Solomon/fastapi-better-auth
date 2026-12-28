@@ -434,8 +434,8 @@ def _unknown_posture_message(answer: _Reading, uri: str, sent: str) -> str:
         said = ""
     return (
         f"get-session answered {status_label(answer.status)}{said} at {uri} to {sent}, which"
-        " does not show whether an unsigned bearer token is accepted, and"
-        " RemoteVerifier(refuse_unsigned_bearer=True) passes no server it could not judge. The bare"
+        " does not show whether an unsigned bearer token is accepted, so"
+        " RemoteVerifier(refuse_unsigned_bearer=True) refuses the server. The bare"
         " request was answered 200 with null, so look for what treats a request with a credential"
         " differently: something in front of Better Auth, or a plugin of its own that reads the same"
         " header, as the API-key plugin can. Or drop the flag to go back to the advisory check."

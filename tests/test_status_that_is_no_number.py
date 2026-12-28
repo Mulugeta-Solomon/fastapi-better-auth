@@ -213,11 +213,11 @@ CONTRACT = (
 )
 POSTURE = (
     f"get-session answered <redacted> at {URI} to a manufactured bearer token, which does not show"
-    " whether an unsigned bearer token is accepted, and RemoteVerifier(refuse_unsigned_bearer=True)"
-    " passes no server it could not judge. The bare request was answered 200 with null, so look for"
-    " what treats a request with a credential differently: something in front of Better Auth, or a"
-    " plugin of its own that reads the same header, as the API-key plugin can. Or drop the flag to go"
-    " back to the advisory check."
+    " whether an unsigned bearer token is accepted, so RemoteVerifier(refuse_unsigned_bearer=True)"
+    " refuses the server. The bare request was answered 200 with null, so look for what treats a"
+    " request with a credential differently: something in front of Better Auth, or a plugin of its own"
+    " that reads the same header, as the API-key plugin can. Or drop the flag to go back to the"
+    " advisory check."
 )
 
 

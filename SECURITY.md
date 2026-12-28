@@ -298,9 +298,9 @@ carry into production without noticing.
   refuses a server that does not set that cookie again in its answer, because there it could not have
   seen a permissive posture either. Without `secret=` the flag cannot prove that a server is strict: a
   proxy that removes `set-cookie`, or the `customSession` plugin of Better Auth before 1.7.8, hides
-  what it looks for.
-  The server then passes and a `WARNING` says so. The limit: anything on the way that treats a request
-  with `Authorization` differently from one with a cookie hides the posture, with `secret=` or without.
+  what it looks for. The server then passes and a `WARNING` says so. The limit: anything on the way
+  that treats a request with `Authorization` differently from one with a cookie hides the posture,
+  with `secret=` or without.
   [Configuring the Better Auth server](docs/better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential)
   says what each refusal means.
 - **Mode C's verification traffic shares one upstream rate-limit bucket.** Better Auth keys its

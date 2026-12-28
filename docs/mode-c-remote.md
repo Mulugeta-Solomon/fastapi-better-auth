@@ -158,7 +158,8 @@ contract failure there is remembered permanently, and every later request raises
 (`AuthServiceUnavailable`, or a `503` under
 [the `503` opt-in](errors.md#answering-503-while-the-auth-service-is-down)) and the probe is
 tried again no sooner than ten seconds after it failed, so an auth service that comes up a moment
-after yours, or answers `503` while it restarts, recovers on its own. A `WARNING` says why the probe failed: a
+after yours, or answers `503` while it restarts, recovers on its own. A `WARNING` says why the
+probe failed: a
 temporary status has a line of its own, once per verifier, and a probe that got no answer has the line
 that [When the auth server cannot be used](#when-the-auth-server-cannot-be-used) describes.
 

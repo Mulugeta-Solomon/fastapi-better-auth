@@ -26,7 +26,8 @@ database table it cannot use, a user model that declares a required field the up
 (once per process per model, naming the model and the missing wire keys), a `429` backoff latch
 opening (once per latch, never once per refused request), and the advisory `requireSignature`
 warning (once per process; with `refuse_unsigned_bearer=True` the startup probe refuses instead).
-Also at `WARNING`: a session-store lookup that could not complete — a statement the database refused, a database or Redis server that could not be reached (the first
+Also at `WARNING`: a session-store lookup that could not complete — a statement the database
+refused, a database or Redis server that could not be reached (the first
 lookup before any `connect()` included), or a store of your own raising — once per kind of failure
 (the cookie verifier counts its session and user lookups apart), where the kind is the driver
 error's class and its SQLSTATE when it carries a well-formed one, beside a fingerprint of what was
