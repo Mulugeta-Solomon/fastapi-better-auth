@@ -6,7 +6,7 @@ that runs in CI; nothing appears here because it is expected to work.
 ## Better Auth
 
 The server this library bridges to. The conformance suite runs against real Better Auth servers
-(Hono/Node, Postgres, Redis) started from `harness/docker-compose.yml` — seven of them, because
+(Hono/Node, Postgres, Redis) started from `harness/docker-compose.yml` — nine of them, because
 several of the behaviours this library documents depend on how the server is configured rather
 than on its version, and a posture asserted in only one direction is not asserted at all.
 
@@ -19,6 +19,8 @@ than on its version, and a posture asserted in only one direction is not asserte
 | 1.7.32 with `advanced: { useSecureCookies: true, cookiePrefix: "harness", crossSubDomainCookies: { enabled: true, domain: "harness.test" } }` | conformance (cookie posture), gating | every pull request, and every push to `main` | — (HEAD only) |
 | 1.7.32 with `advanced: { database: { generateId: "serial" } }` | conformance (serial ids), gating | every pull request, and every push to `main` | — (HEAD only) |
 | 1.7.32 with `advanced: { database: { generateId: "uuid" } }` | conformance (uuid ids), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.32 with `secondaryStorage` (Redis), `storeSessionInDatabase: true` and `preserveSessionInDatabase: true` | conformance (kept session rows), gating | every pull request, and every push to `main` | — (HEAD only) |
+| 1.7.32 with the `customSession` plugin | conformance (custom session), gating | every pull request, and every push to `main` | — (HEAD only) |
 | 1.6.30 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.10.0 on 2026-12-24 (run 51557364349) |
 | 1.7.1 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.10.0 on 2026-12-24 (run 51557364349) |
 | 1.7.5 | conformance, canary (HEAD + published wheel) | weekly, and when better-auth publishes | 0.10.0 on 2026-12-24 (run 51557364349) |
@@ -51,8 +53,11 @@ under three other names (the name without `__Secure-`, and Better Auth's default
 without it) is refused by the bridge and by the server alike. The two id-mode servers let the
 database generate ids, `generateId: "serial"` and `"uuid"`, each on a database of its own, so the
 SQL stores (on `asyncpg`, `psycopg` and `psycopg2`) and both cookie modes run against native
-Postgres `integer` and `uuid` id columns; secondary storage with those ids is not covered. Every
-canary lane runs all seven.
+Postgres `integer` and `uuid` id columns; secondary storage with those ids is not covered. The
+kept-rows server holds what [the stores page](docs/stores.md) says about a session whose database row
+outlives it. The custom-session server holds which cookies `get-session` sets when that plugin
+answers: a cookie of no session is cleared from Better Auth 1.7.8 on and not before, tested at 1.7.6
+and 1.7.28 on either side. Every canary lane runs all nine.
 
 The gating lane pins `better-auth@1.7.32`, so no change lands without passing against it. The canary
 runs the same suite twice against the matrix above — once from the repository HEAD, and once against
@@ -67,7 +72,7 @@ after the run before it; beyond that, and for a scheduled run GitHub never start
 is the backstop. If the check itself cannot be answered, the sweep runs anyway rather than assuming
 upstream stood still. The check reads when a version was published, not when a tag moved, so a tag
 moved to a version published before that point, with no new publish, is not seen until the weekly
-sweep. Before any test runs, every leg reads the better-auth version each of its seven harness
+sweep. Before any test runs, every leg reads the better-auth version each of its nine harness
 servers actually imports and writes it to the run's summary; a leg named for a concrete version
 fails if the servers run anything else, so the leg's name is always what it tested. Each run that
 sweeps also compares the Better Auth files this library reads with a recorded baseline
@@ -227,8 +232,8 @@ Two watched files changed, and nothing this library depends on moved. The lines 
   (`:130-142`, used at `:173` and `:349`), which also refuses a value whose JSON does not
   re-serialise to the text that was signed. This library never parses that cookie: it only notices
   its name and warns once (`cookie_verifier.py`, `_observe_session_data`). `deleteSessionCookie`
-  (`:257`), which clears the cookie of a session that is not found, is unchanged; the boot probe's
-  bearer rung looks only for that header's presence (`remote_probe.py`).
+  (`:257`), which clears the cookie of a session that is not found, is unchanged; the boot probe
+  reads the name of that cookie in a `set-cookie` and no value (`remote_probe.py`).
 - **`dist/db/get-migration.mjs`: only array-typed fields moved.** The migrator's column check for a
   `string[]` or `number[]` field now compares the column's type with the dialect's `json` list
   (`:327`) instead of looking for "json" in its name; the MSSQL list gained `json` (`:89-93`). A
@@ -278,7 +283,7 @@ still `1.4.6`.
 ## Backend lines
 
 The live job runs once per backend line: a Postgres major and a Redis major.minor, because Redis
-minors add features. Each leg runs the whole live suite, all seven servers, and the
+minors add features. Each leg runs the whole live suite, all nine servers, and the
 required check `e2e conformance + combined coverage` passes only when every leg passed.
 
 | Line | Postgres | Redis | Compose files | Job | When |

@@ -169,6 +169,7 @@ def test_a_note_follows_the_posture_and_comes_before_the_start_command(
         (conftest.REDIS_HARNESS_URL, "redis-profile", "redis"),
         (conftest.STRICT_HARNESS_URL, "strict-profile", "strict"),
         (conftest.COOKIES_HARNESS_URL, "cookie-posture", "postures"),
+        (conftest.CUSTOM_SESSION_HARNESS_URL, "custom-session", "postures"),
     ],
 )
 def test_every_other_posture_keeps_its_message_and_gains_no_note(

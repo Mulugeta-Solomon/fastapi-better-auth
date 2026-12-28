@@ -133,11 +133,12 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   that is an upstream choice.
 - **A wrong shared secret that is well *shaped* stays invisible until a request fails.**
   `SharedSecret` refuses what it can see is unusable — empty, whitespace-edged, a known placeholder,
-  under 32 characters, a short repetition — but nothing on this side can know whether a validly
-  shaped value is the one your Better Auth server actually signs with. A mismatch is a constant-time
-  comparison miss on every request, answered as the same uniform 401 a forgery gets and, by default,
-  not logged at all. Close it at boot: log `secret.fingerprint` from your `lifespan`, and print the
-  identical construction from the Node side's own startup —
+  under 32 characters, a short repetition — but it cannot tell whether a validly shaped value is the
+  one your Better Auth server actually signs with. Mode C can at startup, with
+  `refuse_unsigned_bearer=True`: see [docs/shared-secret.md](docs/shared-secret.md). Otherwise a
+  mismatch is a constant-time comparison miss on every request, answered as the same uniform 401 a
+  forgery gets and, by default, not logged at all. Close it at boot: log `secret.fingerprint` from
+  your `lifespan`, and print the identical construction from the Node side's own startup —
   `"tok_fp=" + createHash("sha256").update(secret, "utf8").digest("hex").slice(0, 8)`. Two different
   strings in two boot logs is the whole check, and the fingerprint — eight hex characters of a
   SHA-256 — is the only form of the secret that may be written down anywhere.
@@ -286,16 +287,23 @@ carry into production without noticing.
   one down inherits the blast radius of the session it names. **The fix is upstream and is one
   line: `bearer({ requireSignature: true })`.** This library cannot fix it. What it does do is
   notice: alongside its boot probe, `RemoteVerifier` sends one request carrying a manufactured
-  random token and reads nothing but whether a `set-cookie` header came back — the permissive
-  posture emits one, the strict posture does not — and logs a single warning naming the fix. By
-  default that is all it does: it never refuses, never reads that header's value, and never replays
-  a real credential; a verifier that refused to start over a server-side option *by default* would
-  be this library overruling an operator, and a runtime probe that replayed a live token to test the
-  posture would be this library forging a request on a user's behalf. A deployment that wants the
+  random token and reads nothing but the names of the cookies that come back — the permissive
+  posture sets one that the bare request did not, the strict posture does not — and logs a single
+  warning naming the fix. By default that is all it does: it never refuses, never reads a cookie's
+  value, and never replays a real credential; a verifier that refused to start over a server-side
+  option *by default* would be this library overruling an operator, and a runtime probe that
+  replayed a live token to test the posture would be this library forging a request on a user's
+  behalf. A deployment that wants the
   refusal can ask for it: `RemoteVerifier(refuse_unsigned_bearer=True)` turns that same check into a
   rung of the boot probe, so `prepare()` raises `ConfigurationError` naming
-  `bearer({ requireSignature: true })` and the application does not start — still reading only
-  whether a `set-cookie` came back, never its value, and never replaying a real credential.
+  `bearer({ requireSignature: true })` and the application does not start — still reading only the
+  cookies' names, never a value, and never replaying a real credential. The flag needs `secret=`
+  or `secrets=`: the probe also sends a cookie it signs itself, for a session that does not exist, and
+  refuses a server that does not set that cookie again in its answer, because there it could not have
+  seen a permissive posture either. The limit: anything on the way that treats a request with
+  `Authorization` differently from one with a cookie hides the posture.
+  [Configuring the Better Auth server](docs/better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential)
+  says what each refusal means.
 - **Mode C's verification traffic shares one upstream rate-limit bucket.** Better Auth keys its
   limiter on `` `${ip}|${path}` ``, reads only `x-forwarded-for` by default, and falls back to the
   shared sentinel `no-trusted-ip` when it can derive no address — which is exactly what a

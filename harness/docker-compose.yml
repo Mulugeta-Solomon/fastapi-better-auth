@@ -218,6 +218,33 @@ services:
       auth:
         condition: service_healthy
 
+  # The default server with the customSession plugin, which replaces the answer of get-session.
+  # Started only with --profile postures.
+  auth-custom-session:
+    profiles: ["postures"]
+    build:
+      context: ./auth-server
+      args:
+        BETTER_AUTH_VERSION: ${BETTER_AUTH_VERSION:-}
+    environment:
+      DATABASE_URL: postgres://harness:harness@postgres:5432/harness
+      BETTER_AUTH_SECRET: harness-secret-do-not-use-in-production
+      BETTER_AUTH_URL: http://localhost:${HARNESS_AUTH_CUSTOM_SESSION_PORT:-3108}
+      PORT: "3108"
+      CUSTOM_SESSION: "1"
+    ports:
+      - "127.0.0.1:${HARNESS_AUTH_CUSTOM_SESSION_PORT:-3108}:3108"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3108/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      postgres:
+        condition: service_healthy
+      auth:
+        condition: service_healthy
+
   # Database-generated ids: advanced.database.generateId "serial", so the migrator makes every id
   # column, and every column that references one, an integer. A database of its own
   # (harness/postgres/databases.sql), so no migration here races auth's and no table it migrates

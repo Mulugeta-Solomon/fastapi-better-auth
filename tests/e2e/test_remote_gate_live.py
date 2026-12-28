@@ -6,10 +6,15 @@ whole point of the flag is that a deployment stops rather than starts. That is a
 mapping, this lane proves the two postures a real `bearer()` plugin actually produces.
 
 `:3100` is the permissive default (`requireSignature: false`) and must refuse `prepare()`;
-`:3102` is the same image with `requireSignature: true` and must pass it, silently. The
-discriminator either way is whether a `Set-Cookie` came back for one manufactured random token —
-never its value, never a real credential — which `test_conformance.py::TestBearerPosture` pins on
-the wire independently of this library.
+`:3102` is the same image with `requireSignature: true` and must pass it. The discriminator either
+way is whether the answer to one manufactured random token sets a cookie that the bare answer does
+not — its name, never its value, never a real credential — which
+`test_conformance.py::TestBearerPosture` pins on the wire independently of this library.
+
+The pass is controlled by a signed cookie of no session, which the answer has to set
+again; `test_unknown_session_live.py` pins that on the wire. `:3108` runs `customSession` over the
+permissive default. It passes on the cookie set again from one version on and not before, so the
+control refuses it on the versions where the bearer rung alone has nothing to see.
 
 Its own module, not a leg of `test_remote_live.py`: `refuse_unsigned_bearer` is a post-0.3.0
 keyword, and a module that mentions it must skip on the published wheel rather than raise.
@@ -20,19 +25,26 @@ both backends in the unit lane.
 
 from __future__ import annotations
 
+import importlib.util
 import inspect
 import logging
+from typing import Any
 
 import pytest
 
-from fastapi_better_auth import ConfigurationError, HttpxTransport
-from tests.skips import build_predates, unimportable
+from fastapi_better_auth import ConfigurationError, HttpxTransport, SharedSecret
+from tests.skips import build_predates, build_predates_if, unimportable
+
+from .conftest import HARNESS_SECRET
 
 try:
     # Every name Mode C added after 0.1.0 belongs in here, not above: the canary's
     # published-wheel leg installs the last release, and one unguarded post-release import
     # raises before this guard is reached, killing the lane it exists to keep green.
     from fastapi_better_auth import CsrfDisabled, RemoteVerifier
+
+    from .kept_sessions import server_version
+    from .test_unknown_session_live import PASSED_ON_FROM
 except ImportError as exc:
     unimportable(
         exc,
@@ -51,6 +63,13 @@ pytestmark = [pytest.mark.e2e, pytest.mark.anyio]
 
 CSRF_REASON = "the probe carries no request at all; the rung is unit-tested"
 UPSTREAM_FIX = "bearer({ requireSignature: true })"
+UNPROVEN = "did not set it again"
+ANOTHER_SECRET = "a-secret-no-harness-server-was-given"
+CONTROLS = importlib.util.find_spec("fastapi_better_auth._internal.set_cookie") is not None
+"""Whether the build under test controls the gate with `secret=`."""
+needs_the_control = build_predates_if(
+    not CONTROLS, reason="this build of fastapi-better-auth-bridge does not control the bearer gate"
+)
 
 
 @pytest.fixture
@@ -58,15 +77,28 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
-def gated(base: str, transport: HttpxTransport) -> RemoteVerifier:
-    """The live verifier every leg uses, with the gate on."""
+def gated(base: str, transport: HttpxTransport, **options: Any) -> RemoteVerifier:
+    """The live verifier every leg uses, with the gate on and the harness's secret unless told."""
+    options.setdefault("secure_cookies", False)
+    if "secrets" not in options:
+        options.setdefault("secret", SharedSecret(HARNESS_SECRET))
     return RemoteVerifier(
         base_url=base,
         csrf=CsrfDisabled(reason=CSRF_REASON),
         transport=transport,
-        secure_cookies=False,
         refuse_unsigned_bearer=True,
+        **options,
     )
+
+
+async def refusal_of(base: str, **options: Any) -> str | None:
+    """What `prepare()` refuses the server at `base` with, or `None` where it passes."""
+    async with HttpxTransport() as transport:
+        try:
+            await gated(base, transport, **options).prepare()
+        except ConfigurationError as refusal:
+            return str(refusal)
+    return None
 
 
 async def test_the_gate_refuses_a_permissive_server_at_startup(
@@ -87,16 +119,65 @@ async def test_the_gate_refuses_a_permissive_server_at_startup(
     )
 
 
-async def test_the_gate_passes_a_strict_server_silently(
+async def test_the_gate_passes_a_strict_server(
     strict_harness: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """`:3102` is the same image with `requireSignature: true`: `prepare()` returns and says
-    nothing. The anti-vacuum control for the leg above — the refusal there is the posture and not
-    the flag, because the flag alone refuses nothing here."""
+    """`:3102` is the same image with `requireSignature: true`: `prepare()` returns and
+    says nothing. The anti-vacuum control for the leg above — the refusal there is the posture and
+    not the flag, because the flag refuses nothing here."""
     with caplog.at_level(logging.WARNING, logger="fastapi_better_auth"):
         async with HttpxTransport() as transport:
             verifier = gated(strict_harness, transport)
             await verifier.prepare()
 
     assert verifier.refuse_unsigned_bearer is True
-    assert not caplog.records, "a strict server passes the gate and logs nothing"
+    assert not caplog.records
+
+
+@needs_the_control
+async def test_one_of_two_secrets_is_enough(strict_harness: str) -> None:
+    both = [SharedSecret(ANOTHER_SECRET), SharedSecret(HARNESS_SECRET)]
+
+    assert await refusal_of(strict_harness, secrets=both) is None
+
+
+@needs_the_control
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"secret": SharedSecret(ANOTHER_SECRET)},
+        {"cookie_name": "harness.session_token"},
+        {"secure_cookies": True},
+    ],
+    ids=["another-secret", "another-prefix", "the-secure-name"],
+)
+async def test_a_strict_server_that_does_not_know_the_signed_cookie_is_refused(
+    strict_harness: str, options: dict[str, Any]
+) -> None:
+    refused = await refusal_of(strict_harness, **options)
+
+    assert refused is not None
+    assert UNPROVEN in refused
+
+
+@needs_the_control
+async def test_a_permissive_server_with_a_prefix_and_the_secure_name_is_refused(
+    cookies_harness: str,
+) -> None:
+    """Whatever the verifier takes the cookie's name to be: here it is the wrong one."""
+    refused = await refusal_of(cookies_harness)
+
+    assert refused is not None
+    assert UPSTREAM_FIX in refused
+
+
+@needs_the_control
+async def test_the_custom_session_server_is_refused_on_every_version(
+    custom_session_harness: str,
+) -> None:
+    version = server_version(custom_session_harness)
+
+    refused = await refusal_of(custom_session_harness)
+
+    assert refused is not None, version
+    assert (UPSTREAM_FIX if version >= PASSED_ON_FROM else UNPROVEN) in refused, version

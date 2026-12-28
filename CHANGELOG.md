@@ -13,6 +13,41 @@ each version are on the
 
 ### Upgrade notes
 
+- **A session store of your own has to answer a session with that session's user.** `CookieVerifier`
+  now compares `StoredSession.user_id` with `StoredUser.id` and with the `id` in its `payload`, as
+  text, and refuses the request as signed out, with a `WARNING`, when either differs. Check what your
+  store puts there: one user's id in two of your tables, or one uuid in two spellings, was accepted
+  and is refused now. A number and its digits are the same id, and so are a `uuid.UUID` and its
+  lower-case text with hyphens. `SqlAlchemySessionStore`, `SyncStoreAdapter` and `RedisSessionStore`
+  always answer one id.
+
+### Security
+
+- **`CookieVerifier` did not check that the user it got from a store is the session's.** With a session
+  store of your own that answers a session with another user, the request was signed in as that user.
+  You are affected only with a store of your own that can do that. The verifier now compares the ids
+  for every store; see the upgrade note above.
+
+### Added
+
+- **A store logs a `WARNING` for an `impersonatedBy` that it cannot read,** such as bytes, a fraction or
+  a list. `Session.impersonated_by` is `None` then, which also means that nobody is impersonating.
+  The session is not refused for it, as before. The line comes once per store object and names the
+  type of the value, not the value. `RemoteVerifier` writes no such line.
+
+### Fixed
+
+- **A token or a user id with a NUL character is a miss on PostgreSQL,** and nothing is sent.
+  PostgreSQL's text cannot hold one, so its driver or the server raised an error, and the request was
+  refused as `AuthServiceUnavailable`, with the `WARNING` of an outage. A database whose text can hold
+  one, such as SQLite or MySQL, is asked as before.
+- **`RedisSessionStore(key_prefix=...)` accepted a prefix that UTF-8 cannot write,** and every lookup
+  then failed. It is now a `ConfigurationError` when the store is built.
+
+## [0.11.0] - 2026-12-28
+
+### Upgrade notes
+
 - **Do not use a SQL store while Better Auth's `preserveSessionInDatabase` is on.** Together with
   `secondaryStorage` and `storeSessionInDatabase`, that option keeps the database row of a session
   that was signed out or revoked. Before Better Auth 1.7.0, `SqlAlchemySessionStore` and
@@ -24,13 +59,6 @@ each version are on the
   the same one, such as an upper-case uuid from the passkey plugin's `resolveUser`. Such a session is
   now answered as signed out, with a `WARNING`. `SqlAlchemySessionStore` and `SyncStoreAdapter` answer
   it the same way when your database takes the two ids for one.
-- **A session store of your own has to answer a session with that session's user.** `CookieVerifier`
-  now compares `StoredSession.user_id` with `StoredUser.id` and with the `id` in its `payload`, as
-  text, and refuses the request as signed out, with a `WARNING`, when either differs. Check what your
-  store puts there: one user's id in two of your tables, or one uuid in two spellings, was accepted
-  and is refused now. A number and its digits are the same id, and so are a `uuid.UUID` and its
-  lower-case text with hyphens. `SqlAlchemySessionStore`, `SyncStoreAdapter` and `RedisSessionStore`
-  always answer one id.
 - **A `Transport` of your own has to give `status_code` as an `int`.** An answer whose status is
   anything else, such as `200.0` or a number type of another library, is now refused in every mode;
   a value that merely equalled 200 was taken for a 200. The `reason` says `<redacted>` where the
@@ -74,6 +102,24 @@ each version are on the
   raises at startup. If you search your logs for `[TransportFailure]`, search for the class names
   instead. A timeout reads as before, and so does an error from a `Transport` of your own, unless its
   class name is no plain label (ASCII letters, digits and `_`, at most 64): it reads `[<redacted>]`.
+- **`RemoteVerifier(refuse_unsigned_bearer=True)` needs `secret=` or `secrets=`,** and refuses more
+  servers. Without a secret its constructor raises a `ConfigurationError`: pass the secret your
+  Better Auth server signs with, or leave the flag off. The secret also turns on the local check of
+  each cookie's signature, so a wrong one signs nobody in. Without the flag, a server that accepts
+  an unsigned bearer token gets a `WARNING` and is not refused. The probe now sends a cookie signed
+  with the secret, and your server has to set that cookie again in its answer. An application that
+  started before stops with a `ConfigurationError` if the secret is not the server's, if
+  `cookie_name`, `secure_prefix` or `secure_cookies` do not spell the server's cookie, if the server
+  runs the `customSession` plugin on Better Auth before 1.7.8, if a proxy removes `set-cookie` or
+  sets that cookie on every answer, or if a `Transport` of your own hands over only one of several
+  `Set-Cookie` lines. One that runs neither `auth.startup()` nor `auth.lifespan` starts. With a
+  wrong secret or cookie name, nobody is signed in there, as before; in the other cases, each
+  request with a correctly signed session cookie is a `500`. Startup now also needs the auth
+  server's database: that cookie is the first request that reads it. An answer to the made-up bearer
+  token that is not `200` with `null`, and no temporary status, is refused as well: a `401` or a
+  login page from a proxy, for example.
+  [`requireSignature`](docs/better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential)
+  says what to check. Without the flag nothing new is refused.
 
 ### Security
 
@@ -85,10 +131,6 @@ each version are on the
   Better Auth's own migration makes neither column. The stores now read a `BIT(1)` as the boolean
   it is and hand on any other value as it is stored; see the upgrade note above. Upgrade, and look
   again at what was allowed to users whose column does not say true.
-- **`CookieVerifier` did not check that the user it got from a store is the session's.** With a session
-  store of your own that answers a session with another user, the request was signed in as that user.
-  You are affected only with a store of your own that can do that. The verifier now compares the ids
-  for every store; see the upgrade note above.
 - **`SqlAlchemySessionStore` and `SyncStoreAdapter` could answer a session with another user.** They
   left it to the database to find the user of a session. Where its collation ignores case or accents,
   as MySQL's default does, or spaces at the end, a session whose own user no longer exists could be
@@ -97,6 +139,15 @@ each version are on the
   stores now compare the session's `userId` with the `id` of the user they read, both as text, and
   answer a miss with a `WARNING` when the two differ. Upgrade, and delete the sessions whose user is
   gone.
+- **`RemoteVerifier(refuse_unsigned_bearer=True)` could pass a server that accepts an unsigned
+  bearer token.** The probe knows such a server by a cookie in its answer. Where that cookie does
+  not arrive, behind a proxy that removes `set-cookie` or with the `customSession` plugin of Better
+  Auth before 1.7.8, the server passed. So it did if something in front of Better Auth answered the
+  probe instead, with a `401` or a login page. You are affected if you rely on the flag in such a
+  deployment. The probe now sends a third request, with a cookie signed with your server's secret,
+  and refuses a server that does not set that cookie again. Upgrade, and pass `secret=`, which the
+  flag now needs. The limit: anything on the way that treats a request with `Authorization`
+  differently from one with a cookie hides the posture.
 
 ### Added
 
@@ -104,10 +155,6 @@ each version are on the
   setting: snake-case column names, and on SQLite dates in whole milliseconds. Two columns for
   `impersonatedBy` or `emailVerified` in one table are a `WARNING`. See
   [Which schemas the SQL stores read](docs/stores.md#which-schemas-the-sql-stores-read).
-- **A store logs a `WARNING` for an `impersonatedBy` that it cannot read,** such as bytes, a fraction or
-  a list. `Session.impersonated_by` is `None` then, which also means that nobody is impersonating.
-  The session is not refused for it, as before. The line comes once per store object and names the
-  type of the value, not the value. `RemoteVerifier` writes no such line.
 - **`BetterAuth.outages()` tells your application when a verifier keeps refusing because a service it
   needs cannot answer.** It lists each verifier that has refused with `AuthServiceUnavailable` at
   least three times one after another, over at least 30 seconds, until it verifies a session. Each
@@ -157,12 +204,6 @@ each version are on the
   database or to Redis. `fetch_session_by_token()` and `fetch_user_by_id()` raised a
   `UnicodeEncodeError` for a `str` with an unpaired surrogate. No cookie can carry one; an id that
   your own route hands to the store can.
-- **A token or a user id with a NUL character is a miss on PostgreSQL,** and nothing is sent.
-  PostgreSQL's text cannot hold one, so its driver or the server raised an error, and the request was
-  refused as `AuthServiceUnavailable`, with the `WARNING` of an outage. A database whose text can hold
-  one, such as SQLite or MySQL, is asked as before.
-- **`RedisSessionStore(key_prefix=...)` accepted a prefix that UTF-8 cannot write,** and every lookup
-  then failed. It is now a `ConfigurationError` when the store is built.
 - **The `WARNING` that names Better Auth's columns a table does not have comes once per store object,**
   also while the store refuses the other table with a `ConfigurationError` and reads the schema again
   on every lookup. It comes again only when other columns are missing.
@@ -173,6 +214,14 @@ each version are on the
   escapes your verifier, rule or membership lookup is logged at `ERROR`, and what a handler raises
   there is dropped. If that is the same exception, it now keeps its traceback and its cause for
   another handler that writes its records later.
+- **A cookie that a proxy sets on every answer is no longer taken for an accepted bearer token.**
+  Behind such a proxy, `RemoteVerifier` logged the `requireSignature` warning about a server that had
+  it set, and `refuse_unsigned_bearer=True` refused that server. The probe now compares the names of
+  the cookies with those of its bare request.
+- **The ten seconds between two readiness probes count from the end of a failed one.** With
+  a slow auth server, the requests that waited for a `RemoteVerifier`'s probe are refused together
+  with the one that sent it, and none of them sends another. So a server that does not answer is asked
+  again later than before, with `refuse_unsigned_bearer=True` or without it.
 
 ### Documentation
 
@@ -1063,7 +1112,8 @@ it.
 
 Name reservation on PyPI. Not usable.
 
-[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.10.0...main
+[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.11.0...main
+[0.11.0]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.11.0
 [0.10.0]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.10.0
 [0.9.5]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.5
 [0.9.4]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.4
