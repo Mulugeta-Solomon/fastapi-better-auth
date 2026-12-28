@@ -67,16 +67,17 @@ each version are on the
   raises at startup. If you search your logs for `[TransportFailure]`, search for the class names
   instead. A timeout reads as before, and so does an error from a `Transport` of your own, unless its
   class name is no plain label (ASCII letters, digits and `_`, at most 64): it reads `[<redacted>]`.
-- **`RemoteVerifier(refuse_unsigned_bearer=True)` refuses more servers at startup.** With `secret=`
-  or `secrets=`, the probe now sends a cookie signed with it, and your server has to set that cookie
-  again in its answer. An application that started before stops with a `ConfigurationError` if the
-  secret is not the server's, if `cookie_name`, `secure_prefix` or `secure_cookies` do not spell the
-  server's cookie, if the server runs the `customSession` plugin on Better Auth before 1.7.8, if a
-  proxy removes `set-cookie` or sets that cookie on every answer, or if a `Transport` of your own
-  hands over only one of several `Set-Cookie` lines. One that runs neither `auth.startup()` nor
-  `auth.lifespan` still starts, and refuses every request with a session cookie. Startup now also
-  needs the auth server's database: that cookie is the first request that reads it. With or without a
-  secret, an answer to the made-up bearer token that is not `200` with `null`, and no temporary
+- **`RemoteVerifier(refuse_unsigned_bearer=True)` needs `secret=` or `secrets=`,** and refuses more
+  servers. Without a secret its constructor raises a `ConfigurationError`: pass the secret your Better
+  Auth server signs with, or leave the flag off. The probe now sends a cookie signed with it, and your
+  server has to set that cookie again in its answer. An application that started before stops with a
+  `ConfigurationError` if the secret is not the server's, if `cookie_name`, `secure_prefix` or
+  `secure_cookies` do not spell the server's cookie, if the server runs the `customSession` plugin on
+  Better Auth before 1.7.8, if a proxy removes `set-cookie` or sets that cookie on every answer, or if
+  a `Transport` of your own hands over only one of several `Set-Cookie` lines. One that runs neither
+  `auth.startup()` nor `auth.lifespan` starts in these cases, and refuses every request with a session
+  cookie. Startup now also needs the auth server's database: that cookie is the first request that
+  reads it. An answer to the made-up bearer token that is not `200` with `null`, and no temporary
   status, is refused as well: a `401` or a login page from a proxy, for example.
   [`requireSignature`](docs/better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential)
   says what to check. Without the flag nothing new is refused.
@@ -102,12 +103,11 @@ each version are on the
 - **`RemoteVerifier(refuse_unsigned_bearer=True)` could pass a server that accepts an unsigned bearer
   token.** The probe knows such a server by a cookie in its answer. Where that cookie does not arrive,
   behind a proxy that removes `set-cookie` or with the `customSession` plugin of Better Auth before
-  1.7.8, the server passed. You are affected if you rely on the flag in such a deployment. With
-  `secret=` or `secrets=`, the probe now sends a third request, with a cookie signed with the secret,
-  and refuses a server that does not set that cookie again. Without one that is not checked: the
-  server passes, and one `WARNING` for each address says that nothing controlled the check. Upgrade,
-  and set `secret=` if you use the flag. The limit: anything on the way that treats a request with
-  `Authorization` differently from one with a cookie hides the posture, with `secret=` or without.
+  1.7.8, the server passed. You are affected if you rely on the flag in such a deployment. The probe
+  now sends a third request, with a cookie signed with your server's secret, and refuses a server that
+  does not set that cookie again. Upgrade, and pass `secret=`, which the flag now needs. The limit:
+  anything on the way that treats a request with `Authorization` differently from one with a cookie
+  hides the posture.
 
 ### Added
 

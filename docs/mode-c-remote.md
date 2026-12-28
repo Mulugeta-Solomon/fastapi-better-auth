@@ -126,11 +126,8 @@ retains cookies: both shipped adapters install a dead cookie jar, but a `Transpo
 yours, and a session document coming back from a request that carried no cookie means the client is
 replaying somebody's. That is refused by name rather than served. `refuse_unsigned_bearer=True`
 adds one more rung to the same probe — the upstream `bearer` plugin's posture, refused at boot
-instead of warned about — and with `secret=` beside it the probe also refuses a server whose posture
-it could not have seen; see
+instead of warned about. It needs `secret=` or `secrets=`; see
 [`requireSignature`](better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential).
-The probe sends two requests, and with both options a third, or one for each of several `secrets=`
-until one is recognised.
 
 The probe sorts its failures into two kinds:
 
@@ -148,14 +145,11 @@ The probe sorts its failures into two kinds:
   them.
 
 What the probe does **not** prove: that a real cookie will verify, that your secret matches, that
-the server will still be up on the next request. It proves the URI and the contract, once. Only with
-`refuse_unsigned_bearer=True` and `secret=` does it also refuse a server that recognises neither the
-secret, nor any of several `secrets=`, under the cookie name you configured.
+the server will still be up on the next request. It proves the URI and the contract, once. With
+`refuse_unsigned_bearer=True`, a server that recognises none of your secrets fails it too.
 
 Without the lifespan, the probe still runs — lazily, on the first request that gets that far. A
-cookie that fails the signature check does not, so with a wrong `secret=` every request with a
-session cookie is a plain `401` and the probe never runs. A contract failure of the lazy probe is
-remembered permanently, and every later request raises the same
+contract failure there is remembered permanently, and every later request raises the same
 `ConfigurationError`. A temporary failure is not remembered: the request is refused with a 401
 (`AuthServiceUnavailable`, or a `503` under
 [the `503` opt-in](errors.md#answering-503-while-the-auth-service-is-down)) and the probe is
@@ -295,6 +289,6 @@ Every parameter is keyword-only. An unusable value is a `ConfigurationError` at 
 | `negative_ttl` | `30.0` | Seconds a `200`-with-`null` answer is remembered per cookie value, after percent-decoding, 0 to 300. `0` turns the cache off. |
 | `max_remembered` | `1024` | The most remembered `null` answers, 1 to 65536. |
 | `max_bytes` | `65536` | The largest `get-session` body read, in bytes. |
-| `refuse_unsigned_bearer` | `False` | `True` makes the probe refuse a server whose `bearer` plugin is at `requireSignature: false`. Without `secret=` it cannot prove that a server is strict; see [`requireSignature`](better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential). |
+| `refuse_unsigned_bearer` | `False` | `True` makes the probe refuse a server whose `bearer` plugin is at `requireSignature: false`. It needs `secret=` or `secrets=`; see [`requireSignature`](better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential). |
 | `clock` | `time.monotonic` | Monotonic seconds for the caches, the backoff latch, the probe retry window and the 60 seconds between two log lines about one cause. It never decides a refusal. |
 | `now` | `None` | The clock for the expiry and ban checks, for tests. It can only make the verifier stricter. See [Testing](testing.md#moving-the-verifiers-clock). |

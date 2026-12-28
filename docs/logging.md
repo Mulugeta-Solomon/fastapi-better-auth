@@ -25,9 +25,8 @@ a key set it could not fetch, an auth server whose `get-session` it cannot use, 
 database table it cannot use, a user model that declares a required field the upstream payload does not carry
 (once per process per model, naming the model and the missing wire keys), a `429` backoff latch
 opening (once per latch, never once per refused request), and the advisory `requireSignature`
-warning (once per process; with `refuse_unsigned_bearer=True` the startup probe refuses instead).
-Also at `WARNING`: a session-store lookup that could not complete — a statement the database
-refused, a database or Redis server that could not be reached (the first
+warning (once per process). Also at `WARNING`: a session-store lookup that could not complete — a
+statement the database refused, a database or Redis server that could not be reached (the first
 lookup before any `connect()` included), or a store of your own raising — once per kind of failure
 (the cookie verifier counts its session and user lookups apart), where the kind is the driver
 error's class and its SQLSTATE when it carries a well-formed one, beside a fingerprint of what was
@@ -51,10 +50,6 @@ More lines at `WARNING`, and how often some of the lines named above are logged:
 - **Mode C readiness probe answered a temporary status** (`408`, `425`, `429` or any `5xx`). Once
   per `RemoteVerifier`, naming the status and its class and never the body. Every request is
   refused as `AuthServiceUnavailable` until a probe passes.
-- **Mode C `refuse_unsigned_bearer=True` passed a server without `secret=`.** Once per process for
-  each address, when the probe passes. Nothing showed that the check could have seen a permissive
-  server. See
-  [`requireSignature`](better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential).
 - **Mode C `get-session` could not be used:** it could not be reached, timed out, answered a status
   other than `200` and `429`, answered something that is no session, or no outbound slot came free
   within `queue_timeout`. A readiness probe that runs with a request and gets no answer is logged
@@ -67,12 +62,13 @@ More lines at `WARNING`, and how often some of the lines named above are logged:
   not log them.
 - **Mode B key that will not load.** One line per skipped key each time the key set is fetched,
   naming its `kid`. The rest of the key set is still used. See [Mode B](mode-b-jwt.md#when-the-key-set-cannot-be-fetched).
-- **Mode B key-set fetch failed.** One line per failed fetch, naming the address and the cause. A new
-  fetch starts at most once per 10 seconds. While the set on hand is within `max_stale`, the line
-  says that it is still served. When there is no usable set, because the first fetch failed or the
-  set is older than `max_stale`, the line says that every token is refused until a fetch succeeds.
-  A cancelled fetch logs nothing. In Mode B and in Mode C, one of this library's other errors raised
-  by a `Transport` of your own, such as `ConfigurationError`, leaves as it is and gets no such line.
+- **Mode B key-set fetch failed.** One line per failed fetch, naming the address and the cause. The
+  next fetch starts no sooner than 10 seconds after the start of the one that failed. While the set
+  on hand is within `max_stale`, the line says that it is still served. When there is no usable set,
+  because the first fetch failed or the set is older than `max_stale`, the line says that every
+  token is refused until a fetch succeeds. A cancelled fetch logs nothing. In Mode B and in Mode C,
+  one of this library's other errors raised by a `Transport` of your own, such as
+  `ConfigurationError`, leaves as it is and gets no such line.
 - **Mode A store lookups that passed `lookup_timeout`.** The kind is `LookupDeadlineExceeded`, with
   no SQLSTATE. It follows the once-per-kind rule above: one line, then nothing until a lookup
   completes. A lookup cancelled with its request logs nothing.

@@ -46,13 +46,14 @@ in front of Better Auth, for example, or the `403` of an API-key plugin that rea
 An answer that sets a new cookie is refused for good whatever status comes with it. The flag is
 opt-in because the posture is your server's to set.
 
-**Give it `secret=` as well.** An answer with no new cookie is what a strict server sends. It is also
-what is left of a permissive server's answer when its `set-cookie` does not arrive: behind a proxy
-that removes the header, or with the `customSession` plugin of Better Auth before 1.7.8, which does
-not pass it on. With `secret=` the probe sends a third request to tell the two apart: a cookie it
-signs itself, for a session that does not exist. Better Auth clears such a cookie in either posture.
-If the answer does not set that cookie again, or if every answer sets it, the posture cannot be
-proven and `prepare()` raises `ConfigurationError`. Check then that:
+**It needs `secret=` or `secrets=`;** without one the constructor raises a `ConfigurationError`. An
+answer with no new cookie is what a strict server sends. It is also what is left of a permissive
+server's answer when its `set-cookie` does not arrive: behind a proxy that removes the header, or with
+the `customSession` plugin of Better Auth before 1.7.8, which does not pass it on. So the probe sends a
+third request to tell the two apart: a cookie it signs with the secret, for a session that does not
+exist. Better Auth clears such a cookie in either posture. If the answer does not set that cookie
+again, or if every answer sets it, the posture cannot be proven and `prepare()` raises
+`ConfigurationError`. Check then that:
 
 - `secret=` is the secret your Better Auth server signs with. Of several `secrets=`, one is enough;
 - `cookie_name`, `secure_prefix` and `secure_cookies` spell the name of the server's session cookie;
@@ -60,11 +61,8 @@ proven and `prepare()` raises `ConfigurationError`. Check then that:
 - no proxy removes `set-cookie` from the answers of `get-session`, or sets that cookie on every one;
 - a `Transport` of your own hands over every `Set-Cookie` line, joined with commas, not one of several.
 
-**Without `secret=` the check cannot prove that a server is strict.** The server passes, and one
-`WARNING` for each address says that nothing controlled the check.
-
 **The limit:** anything on the way that treats a request with `Authorization` differently from one
-with a cookie hides the posture, with `secret=` or without.
+with a cookie hides the posture.
 
 **Modes A and B have no such check, and cannot.** Neither talks to your Better Auth server — Mode A
 reads the session store, Mode B verifies offline against a cached key set — so neither is ever in a

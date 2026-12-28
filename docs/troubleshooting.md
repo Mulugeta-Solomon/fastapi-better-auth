@@ -12,10 +12,8 @@ outage begins and when it is over, see [Outages](outages.md). To see why a reque
 ## Every cookie request is `401`
 
 **The two servers use different secrets.** A secret with the right shape and the wrong value is
-accepted at startup, then fails every request as a signature mismatch. (Mode C with
-`refuse_unsigned_bearer=True` refuses to start instead, where `auth.startup()` or `auth.lifespan`
-runs.) Log `SharedSecret.fingerprint` on both sides and compare; see
-[Shared secret](shared-secret.md).
+accepted at startup, then fails every request as a signature mismatch. Log
+`SharedSecret.fingerprint` on both sides and compare; see [Shared secret](shared-secret.md).
 
 **`secure_cookies` does not match the cookie Better Auth sets.** A verifier reads exactly one name:
 `__Secure-better-auth.session_token` under the default `secure_cookies=True`, or
@@ -50,14 +48,8 @@ means `base_path` is wrong. A body that is not JSON `null` usually means somethi
 instead of Better Auth: a proxy, or another server on that address. The default client reaches a
 loopback `base_url` directly, so there a proxy can answer only through a client you passed in: see
 [Proxies and the environment](http-clients.md#proxies-and-the-environment). Under
-`refuse_unsigned_bearer=True`, three more messages: "accepted a manufactured bearer token" means the
-server's `bearer` plugin is at `requireSignature: false`; "was sent a cookie signed with secret= ...
-and did not set it again" means the probe could not prove the opposite; "does not show whether an
-unsigned bearer token is accepted" means the answer to a request with a credential was not the `200`
-with `null` that Better Auth gives where there is no session, or had a `set-cookie` in which no
-cookie name could be read.
-[`requireSignature`](better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential)
-lists what to check. An unreachable server, or a `408`, `425`, `429` or `5xx` answer, also
+`refuse_unsigned_bearer=True`, the server's `bearer` plugin is at
+`requireSignature: false`. An unreachable server, or a `408`, `425`, `429` or `5xx` answer, also
 stops startup but is not remembered: start again once the server answers. See
 [Mode C](mode-c-remote.md#startup-probe).
 
@@ -117,7 +109,8 @@ client sends the session token, not the JWT from `/api/auth/token`.
 ## Mode B: every token is `401`, with a `WARNING` that no usable key set is on hand
 
 The key set could not be fetched, and there is none to fall back on. The line names the address and
-the cause, and comes with each failed fetch. A new fetch starts at most every ten seconds.
+the cause, and comes with each failed fetch. The next one starts no sooner than ten seconds after
+the start of that one.
 `ConnectError`: check `base_url` and that this service can reach the auth server. "it answered 404": the
 [JWT plugin](mode-b-jwt.md#quickstart) is not mounted, or `base_url` names another server. "302" or
 another redirect: `base_url` names an address that redirects, and redirects are never followed. "500"
