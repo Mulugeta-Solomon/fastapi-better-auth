@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
-import { auth, pool } from "./auth.mjs";
+import { auth } from "./auth.mjs";
+import { grantRole, pool } from "./database.mjs";
 
 const SEED_EMAIL = process.env.SEED_EMAIL ?? "seed@example.com";
 const SEED_PASSWORD = process.env.SEED_PASSWORD ?? "seed-password-123";
@@ -26,7 +27,7 @@ async function seed() {
   await signUp("Admin User", ADMIN_EMAIL, ADMIN_PASSWORD);
   // The admin plugin reads `role` off the user row and offers no endpoint that grants it
   // without an existing admin, so the first one is made here.
-  await pool.query('UPDATE "user" SET role = $1 WHERE email = $2', ["admin", ADMIN_EMAIL]);
+  await pool.query(grantRole, ["admin", ADMIN_EMAIL]);
   console.log(`promoted ${ADMIN_EMAIL} to admin`);
 }
 
