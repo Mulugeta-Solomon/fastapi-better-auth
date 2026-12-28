@@ -294,6 +294,7 @@ RULE_ESCAPED = manifest_site("the %s raised", level="exception")
 RULE_STARVED = manifest_site("the %s raised", level="error")
 DISOBEYED = manifest_site("the %s refused with")
 DRIFTED = manifest_site("table %s is missing")
+TWICE = manifest_site("two columns of table %s may hold the same thing")
 
 ROWS: dict[str, Row] = {
     "a key that will not load": Row(
@@ -429,6 +430,15 @@ SQL_ROWS: dict[str, SqlRow] = {
     ),
     "a column that is missing, at connect()": SqlRow(
         DRIFTED, (200, 200), _seeded(drop_user_columns=("image",)), connecting=True
+    ),
+    "two columns that may be one field, at the first request": SqlRow(
+        TWICE, (200, 200), _seeded(extra_session_columns=(("impersonated_by", "TEXT"),))
+    ),
+    "two columns that may be one field, at connect()": SqlRow(
+        TWICE,
+        (200, 200),
+        _seeded(extra_user_columns=(("email_verified", "BOOLEAN"),)),
+        connecting=True,
     ),
     "two rows for one token": SqlRow(
         UNUSABLE,

@@ -77,7 +77,7 @@ GENERATOR_EXPRESSIONS: dict[Named, Exempt] = {
     ("parsing.py", "_location"): (1, "a field's path, no value"),
     ("remote_config.py", "validated_base_path"): (1, CONFIGURED),
     ("sql_widths.py", "_mysql_range"): (1, "column types"),
-    ("sqlalchemy_core.py", "_accepted"): (4, COLUMNS),
+    ("sqlalchemy_core.py", "_accepted"): (3, COLUMNS),
     ("sqlalchemy_core.py", "_extras"): (1, COLUMNS),
     ("sqlalchemy_core.py", "plan_for"): (2, COLUMNS),
     ("sqlalchemy_core.py", "reflected"): (1, COLUMNS),

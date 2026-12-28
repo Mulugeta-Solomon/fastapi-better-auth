@@ -350,6 +350,15 @@ COVERED_BY: Mapping[LogSite, str] = {
             ' "Stored times" in docs/stores.md.'
         ),
     ): "test_a_stored_time_warning_carries_nothing_from_the_row",
+    LogSite(
+        module="diagnostics",
+        level="warning",
+        template=(
+            "two columns of table %s may hold the same thing, %s and %s. This store reads the first"
+            " and takes the second for a column of your own. If Better Auth writes the second,"
+            " remove the first."
+        ),
+    ): "test_a_second_spelling_warning_carries_only_names",
 }
 
 

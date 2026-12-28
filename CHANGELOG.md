@@ -4,8 +4,9 @@ After reading this page you know what changed in each release of `fastapi-better
 and what you have to change when you upgrade.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The project is
-pre-1.0, so a minor release may change behaviour; each such change is listed under "Upgrade
-notes". The full release notes for each version are on the
+pre-1.0, so any release may change behaviour, a patch release too. From 0.9.2 on, what you may
+have to do about a change stands under that release's "Upgrade notes". The full release notes for
+each version are on the
 [GitHub releases page](https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases).
 
 ## [Unreleased]
@@ -28,6 +29,33 @@ notes". The full release notes for each version are on the
   number would stand. From `RemoteVerifier`'s startup probe it is a `ConfigurationError`, which is
   remembered until the application restarts. `HttpxTransport` and `Httpx2Transport` always give an
   `int`.
+- **A SQL store does not start on a table with two columns for `expiresAt`, `userId` or
+  `banExpires`,** such as `expiresAt` beside `expires_at`: it cannot tell which one Better Auth
+  writes. Remove the one that Better Auth does not write, or give it another name. That includes a
+  generated `"expiresAt"` column that only copies `expires_at` for this library: the store reads
+  `expires_at` itself. This refusal, and the one in the next note, comes at `await store.connect()`.
+  Without that call the application starts, and every request that needs the store is a `500`.
+- **A SQL store does not start on a `user` table with `banExpires` and no `banned`,** nor on one with
+  snake-case names that has `ban_expires` and no `banned`. Better Auth's admin plugin declares the two
+  together, so `banned` may have another name there, and the store would not see a ban. Give the store
+  a view that names it `banned`; see
+  [Which schemas the SQL stores read](docs/stores.md#which-schemas-the-sql-stores-read).
+- **A `user` table with snake-case names, beside a `session` table with Better Auth's own, is read as
+  Better Auth's.** Your user model gets `emailVerified`, `createdAt` and `updatedAt` where it got
+  `email_verified`, `created_at` and `updated_at`, so a field with
+  `validation_alias="email_verified"` falls back to its default: change the alias. **`user_columns=`
+  no longer keeps these out, nor `ban_reason`:** Better Auth's own columns are selected whatever the
+  list says, and they are now known as its own. Dates arrive as `datetime`, and a ban ends at its
+  `ban_expires`. If `ban_expires` or `ban_reason` there is a column of your own, give the store a view
+  without it. On SQLite a date that cannot be read, such as one in seconds, is a `401`. In a table with
+  Better Auth's own names, a snake-case column is still yours.
+- **The `reason` of a failed fetch names the HTTP client's own error,** such as `[ConnectError]`,
+  where it said `[TransportFailure]` for every one of them. This is the `reason` of an
+  `AuthServiceUnavailable` from `RemoteVerifier` or `JwtVerifier` with `HttpxTransport` or
+  `Httpx2Transport`, and the same words in the `ConfigurationError` that `RemoteVerifier.prepare()`
+  raises at startup. If you search your logs for `[TransportFailure]`, search for the class names
+  instead. A timeout reads as before, and so does an error from a `Transport` of your own, unless its
+  class name is no plain label (ASCII letters, digits and `_`, at most 64): it reads `[<redacted>]`.
 - **`RemoteVerifier(refuse_unsigned_bearer=True)` refuses more servers at startup.** With `secret=`
   or `secrets=`, the probe now has to see your server clear a cookie signed with it. An application
   that started before stops with a `ConfigurationError` if the secret is not the server's, if
@@ -48,6 +76,10 @@ notes". The full release notes for each version are on the
 
 ### Added
 
+- **The SQL stores read the tables that Better Auth generates for Drizzle and Prisma,** without a
+  setting: snake-case column names, and on SQLite dates in whole milliseconds. Two columns for
+  `impersonatedBy` or `emailVerified` in one table are a `WARNING`. See
+  [Which schemas the SQL stores read](docs/stores.md#which-schemas-the-sql-stores-read).
 - **`BetterAuth.outages()` tells your application when a verifier keeps refusing because a service it
   needs cannot answer.** It lists each verifier that has refused with `AuthServiceUnavailable` at
   least three times one after another, over at least 30 seconds, until it verifies a session. Each
@@ -68,16 +100,14 @@ notes". The full release notes for each version are on the
 
 ### Changed
 
-- **The `reason` of a failed fetch names the HTTP client's own error,** such as `[ConnectError]`,
-  where it said `[TransportFailure]` for every one of them. This is the `reason` of an
-  `AuthServiceUnavailable` from `RemoteVerifier` or `JwtVerifier` with `HttpxTransport` or
-  `Httpx2Transport`, and the same words in the `ConfigurationError` that `RemoteVerifier.prepare()`
-  raises at startup. If you search your logs for `[TransportFailure]`, search for the class names
-  instead. A timeout reads as before, and so does an error from a `Transport` of your own, unless its
-  class name is no plain label (ASCII letters, digits and `_`, at most 64): it reads `[<redacted>]`.
 - **One stored session is one user.** `RedisSessionStore` read the revocation time by
   `session.userId` and handed on the user in the same document, without comparing the two. It now
   compares them and answers a miss when they differ. `RemoteVerifier` does not compare them.
+- **A stored SQLite date that cannot be read is a miss,** with a `WARNING` that names the column. The
+  request is a `401`, also with `unavailable_status=503`: the database did answer.
+- **Text that names no instant is no date,** in every store and in remote mode: a day with a `Z` and no
+  time, such as `2099-01-01Z`; a character before the `Z` that is no digit; or a number written as
+  text. Better Auth writes none of these.
 
 ### Fixed
 
@@ -123,6 +153,9 @@ notes". The full release notes for each version are on the
   credential, such as a bearer token, no longer a `400`. On its own it is a request without a
   session cookie: `401` where a session is required, anonymous where it is optional, and
   `RemoteVerifier` sends nothing to the auth server.
+- On MySQL, or with a PostgreSQL `timestamp` column, run Better Auth with `TZ=UTC`. If it ran in
+  another zone, also end the existing sessions and set any running ban again: what is already stored
+  stays wrong. See [Stored times](docs/stores.md#stored-times).
 
 ### Added
 
@@ -152,6 +185,14 @@ notes". The full release notes for each version are on the
   `RemoteVerifier.verify`. Neither happens now.
 
 ## [0.9.5] - 2026-12-24
+
+### Upgrade notes
+
+- `anyio` 4.15 or later is required. See Changed, below.
+- With `unavailable_status=503`, change a search or an alert for `AuthServiceUnavailable503`: drop
+  the `503`. See Changed.
+- If your application makes its own session tokens, percent-encode the whole cookie value. See
+  Fixed.
 
 ### Security
 
@@ -265,6 +306,11 @@ notes". The full release notes for each version are on the
 
 ## [0.9.3] - 2026-12-22
 
+### Upgrade notes
+
+- `[httpx2]` requires `httpx2` 2.3.0 or later and `truststore` 0.10.5 or later. See Security, below.
+- `anyio` 4.5 or later is required. See Fixed.
+
 ### Security
 
 - **A `MemoryError` that reached the dispatcher or an authorization gate as the only error in an
@@ -329,6 +375,15 @@ notes". The full release notes for each version are on the
   Nothing changes for an error whose `__class__` answers its own type.
 
 ## [0.9.2] - 2026-12-21
+
+### Upgrade notes
+
+- Change code or tests that expect values in `repr()` of a record's `payload` or of `Session.raw`,
+  or `input_value` in the `ValidationError` of a `Session` you build, or a
+  `types.MappingProxyType` or `dict` views from `payload`. See Security, below.
+- In a store or a `Transport` of your own, clear a constructor's error with the calls that
+  [Stores](docs/stores.md#the-sessionstore-protocol) and [SECURITY.md](SECURITY.md) give. See
+  Security.
 
 ### Security
 
