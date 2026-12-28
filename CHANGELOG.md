@@ -24,6 +24,13 @@ each version are on the
   the same one, such as an upper-case uuid from the passkey plugin's `resolveUser`. Such a session is
   now answered as signed out, with a `WARNING`. `SqlAlchemySessionStore` and `SyncStoreAdapter` answer
   it the same way when your database takes the two ids for one.
+- **A session store of your own has to answer a session with that session's user.** `CookieVerifier`
+  now compares `StoredSession.user_id` with `StoredUser.id`, both as text, and refuses the request
+  as signed out, with a `WARNING`, when they differ. Check what your store puts in the two: one
+  user's id in two of your tables, or one uuid in two spellings, was accepted and is refused now. A
+  number and its digits are the same id, and so are a `uuid.UUID` and its lower-case text with
+  hyphens. `SqlAlchemySessionStore`, `SyncStoreAdapter` and `RedisSessionStore` compare the two
+  themselves.
 - **A `Transport` of your own has to give `status_code` as an `int`.** An answer whose status is
   anything else, such as `200.0` or a number type of another library, is now refused in every mode;
   a value that merely equalled 200 was taken for a 200. The `reason` says `<redacted>` where the
@@ -78,6 +85,10 @@ each version are on the
   Better Auth's own migration makes neither column. The stores now read a `BIT(1)` as the boolean
   it is and hand on any other value as it is stored; see the upgrade note above. Upgrade, and look
   again at what was allowed to users whose column does not say true.
+- **`CookieVerifier` did not check that the user it got from a store is the session's.** A session
+  store of your own that answers a session with another user signed the request in as that user. You
+  are affected only with a store of your own that can do that. The verifier now compares the two ids
+  for every store; see the upgrade note above.
 - **`SqlAlchemySessionStore` and `SyncStoreAdapter` could answer a session with another user.** They
   left it to the database to find the user of a session. Where its collation ignores case or accents,
   as MySQL's default does, or spaces at the end, a session whose own user no longer exists could be
@@ -93,6 +104,10 @@ each version are on the
   setting: snake-case column names, and on SQLite dates in whole milliseconds. Two columns for
   `impersonatedBy` or `emailVerified` in one table are a `WARNING`. See
   [Which schemas the SQL stores read](docs/stores.md#which-schemas-the-sql-stores-read).
+- **A store logs a `WARNING` for an `impersonatedBy` that it cannot read,** such as bytes, a fraction or
+  a list. `Session.impersonated_by` is `None` then, which also means that nobody is impersonating.
+  The session is not refused for it, as before. The line comes once per store object and names the
+  type of the value, not the value. `RemoteVerifier` writes no such line.
 - **`BetterAuth.outages()` tells your application when a verifier keeps refusing because a service it
   needs cannot answer.** It lists each verifier that has refused with `AuthServiceUnavailable` at
   least three times one after another, over at least 30 seconds, until it verifies a session. Each
@@ -142,6 +157,12 @@ each version are on the
   database or to Redis. `fetch_session_by_token()` and `fetch_user_by_id()` raised a
   `UnicodeEncodeError` for a `str` with an unpaired surrogate. No cookie can carry one; an id that
   your own route hands to the store can.
+- **A token or a user id with a NUL character is a miss on PostgreSQL,** and nothing is sent.
+  PostgreSQL's text cannot hold one, so its driver or the server raised an error, and the request was
+  refused as `AuthServiceUnavailable`, with the `WARNING` of an outage. A database whose text can hold
+  one, such as SQLite or MySQL, is asked as before.
+- **`RedisSessionStore(key_prefix=...)` accepted a prefix that UTF-8 cannot write,** and every lookup
+  then failed. It is now a `ConfigurationError` when the store is built.
 - **The `WARNING` that names Better Auth's columns a table does not have comes once per store object,**
   also while the store refuses the other table with a `ConfigurationError` and reads the schema again
   on every lookup. It comes again only when other columns are missing.
