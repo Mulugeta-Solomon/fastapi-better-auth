@@ -134,9 +134,9 @@ each version are on the
   Behind such a proxy, `RemoteVerifier` logged the `requireSignature` warning about a server that had
   it set, and `refuse_unsigned_bearer=True` refused that server. The probe now compares the names of
   the cookies with those of its bare request.
-- **The ten seconds between two readiness probes count from the end of a failed one.** They counted
-  from its start, so with a slow auth server each request that had waited for a probe could send the
-  next. Those requests are now refused together with the one that probed.
+- **The ten seconds between two readiness probes count from the end of a failed one.** With
+  a slow auth server, the requests that waited for a `RemoteVerifier`'s probe are refused together
+  with the one that sent it, and none of them sends another.
 
 ### Documentation
 

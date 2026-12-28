@@ -139,10 +139,11 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   configured secrets. Everywhere else a mismatch is a constant-time comparison miss on every request,
   answered as the same uniform 401 a forgery gets and, by default, not logged at all. Close it at
   boot: log `secret.fingerprint` from your `lifespan`, and print the identical construction from the
-  Node side's own startup — `"tok_fp=" + createHash("sha256").update(secret,
-  "utf8").digest("hex").slice(0, 8)`. Two different strings in two boot logs is the whole check, and
-  the fingerprint — eight hex characters of a SHA-256 — is the only form of the secret that may be
-  written down anywhere. [docs/shared-secret.md](docs/shared-secret.md) carries the two-sided recipe.
+  Node side's own startup —
+  `"tok_fp=" + createHash("sha256").update(secret, "utf8").digest("hex").slice(0, 8)`. Two different
+  strings in two boot logs is the whole check, and the fingerprint — eight hex characters of a
+  SHA-256 — is the only form of the secret that may be written down anywhere.
+  [docs/shared-secret.md](docs/shared-secret.md) carries the two-sided recipe.
 - **Bans are enforced locally and fail closed.** A stored `banned` value that is not `true`,
   `false` or absent is treated as banned; a store that hands the verifier a malformed record is a
   refusal, never an exception.
@@ -295,8 +296,9 @@ carry into production without noticing.
   cookies' names, never a value, and never replaying a real credential. **Configure `secret=` beside
   it.** The probe then also sends a cookie it signs itself, for a session that does not exist, and
   refuses a server that does not set that cookie again in its answer, because there it could not have
-  seen a permissive posture either. Without `secret=` the flag cannot prove that a server is strict: a proxy that removes
-  `set-cookie`, or the `customSession` plugin of Better Auth before 1.7.8, hides what it looks for.
+  seen a permissive posture either. Without `secret=` the flag cannot prove that a server is strict: a
+  proxy that removes `set-cookie`, or the `customSession` plugin of Better Auth before 1.7.8, hides
+  what it looks for.
   The server then passes and a `WARNING` says so. The limit: anything on the way that treats a request
   with `Authorization` differently from one with a cookie hides the posture, with `secret=` or without.
   [Configuring the Better Auth server](docs/better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential)

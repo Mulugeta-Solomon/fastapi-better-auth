@@ -157,8 +157,8 @@ contract failure there is remembered permanently, and every later request raises
 `ConfigurationError`. A temporary failure is not remembered: the request is refused with a 401
 (`AuthServiceUnavailable`, or a `503` under
 [the `503` opt-in](errors.md#answering-503-while-the-auth-service-is-down)) and the probe is
-tried again no sooner than ten seconds after it failed, so an auth service that comes up a moment after yours, or
-answers `503` while it restarts, recovers on its own. A `WARNING` says why the probe failed: a
+tried again no sooner than ten seconds after it failed, so an auth service that comes up a moment
+after yours, or answers `503` while it restarts, recovers on its own. A `WARNING` says why the probe failed: a
 temporary status has a line of its own, once per verifier, and a probe that got no answer has the line
 that [When the auth server cannot be used](#when-the-auth-server-cannot-be-used) describes.
 
@@ -179,7 +179,8 @@ outbound calls by construction:
    value after percent-decoding, so repeating one forged cookie does not cost one upstream call per
    request. A new value each time is not in the cache; step 3 is what stops that.
 5. If upstream has recently answered `429`, the backoff latch refuses without calling it again.
-6. If the readiness probe has not passed yet, it runs now (not within ten seconds of one that failed), and the
+6. If the readiness probe has not passed yet, it runs now (not within ten seconds of one
+   that failed), and the
    request is refused until it passes.
 7. Only then the call, through a concurrency limiter (8 in flight by default) so one stalled auth
    service cannot park every worker task. A request that has its slot goes through steps 4 and 5
