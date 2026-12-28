@@ -619,6 +619,11 @@ def session_from(
                 "session", "it names a different session than the token it was found under", token
             )
             return None
+        # The join's equality is the database's too, for the user's id: the same guard, and the
+        # Redis store's words for the same refusal.
+        if not hmac.compare_digest(user_id.encode("utf-8"), user.id.encode("utf-8")):
+            unusable("session", "its session and its user carry two different user ids", token)
+            return None
         # Off the row: `_payload` has already given a value with no zone the one it is read in.
         if (
             ahead_once is not None
@@ -678,8 +683,8 @@ def user_from(
             return None
         # `check_identity` re-checks the returned id against `subject` (constant-time): a
         # collation-folding `WHERE id = :subject` can return a different row. The session-join
-        # path leaves it off - there the user is FK-bound and `subject` is the token, not an id
-        # (D-191).
+        # path leaves it off - there `subject` is the token, not an id, and `session_from`
+        # compares the user's id with the session's (D-191).
         if check_identity and not hmac.compare_digest(
             identifier.encode("utf-8"), subject.encode("utf-8")
         ):

@@ -21,7 +21,8 @@ notes". The full release notes for each version are on the
   Auth writes one id into both. Code of your own can make them differ: a hook that gives a session
   another `userId`, or an id handed to Better Auth in a spelling that only your database takes for
   the same one, such as an upper-case uuid from the passkey plugin's `resolveUser`. Such a session is
-  now answered as signed out, with a `WARNING`.
+  now answered as signed out, with a `WARNING`. `SqlAlchemySessionStore` and `SyncStoreAdapter` answer
+  it the same way when your database takes the two ids for one.
 - **A `Transport` of your own has to give `status_code` as an `int`.** An answer whose status is
   anything else, such as `200.0` or a number type of another library, is now refused in every mode;
   a value that merely equalled 200 was taken for a 200. The `reason` says `<redacted>` where the
@@ -114,6 +115,9 @@ notes". The full release notes for each version are on the
   stores do for an integer column. `Session.raw` still holds the number.
 - **The SQL stores read `emailVerified` as the database holds it,** and make a boolean only of a value
   that is one.
+- **The SQL stores compare the session's `userId` with the `id` of the user the database joined to
+  it.** The two have to be the same text, or the same number or uuid where the columns hold those. The
+  comparison no longer rests on the database's collation.
 
 ### Documentation
 

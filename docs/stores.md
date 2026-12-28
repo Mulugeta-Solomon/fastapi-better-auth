@@ -125,6 +125,10 @@ also be a single byte 0 or 1, and one that holds anything else reaches your user
 stored. The library's `User` reads the words and numbers that pydantic takes for a boolean, such as
 `'false'`, and refuses the rest, such as a date: the request is then a `401`.
 
+**The session's `userId` and the user's `id` must be the same.** The database finds the user, and its
+collation can match another spelling, such as `Ann` for `ann`. The store compares the two after the
+read. If they differ, the lookup is a miss and a `WARNING` is logged.
+
 ### Which schemas the SQL stores read
 
 Both SQL stores read the tables these make, and need no setting to tell them apart:

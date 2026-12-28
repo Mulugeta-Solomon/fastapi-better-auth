@@ -4,8 +4,9 @@
 collation-fold a `WHERE token = :token` delegates to the DB. `user_from`'s by-id path
 (`WHERE id = :user_id`) had no such re-check, so a case/accent/pad-insensitive collation could fold
 a different user onto the row. `check_identity` adds the symmetric guard - constant-time - and
-`fetch_user_by_id` turns it on. The session-JOIN path leaves it off: there the user is bound by the
-FK join, and its `subject` is the session token, not the user's id.
+`fetch_user_by_id` turns it on. The session-JOIN path leaves it off: its `subject` is the session
+token, not the user's id, and `session_from` compares that id with the session's own
+(`test_sql_store_one_user.py`).
 """
 
 from __future__ import annotations
