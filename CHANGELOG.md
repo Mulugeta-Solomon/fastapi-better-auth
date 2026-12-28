@@ -4,8 +4,8 @@ After reading this page you know what changed in each release of `fastapi-better
 and what you have to change when you upgrade.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The project is
-pre-1.0, so a minor release may change behaviour; each such change is listed under "Upgrade
-notes". The full release notes for each version are on the
+pre-1.0, so any release may change behaviour, a patch release too. From 0.9.2 on, what you may
+have to do about a change stands under that release's "Upgrade notes". The full release notes for each version are on the
 [GitHub releases page](https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases).
 
 ## [Unreleased]
@@ -32,7 +32,8 @@ notes". The full release notes for each version are on the
   `banExpires`,** such as `expiresAt` beside `expires_at`: it cannot tell which one Better Auth
   writes. Remove the one that Better Auth does not write, or give it another name. That includes a
   generated `"expiresAt"` column that only copies `expires_at` for this library: the store reads
-  `expires_at` itself.
+  `expires_at` itself. This refusal, and the one in the next note, comes at `await store.connect()`.
+  Without that call the application starts, and every request that needs the store is a `500`.
 - **A SQL store does not start on a `user` table with `banExpires` and no `banned`,** nor on one with
   snake-case names that has `ban_expires` and no `banned`. Better Auth's admin plugin declares the two
   together, so `banned` may have another name there, and the store would not see a ban. Give the store
@@ -47,6 +48,13 @@ notes". The full release notes for each version are on the
   `ban_expires`. If `ban_expires` or `ban_reason` there is a column of your own, give the store a view
   without it. On SQLite a date that cannot be read, such as one in seconds, is a `401`. In a table with
   Better Auth's own names, a snake-case column is still yours.
+- **The `reason` of a failed fetch names the HTTP client's own error,** such as `[ConnectError]`,
+  where it said `[TransportFailure]` for every one of them. This is the `reason` of an
+  `AuthServiceUnavailable` from `RemoteVerifier` or `JwtVerifier` with `HttpxTransport` or
+  `Httpx2Transport`, and the same words in the `ConfigurationError` that `RemoteVerifier.prepare()`
+  raises at startup. If you search your logs for `[TransportFailure]`, search for the class names
+  instead. A timeout reads as before, and so does an error from a `Transport` of your own, unless its
+  class name is no plain label (ASCII letters, digits and `_`, at most 64): it reads `[<redacted>]`.
 
 ### Added
 
@@ -74,13 +82,6 @@ notes". The full release notes for each version are on the
 
 ### Changed
 
-- **The `reason` of a failed fetch names the HTTP client's own error,** such as `[ConnectError]`,
-  where it said `[TransportFailure]` for every one of them. This is the `reason` of an
-  `AuthServiceUnavailable` from `RemoteVerifier` or `JwtVerifier` with `HttpxTransport` or
-  `Httpx2Transport`, and the same words in the `ConfigurationError` that `RemoteVerifier.prepare()`
-  raises at startup. If you search your logs for `[TransportFailure]`, search for the class names
-  instead. A timeout reads as before, and so does an error from a `Transport` of your own, unless its
-  class name is no plain label (ASCII letters, digits and `_`, at most 64): it reads `[<redacted>]`.
 - **One stored session is one user.** `RedisSessionStore` read the revocation time by
   `session.userId` and handed on the user in the same document, without comparing the two. It now
   compares them and answers a miss when they differ. `RemoteVerifier` does not compare them.
@@ -158,6 +159,14 @@ notes". The full release notes for each version are on the
   `RemoteVerifier.verify`. Neither happens now.
 
 ## [0.9.5] - 2026-12-24
+
+### Upgrade notes
+
+- `anyio` 4.15 or later is required. See Changed, below.
+- With `unavailable_status=503`, change a search or an alert for `AuthServiceUnavailable503`: drop
+  the `503`. See Changed.
+- If your application makes its own session tokens, percent-encode the whole cookie value. See
+  Fixed.
 
 ### Security
 
@@ -271,6 +280,11 @@ notes". The full release notes for each version are on the
 
 ## [0.9.3] - 2026-12-22
 
+### Upgrade notes
+
+- `[httpx2]` requires `httpx2` 2.3.0 or later and `truststore` 0.10.5 or later. See Security, below.
+- `anyio` 4.5 or later is required. See Fixed.
+
 ### Security
 
 - **A `MemoryError` that reached the dispatcher or an authorization gate as the only error in an
@@ -335,6 +349,15 @@ notes". The full release notes for each version are on the
   Nothing changes for an error whose `__class__` answers its own type.
 
 ## [0.9.2] - 2026-12-21
+
+### Upgrade notes
+
+- Change code or tests that expect values in `repr()` of a record's `payload` or of `Session.raw`,
+  or `input_value` in the `ValidationError` of a `Session` you build, or a
+  `types.MappingProxyType` or `dict` views from `payload`. See Security, below.
+- In a store or a `Transport` of your own, clear a constructor's error with the calls that
+  [Stores](docs/stores.md#the-sessionstore-protocol) and [SECURITY.md](SECURITY.md) give. See
+  Security.
 
 ### Security
 

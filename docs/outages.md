@@ -142,7 +142,7 @@ app = FastAPI(lifespan=lifespan)
   outage goes on.
 
 `await auth.startup()` is what `lifespan=auth.lifespan` would run; see
-[Mode C](mode-c-remote.md#quickstart). Pass this `lifespan` in its place: with the other one the task
+[Mode C](mode-c-remote.md#startup-probe). Pass this `lifespan` in its place: with the other one the task
 never starts, and nothing says so. An application that is mounted in another one does not run its
 lifespan at all, so there the task belongs in the outer application's.
 

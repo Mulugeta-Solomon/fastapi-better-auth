@@ -48,15 +48,22 @@ that are yours to scrub.
 rather than executed on this page:
 
 ```text
+import contextlib
 import os
+from collections.abc import AsyncGenerator
+from typing import Annotated
 
+from fastapi import Depends, FastAPI
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from fastapi_better_auth import (
-    BetterAuth, CookieVerifier, OriginCheck, SharedSecret, SqlAlchemySessionStore,
+    BetterAuth, CookieVerifier, OriginCheck, Session, SharedSecret, SqlAlchemySessionStore, User,
 )
 
-engine = create_async_engine(os.environ["DATABASE_URL"])   # the database Better Auth writes sessions to
+# The database Better Auth writes sessions to. The URL names an async driver, which you install:
+#   postgresql+asyncpg://user:password@host/dbname      pip install asyncpg
+#   sqlite+aiosqlite:////absolute/path/to/database.db   pip install aiosqlite
+engine = create_async_engine(os.environ["DATABASE_URL"])
 store = SqlAlchemySessionStore(engine=engine)
 
 auth = BetterAuth(
@@ -65,9 +72,29 @@ auth = BetterAuth(
             secret=SharedSecret(os.environ["BETTER_AUTH_SECRET"]),
             store=store,
             csrf=OriginCheck(allowed_origins=["https://app.example.com"]),
+            # For local development over http:// only: secure_cookies=False. Never in production.
         )
     ]
 )
+CurrentSession = Annotated[Session[User], Depends(auth.current_session())]
+
+
+@contextlib.asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    await store.connect()  # a schema the store cannot read stops the start-up
+    try:
+        yield
+    finally:
+        await engine.dispose()
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.get("/me")
+async def me(session: CurrentSession) -> dict[str, str]:
+    return {"id": session.user.id}
+
 
 # Where other services also own the `user` table, name the extra columns that may travel:
 #   store = SqlAlchemySessionStore(engine=engine, user_columns=["tenantId"])
@@ -75,9 +102,10 @@ auth = BetterAuth(
 # On Postgres, let the server end any statement of the store that runs past 3 seconds:
 #   store = SqlAlchemySessionStore(engine=engine, statement_timeout=3)
 
-# Redis secondary-storage instead of SQL:
+# Redis secondary-storage instead of SQL, with no engine and no connect():
 #   from fastapi_better_auth import RedisSessionStore
 #   store = RedisSessionStore(url=os.environ["REDIS_URL"])   # a miss is a 401, never a DB fall-back
+#   and in the lifespan, after the yield: await store.aclose()
 ```
 
 `SqlAlchemySessionStore` reads the `session` and `user` tables directly; `RedisSessionStore` reads
