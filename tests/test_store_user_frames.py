@@ -161,7 +161,10 @@ async def test_a_user_found_under_another_id_leaves_the_user_in_no_store_frame(
 
     with caplog.at_level("WARNING", logger="fastapi_better_auth"):
         assert await store.fetch_user_by_id(USER_ID) is None
-    assert any(IDENTITY_REFUSED in record.getMessage() for record in caplog.records)
+    records = list(caplog.records)
+    assert any(IDENTITY_REFUSED in record.getMessage() for record in records)
+    # The walk reads this frame's locals, and `caplog` leads it through the whole pytest session.
+    del caplog
     with interrupted_log(), pytest.raises(KeyboardInterrupt) as caught:
         await store.fetch_user_by_id(USER_ID)
 
