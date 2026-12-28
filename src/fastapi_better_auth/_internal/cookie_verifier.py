@@ -581,15 +581,19 @@ def _is_one_id(session_user: object, user: object) -> bool:
 
 def _octets(identifier: object) -> bytes:
     """`surrogatepass`, because the error of a strict encoding holds the id. It gives no two texts
-    the same bytes."""
+    the same bytes, and none of them has the 0xFF that marks bytes which are no text."""
     text: str | None = None
+    held = b""
     try:
         if isinstance(identifier, (bytes, bytearray)):
-            return bytes(identifier)
+            held = bytes(identifier)
+            text = held.decode("utf-8", "ignore")
+            return held if text.encode() == held else b"\xff" + held
         text = identifier if isinstance(identifier, str) else str(identifier)
         return text.encode("utf-8", "surrogatepass")
     finally:
         identifier = text = None
+        held = b""
 
 
 def _named_by_its_text(identifier: object) -> str:

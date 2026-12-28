@@ -304,6 +304,8 @@ TWO = {
     "one that utf-8 cannot write and its escape": (HIGH, "\\ud800"),
     "bytes and how Python writes them": (b"ann", "b'ann'"),
     "bytes and text in another case": (b"ann", "Ann"),
+    "one that utf-8 cannot write and its three bytes": (HIGH, b"\xed\xa0\x80"),
+    "bytes that are no text and what may stand for them": (b"\xff", chr(0xDCFF)),
 }
 
 
