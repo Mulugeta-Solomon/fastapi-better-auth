@@ -31,9 +31,10 @@ That rung has two settings, and `refuse_unsigned_bearer` picks between them. **O
 it is advisory: one `logger.warning` per process, NEVER a refusal, and its own transport failure is
 swallowed - the posture is the operator's to set. **On** it is a rung like the four above: an
 accepted token is a `ConfigurationError` naming the one-line upstream fix, an answer that shows
-neither posture (anything but `200` with `null`) is one too, and its own reachability failure surfaces as `AuthServiceUnavailable`
-the way rung 1's does, so a transient outage is retried rather than remembered as a verdict. Neither
-setting replays a real credential or acts as a kill switch at request time.
+neither posture (anything but `200` with `null`) is one too, and its own reachability failure
+surfaces as `AuthServiceUnavailable` the way rung 1's does, so a transient outage is retried rather
+than remembered as a verdict. Neither setting replays a real credential or acts as a kill switch at
+request time.
 
 **No new cookie is evidence only where one would have been seen.** A proxy can remove `set-cookie`,
 and the `customSession` plugin of Better Auth before 1.7.8 does not pass on what goes with a `null`.

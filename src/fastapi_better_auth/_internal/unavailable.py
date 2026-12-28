@@ -35,9 +35,9 @@ DEFAULT_RETRY_AFTER = 10
 """The library's longest default retry spacing. Two of its own latches hold for 10 s: Mode B
 refetches the key set at most every 10 s (`REFETCH_INTERVAL`), so a kid no honoured key set
 carries gets the same refusal until then, and Mode C retries a readiness probe 10 s after it failed
-at the earliest (`PROBE_RETRY_INTERVAL`). A retry inside those windows meets the same latch. Elsewhere a retry
-can succeed sooner: Mode A asks the store again on every request (its lookup deadline is 5 s),
-and Mode C with a confirmed probe asks upstream again on the next request."""
+at the earliest (`PROBE_RETRY_INTERVAL`). A retry inside those windows meets the same latch.
+Elsewhere a retry can succeed sooner: Mode A asks the store again on every request (its lookup
+deadline is 5 s), and Mode C with a confirmed probe asks upstream again on the next request."""
 
 MISSING_REASON = "an AuthServiceUnavailable subclass carried no reason"
 
