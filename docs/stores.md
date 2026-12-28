@@ -526,11 +526,13 @@ does. Keep that view and those logs to people you would trust with the `session`
 session token can be a credential on its own: see
 [SECURITY.md](../SECURITY.md).
 
-**Everywhere else, set the timeout on the role.** That covers other databases. On Postgres:
+**Everywhere else, set the timeout in the database.** On Postgres, set it on the role:
 `ALTER ROLE <role> SET statement_timeout = '3s'`. It applies to connections opened after it, so
-restart the application or recycle its pool. On MySQL: `max_execution_time`. A role-level timeout
-bounds every statement the role runs, so give the store a role of its own if the application must
-run longer statements.
+restart the application or recycle its pool. It bounds every statement the role runs, so give the
+store a role of its own if the application must run longer statements. On MySQL, set
+`max_execution_time`, in milliseconds, on every connection of the store's engine:
+`connect_args={"init_command": "set session max_execution_time = 3000"}`. It ends a lookup that
+waits, but not the store's read of the schema at startup.
 
 ### Reading the schema at startup
 
