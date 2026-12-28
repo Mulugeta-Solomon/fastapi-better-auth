@@ -270,8 +270,8 @@ async def test_the_refusal_of_an_answer_that_shows_nothing_says_what_it_was(stat
 @pytest.mark.parametrize(
     ("reply", "said"),
     [
-        (NOT_NULL["a page"], "200 with a body that is not JSON null"),
-        (NOT_NULL["a session document"], "200 with a body that is not JSON null"),
+        (NOT_NULL["a page"], "200 with something other than null as application/json"),
+        (NOT_NULL["a session document"], "200 with something other than null as application/json"),
         (
             Reply(b"null", headers=(("set-cookie", "=1"),)),
             "200 with a set-cookie that names no cookie",

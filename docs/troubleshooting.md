@@ -12,7 +12,8 @@ outage begins and when it is over, see [Outages](outages.md). To see why a reque
 ## Every cookie request is `401`
 
 **The two servers use different secrets.** A secret with the right shape and the wrong value is
-accepted at startup, then fails every request as a signature mismatch. Log
+accepted at startup, then fails every request as a signature mismatch. (Mode C with
+`refuse_unsigned_bearer=True` refuses to start instead.) Log
 `SharedSecret.fingerprint` on both sides and compare; see [Shared secret](shared-secret.md).
 
 **`secure_cookies` does not match the cookie Better Auth sets.** A verifier reads exactly one name:

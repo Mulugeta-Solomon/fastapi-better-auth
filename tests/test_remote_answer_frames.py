@@ -515,7 +515,7 @@ ANSWERS: dict[str, Answer] = {
     "the bearer rung answered a 200 carrying the answer": Answer(
         _whole(),
         ConfigurationError,
-        "200 with a body that is not JSON null",
+        "200 with something other than null as application/json",
         "remote_probe.py:_refuse_unjudged",
         probed=False,
         bearer_rung=True,

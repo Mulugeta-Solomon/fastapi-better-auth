@@ -429,7 +429,7 @@ def _unknown_posture_message(answer: _Reading, uri: str, sent: str) -> str:
     if answer.null:
         said = " with a set-cookie that names no cookie"
     elif answer.status == 200:
-        said = " with a body that is not JSON null"
+        said = " with something other than null as application/json"
     else:
         said = ""
     return (
