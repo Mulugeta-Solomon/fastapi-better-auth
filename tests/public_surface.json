@@ -1,0 +1,2404 @@
+{
+ "names": {
+  "AdminUser": {
+   "bases": [
+    "User"
+   ],
+   "fields": {
+    "ban_expires": {
+     "alias": "banExpires",
+     "annotation": "UpstreamDatetime | None",
+     "default": "None"
+    },
+    "ban_reason": {
+     "alias": "banReason",
+     "annotation": "str | None",
+     "default": "None"
+    },
+    "banned": {
+     "alias": "banned",
+     "annotation": "StrictBool | None",
+     "default": "None"
+    },
+    "created_at": {
+     "alias": "createdAt",
+     "annotation": "UpstreamDatetime | None",
+     "default": "None"
+    },
+    "email": {
+     "alias": "email",
+     "annotation": "str | None",
+     "default": "None"
+    },
+    "email_verified": {
+     "alias": "emailVerified",
+     "annotation": "bool | None",
+     "default": "None"
+    },
+    "id": {
+     "alias": "id",
+     "annotation": "UserId"
+    },
+    "image": {
+     "alias": "image",
+     "annotation": "str | None",
+     "default": "None"
+    },
+    "name": {
+     "alias": "name",
+     "annotation": "str | None",
+     "default": "None"
+    },
+    "role": {
+     "alias": "role",
+     "annotation": "str | None",
+     "default": "None"
+    },
+    "updated_at": {
+     "alias": "updatedAt",
+     "annotation": "UpstreamDatetime | None",
+     "default": "None"
+    }
+   },
+   "kind": "class",
+   "members": {}
+  },
+  "AmbiguousCredentials": {
+   "bases": [
+    "SessionError"
+   ],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str",
+      "kind": "keyword_only",
+      "name": "reason"
+     }
+    ]
+   },
+   "kind": "exception",
+   "members": {
+    "reason": {
+     "annotation": "str",
+     "kind": "attribute"
+    },
+    "response_detail": {
+     "annotation": "ClassVar[str]",
+     "kind": "attribute"
+    },
+    "response_headers": {
+     "annotation": "ClassVar[Mapping[str, str] | None]",
+     "kind": "attribute"
+    },
+    "response_status": {
+     "annotation": "ClassVar[int]",
+     "kind": "attribute"
+    }
+   },
+   "response": {
+    "detail": "Ambiguous request",
+    "headers": null,
+    "status": 400
+   }
+  },
+  "AuthServiceUnavailable": {
+   "bases": [
+    "SessionError"
+   ],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str",
+      "kind": "keyword_only",
+      "name": "reason"
+     }
+    ]
+   },
+   "kind": "exception",
+   "members": {
+    "reason": {
+     "annotation": "str",
+     "kind": "attribute"
+    },
+    "response_detail": {
+     "annotation": "ClassVar[str]",
+     "kind": "attribute"
+    },
+    "response_headers": {
+     "annotation": "ClassVar[Mapping[str, str] | None]",
+     "kind": "attribute"
+    },
+    "response_status": {
+     "annotation": "ClassVar[int]",
+     "kind": "attribute"
+    }
+   },
+   "response": {
+    "detail": "Not authenticated",
+    "headers": {
+     "WWW-Authenticate": "Bearer"
+    },
+    "status": 401
+   }
+  },
+  "AuthorizationRefused": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "int",
+      "default": "403",
+      "kind": "positional_or_keyword",
+      "name": "status_code"
+     },
+     {
+      "annotation": "Any",
+      "default": "None",
+      "kind": "positional_or_keyword",
+      "name": "detail"
+     },
+     {
+      "annotation": "Mapping[str, str] | None",
+      "default": "None",
+      "kind": "positional_or_keyword",
+      "name": "headers"
+     }
+    ]
+   },
+   "kind": "exception",
+   "members": {}
+  },
+  "BEARER_CHALLENGE": {
+   "kind": "value",
+   "type": "mappingproxy",
+   "value": {
+    "WWW-Authenticate": "'Bearer'"
+   }
+  },
+  "BetterAuth": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "Sequence[Verifier]",
+      "kind": "keyword_only",
+      "name": "verifiers"
+     },
+     {
+      "annotation": "int",
+      "default": "401",
+      "kind": "keyword_only",
+      "name": "unavailable_status"
+     },
+     {
+      "annotation": "int | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "unavailable_retry_after"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "current_session": {
+     "form": "def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "type[UserModelT]",
+       "default": "class User",
+       "kind": "keyword_only",
+       "name": "user_model"
+      }
+     ],
+     "returns": "Callable[..., Awaitable[Session[UserModelT]]]"
+    },
+    "from_env": {
+     "form": "def",
+     "kind": "classmethod",
+     "parameters": [],
+     "returns": "BetterAuth"
+    },
+    "lifespan": {
+     "form": "async context manager",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "Any",
+       "kind": "positional_or_keyword",
+       "name": "app"
+      }
+     ],
+     "returns": "AsyncGenerator[None]"
+    },
+    "optional_session": {
+     "form": "def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "type[UserModelT]",
+       "default": "class User",
+       "kind": "keyword_only",
+       "name": "user_model"
+      }
+     ],
+     "returns": "Callable[..., Awaitable[Session[UserModelT] | None]]"
+    },
+    "outages": {
+     "form": "def",
+     "kind": "method",
+     "parameters": [],
+     "returns": "tuple[Outage, ...]"
+    },
+    "require": {
+     "form": "def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "Callable[[Session[UserModelT]], bool]",
+       "kind": "positional_or_keyword",
+       "name": "predicate"
+      },
+      {
+       "annotation": "str",
+       "kind": "keyword_only",
+       "name": "reason"
+      },
+      {
+       "annotation": "type[UserModelT]",
+       "default": "class User",
+       "kind": "keyword_only",
+       "name": "user_model"
+      }
+     ],
+     "returns": "Callable[..., Awaitable[Session[UserModelT]]]"
+    },
+    "require_membership": {
+     "form": "def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "id_param"
+      },
+      {
+       "annotation": "Callable[[str, Session[UserModelT]], Awaitable[GrantT | None]]",
+       "kind": "positional_or_keyword",
+       "name": "member"
+      },
+      {
+       "annotation": "str",
+       "kind": "keyword_only",
+       "name": "reason"
+      },
+      {
+       "annotation": "type[UserModelT]",
+       "default": "class User",
+       "kind": "keyword_only",
+       "name": "user_model"
+      }
+     ],
+     "returns": "Callable[..., Awaitable[Membership[UserModelT, GrantT]]]"
+    },
+    "startup": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [],
+     "returns": "None"
+    },
+    "verifiers": {
+     "kind": "property",
+     "returns": "tuple[Verifier, ...]"
+    }
+   }
+  },
+  "BetterAuthError": {
+   "bases": [],
+   "constructor": null,
+   "kind": "exception",
+   "members": {}
+  },
+  "ConfigurationError": {
+   "bases": [
+    "BetterAuthError"
+   ],
+   "constructor": null,
+   "kind": "exception",
+   "members": {}
+  },
+  "ContentEncodingRejected": {
+   "bases": [
+    "UntrustedResponse"
+   ],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str",
+      "kind": "keyword_only",
+      "name": "encoding"
+     }
+    ]
+   },
+   "kind": "exception",
+   "members": {
+    "encoding": {
+     "annotation": "str",
+     "kind": "attribute"
+    }
+   }
+  },
+  "CookieVerifier": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "SharedSecret | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "secret"
+     },
+     {
+      "annotation": "Sequence[SharedSecret] | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "secrets"
+     },
+     {
+      "annotation": "SessionStore",
+      "kind": "keyword_only",
+      "name": "store"
+     },
+     {
+      "annotation": "CsrfPolicy",
+      "kind": "keyword_only",
+      "name": "csrf"
+     },
+     {
+      "annotation": "str",
+      "default": "'better-auth.session_token'",
+      "kind": "keyword_only",
+      "name": "cookie_name"
+     },
+     {
+      "annotation": "str",
+      "default": "'__Secure-'",
+      "kind": "keyword_only",
+      "name": "secure_prefix"
+     },
+     {
+      "annotation": "bool",
+      "default": "True",
+      "kind": "keyword_only",
+      "name": "secure_cookies"
+     },
+     {
+      "annotation": "Callable[[], datetime] | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "now"
+     },
+     {
+      "annotation": "float | None",
+      "default": "5.0",
+      "kind": "keyword_only",
+      "name": "lookup_timeout"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "cookie_name": {
+     "kind": "property",
+     "returns": "str"
+    },
+    "credential_source": {
+     "kind": "attribute"
+    },
+    "csrf": {
+     "kind": "property",
+     "returns": "CsrfPolicy"
+    },
+    "extract": {
+     "form": "def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "HTTPConnection",
+       "kind": "positional_or_keyword",
+       "name": "connection"
+      }
+     ],
+     "returns": "CookieCredential | None"
+    },
+    "lookup_timeout": {
+     "kind": "property",
+     "returns": "float | None"
+    },
+    "secure_cookies": {
+     "kind": "property",
+     "returns": "bool"
+    },
+    "secure_prefix": {
+     "kind": "property",
+     "returns": "str"
+    },
+    "store": {
+     "kind": "property",
+     "returns": "SessionStore"
+    },
+    "verify": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "Any",
+       "kind": "positional_or_keyword",
+       "name": "credential"
+      },
+      {
+       "annotation": "type[UserModelT]",
+       "kind": "positional_or_keyword",
+       "name": "user_model"
+      }
+     ],
+     "returns": "Session[UserModelT]"
+    }
+   }
+  },
+  "CsrfDisabled": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str",
+      "kind": "keyword_only",
+      "name": "reason"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "check": {
+     "form": "def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "CsrfFacts",
+       "kind": "positional_or_keyword",
+       "name": "facts"
+      },
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "session_token"
+      }
+     ],
+     "returns": "None"
+    },
+    "reason": {
+     "kind": "property",
+     "returns": "str"
+    },
+    "required_header": {
+     "kind": "property",
+     "returns": "None"
+    }
+   }
+  },
+  "CsrfFacts": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "method"
+     },
+     {
+      "annotation": "str | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "origin"
+     },
+     {
+      "annotation": "int",
+      "default": "1",
+      "kind": "keyword_only",
+      "name": "origin_count"
+     },
+     {
+      "annotation": "str | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "sec_fetch_site"
+     },
+     {
+      "annotation": "str | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "header_name"
+     },
+     {
+      "annotation": "str | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "header_value"
+     },
+     {
+      "annotation": "bool",
+      "default": "False",
+      "kind": "keyword_only",
+      "name": "websocket"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "from_connection": {
+     "form": "def",
+     "kind": "classmethod",
+     "parameters": [
+      {
+       "annotation": "HTTPConnection",
+       "kind": "positional_or_keyword",
+       "name": "connection"
+      },
+      {
+       "annotation": "CsrfPolicy",
+       "kind": "keyword_only",
+       "name": "policy"
+      }
+     ],
+     "returns": "CsrfFacts"
+    },
+    "header_name": {
+     "annotation": "str | None",
+     "kind": "attribute"
+    },
+    "header_value": {
+     "annotation": "str | None",
+     "kind": "attribute"
+    },
+    "method": {
+     "annotation": "str | None",
+     "kind": "attribute"
+    },
+    "origin": {
+     "annotation": "str | None",
+     "kind": "attribute"
+    },
+    "origin_count": {
+     "annotation": "int",
+     "kind": "attribute"
+    },
+    "requires_check": {
+     "kind": "property",
+     "returns": "bool"
+    },
+    "sec_fetch_site": {
+     "annotation": "str | None",
+     "kind": "attribute"
+    },
+    "websocket": {
+     "annotation": "bool",
+     "kind": "attribute"
+    }
+   }
+  },
+  "CsrfFailure": {
+   "bases": [
+    "SessionError"
+   ],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str",
+      "kind": "keyword_only",
+      "name": "reason"
+     }
+    ]
+   },
+   "kind": "exception",
+   "members": {
+    "reason": {
+     "annotation": "str",
+     "kind": "attribute"
+    },
+    "response_detail": {
+     "annotation": "ClassVar[str]",
+     "kind": "attribute"
+    },
+    "response_headers": {
+     "annotation": "ClassVar[Mapping[str, str] | None]",
+     "kind": "attribute"
+    },
+    "response_status": {
+     "annotation": "ClassVar[int]",
+     "kind": "attribute"
+    }
+   },
+   "response": {
+    "detail": "Forbidden",
+    "headers": null,
+    "status": 403
+   }
+  },
+  "CsrfPolicy": {
+   "bases": [],
+   "kind": "protocol",
+   "members": {
+    "check": {
+     "form": "def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "CsrfFacts",
+       "kind": "positional_or_keyword",
+       "name": "facts"
+      },
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "session_token"
+      }
+     ],
+     "returns": "None"
+    },
+    "required_header": {
+     "kind": "property",
+     "returns": "str | None"
+    }
+   }
+  },
+  "Httpx2Transport": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "float",
+      "default": "5.0",
+      "kind": "keyword_only",
+      "name": "timeout"
+     },
+     {
+      "annotation": "httpx2.AsyncClient | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "client"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "__aenter__": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [],
+     "returns": "TransportT"
+    },
+    "__aexit__": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "type[BaseException] | None",
+       "kind": "positional_or_keyword",
+       "name": "exc_type"
+      },
+      {
+       "annotation": "BaseException | None",
+       "kind": "positional_or_keyword",
+       "name": "exc"
+      },
+      {
+       "annotation": "TracebackType | None",
+       "kind": "positional_or_keyword",
+       "name": "traceback"
+      }
+     ],
+     "returns": "None"
+    },
+    "aclose": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [],
+     "returns": "None"
+    },
+    "get": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "url"
+      },
+      {
+       "annotation": "Mapping[str, str] | None",
+       "default": "None",
+       "kind": "keyword_only",
+       "name": "headers"
+      },
+      {
+       "annotation": "int",
+       "kind": "keyword_only",
+       "name": "max_bytes"
+      }
+     ],
+     "returns": "TransportResponse"
+    },
+    "post": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "url"
+      },
+      {
+       "annotation": "Mapping[str, str] | None",
+       "default": "None",
+       "kind": "keyword_only",
+       "name": "headers"
+      },
+      {
+       "annotation": "bytes",
+       "default": "b''",
+       "kind": "keyword_only",
+       "name": "content"
+      },
+      {
+       "annotation": "int",
+       "kind": "keyword_only",
+       "name": "max_bytes"
+      }
+     ],
+     "returns": "TransportResponse"
+    }
+   }
+  },
+  "HttpxTransport": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "float",
+      "default": "5.0",
+      "kind": "keyword_only",
+      "name": "timeout"
+     },
+     {
+      "annotation": "httpx.AsyncClient | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "client"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "__aenter__": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [],
+     "returns": "TransportT"
+    },
+    "__aexit__": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "type[BaseException] | None",
+       "kind": "positional_or_keyword",
+       "name": "exc_type"
+      },
+      {
+       "annotation": "BaseException | None",
+       "kind": "positional_or_keyword",
+       "name": "exc"
+      },
+      {
+       "annotation": "TracebackType | None",
+       "kind": "positional_or_keyword",
+       "name": "traceback"
+      }
+     ],
+     "returns": "None"
+    },
+    "aclose": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [],
+     "returns": "None"
+    },
+    "get": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "url"
+      },
+      {
+       "annotation": "Mapping[str, str] | None",
+       "default": "None",
+       "kind": "keyword_only",
+       "name": "headers"
+      },
+      {
+       "annotation": "int",
+       "kind": "keyword_only",
+       "name": "max_bytes"
+      }
+     ],
+     "returns": "TransportResponse"
+    },
+    "post": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "url"
+      },
+      {
+       "annotation": "Mapping[str, str] | None",
+       "default": "None",
+       "kind": "keyword_only",
+       "name": "headers"
+      },
+      {
+       "annotation": "bytes",
+       "default": "b''",
+       "kind": "keyword_only",
+       "name": "content"
+      },
+      {
+       "annotation": "int",
+       "kind": "keyword_only",
+       "name": "max_bytes"
+      }
+     ],
+     "returns": "TransportResponse"
+    }
+   }
+  },
+  "InvalidCredential": {
+   "bases": [
+    "SessionError"
+   ],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str",
+      "kind": "keyword_only",
+      "name": "reason"
+     }
+    ]
+   },
+   "kind": "exception",
+   "members": {
+    "reason": {
+     "annotation": "str",
+     "kind": "attribute"
+    },
+    "response_detail": {
+     "annotation": "ClassVar[str]",
+     "kind": "attribute"
+    },
+    "response_headers": {
+     "annotation": "ClassVar[Mapping[str, str] | None]",
+     "kind": "attribute"
+    },
+    "response_status": {
+     "annotation": "ClassVar[int]",
+     "kind": "attribute"
+    }
+   },
+   "response": {
+    "detail": "Not authenticated",
+    "headers": {
+     "WWW-Authenticate": "Bearer"
+    },
+    "status": 401
+   }
+  },
+  "JwtVerifier": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str",
+      "kind": "keyword_only",
+      "name": "base_url"
+     },
+     {
+      "annotation": "Transport | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "transport"
+     },
+     {
+      "annotation": "Sequence[str]",
+      "default": "('EdDSA',)",
+      "kind": "keyword_only",
+      "name": "algorithms"
+     },
+     {
+      "annotation": "float",
+      "default": "0.0",
+      "kind": "keyword_only",
+      "name": "leeway"
+     },
+     {
+      "annotation": "float | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "max_token_lifetime"
+     },
+     {
+      "annotation": "float",
+      "default": "300.0",
+      "kind": "keyword_only",
+      "name": "cache_ttl"
+     },
+     {
+      "annotation": "float",
+      "default": "86400.0",
+      "kind": "keyword_only",
+      "name": "max_stale"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "algorithms": {
+     "kind": "property",
+     "returns": "tuple[str, ...]"
+    },
+    "credential_source": {
+     "kind": "attribute"
+    },
+    "extract": {
+     "form": "def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "HTTPConnection",
+       "kind": "positional_or_keyword",
+       "name": "connection"
+      }
+     ],
+     "returns": "str | _AmbiguousBearer | None"
+    },
+    "jwks_uri": {
+     "kind": "property",
+     "returns": "str"
+    },
+    "leeway": {
+     "kind": "property",
+     "returns": "float"
+    },
+    "max_token_lifetime": {
+     "kind": "property",
+     "returns": "float"
+    },
+    "origin": {
+     "kind": "property",
+     "returns": "str"
+    },
+    "transport": {
+     "kind": "property",
+     "returns": "Transport"
+    },
+    "verify": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "str | _AmbiguousBearer",
+       "kind": "positional_or_keyword",
+       "name": "credential"
+      },
+      {
+       "annotation": "type[UserModelT]",
+       "kind": "positional_or_keyword",
+       "name": "user_model"
+      }
+     ],
+     "returns": "Session[UserModelT]"
+    }
+   }
+  },
+  "Membership": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "Session[UserModelT]",
+      "kind": "positional_or_keyword",
+      "name": "session"
+     },
+     {
+      "annotation": "str",
+      "kind": "positional_or_keyword",
+      "name": "resource_id"
+     },
+     {
+      "annotation": "GrantT",
+      "kind": "positional_or_keyword",
+      "name": "grant"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "grant": {
+     "annotation": "GrantT",
+     "kind": "attribute"
+    },
+    "resource_id": {
+     "annotation": "str",
+     "kind": "attribute"
+    },
+    "session": {
+     "annotation": "Session[UserModelT]",
+     "kind": "attribute"
+    }
+   }
+  },
+  "MissingCredential": {
+   "bases": [
+    "SessionError"
+   ],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str",
+      "kind": "keyword_only",
+      "name": "reason"
+     }
+    ]
+   },
+   "kind": "exception",
+   "members": {
+    "reason": {
+     "annotation": "str",
+     "kind": "attribute"
+    },
+    "response_detail": {
+     "annotation": "ClassVar[str]",
+     "kind": "attribute"
+    },
+    "response_headers": {
+     "annotation": "ClassVar[Mapping[str, str] | None]",
+     "kind": "attribute"
+    },
+    "response_status": {
+     "annotation": "ClassVar[int]",
+     "kind": "attribute"
+    }
+   },
+   "response": {
+    "detail": "Not authenticated",
+    "headers": {
+     "WWW-Authenticate": "Bearer"
+    },
+    "status": 401
+   }
+  },
+  "NotAuthorized": {
+   "bases": [
+    "SessionError"
+   ],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str",
+      "kind": "keyword_only",
+      "name": "reason"
+     }
+    ]
+   },
+   "kind": "exception",
+   "members": {
+    "reason": {
+     "annotation": "str",
+     "kind": "attribute"
+    },
+    "response_detail": {
+     "annotation": "ClassVar[str]",
+     "kind": "attribute"
+    },
+    "response_headers": {
+     "annotation": "ClassVar[Mapping[str, str] | None]",
+     "kind": "attribute"
+    },
+    "response_status": {
+     "annotation": "ClassVar[int]",
+     "kind": "attribute"
+    }
+   },
+   "response": {
+    "detail": "Forbidden",
+    "headers": null,
+    "status": 403
+   }
+  },
+  "OriginCheck": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "Sequence[str]",
+      "kind": "keyword_only",
+      "name": "allowed_origins"
+     },
+     {
+      "annotation": "str | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "require_header"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "allowed_origins": {
+     "kind": "property",
+     "returns": "tuple[str, ...]"
+    },
+    "check": {
+     "form": "def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "CsrfFacts",
+       "kind": "positional_or_keyword",
+       "name": "facts"
+      },
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "session_token"
+      }
+     ],
+     "returns": "None"
+    },
+    "required_header": {
+     "kind": "property",
+     "returns": "str | None"
+    }
+   }
+  },
+  "Outage": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str",
+      "kind": "keyword_only",
+      "name": "credential_source"
+     },
+     {
+      "annotation": "datetime",
+      "kind": "keyword_only",
+      "name": "since"
+     },
+     {
+      "annotation": "datetime",
+      "kind": "keyword_only",
+      "name": "last"
+     },
+     {
+      "annotation": "int",
+      "kind": "keyword_only",
+      "name": "refusals"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "credential_source": {
+     "annotation": "str",
+     "kind": "attribute"
+    },
+    "last": {
+     "annotation": "datetime",
+     "kind": "attribute"
+    },
+    "refusals": {
+     "annotation": "int",
+     "kind": "attribute"
+    },
+    "since": {
+     "annotation": "datetime",
+     "kind": "attribute"
+    }
+   }
+  },
+  "PreparedVerifier": {
+   "bases": [],
+   "kind": "protocol",
+   "members": {
+    "prepare": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [],
+     "returns": "None"
+    }
+   }
+  },
+  "RedisSessionStore": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "url"
+     },
+     {
+      "annotation": "redis.asyncio.Redis | _Client | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "client"
+     },
+     {
+      "annotation": "str",
+      "default": "''",
+      "kind": "keyword_only",
+      "name": "key_prefix"
+     },
+     {
+      "annotation": "int",
+      "default": "65536",
+      "kind": "keyword_only",
+      "name": "max_bytes"
+     },
+     {
+      "annotation": "float",
+      "default": "2.0",
+      "kind": "keyword_only",
+      "name": "socket_timeout"
+     },
+     {
+      "annotation": "float",
+      "default": "3.0",
+      "kind": "keyword_only",
+      "name": "socket_connect_timeout"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "__aenter__": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [],
+     "returns": "StoreT"
+    },
+    "__aexit__": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "type[BaseException] | None",
+       "kind": "positional_or_keyword",
+       "name": "exc_type"
+      },
+      {
+       "annotation": "BaseException | None",
+       "kind": "positional_or_keyword",
+       "name": "exc"
+      },
+      {
+       "annotation": "TracebackType | None",
+       "kind": "positional_or_keyword",
+       "name": "traceback"
+      }
+     ],
+     "returns": "None"
+    },
+    "aclose": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [],
+     "returns": "None"
+    },
+    "fetch_session_by_token": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "token"
+      }
+     ],
+     "returns": "StoredSession | None"
+    },
+    "fetch_user_by_id": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "user_id"
+      }
+     ],
+     "returns": "StoredUser | None"
+    }
+   }
+  },
+  "RemoteVerifier": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str",
+      "kind": "keyword_only",
+      "name": "base_url"
+     },
+     {
+      "annotation": "CsrfPolicy",
+      "kind": "keyword_only",
+      "name": "csrf"
+     },
+     {
+      "annotation": "Transport | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "transport"
+     },
+     {
+      "annotation": "SharedSecret | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "secret"
+     },
+     {
+      "annotation": "Sequence[SharedSecret] | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "secrets"
+     },
+     {
+      "annotation": "str",
+      "default": "'better-auth.session_token'",
+      "kind": "keyword_only",
+      "name": "cookie_name"
+     },
+     {
+      "annotation": "str",
+      "default": "'__Secure-'",
+      "kind": "keyword_only",
+      "name": "secure_prefix"
+     },
+     {
+      "annotation": "bool",
+      "default": "True",
+      "kind": "keyword_only",
+      "name": "secure_cookies"
+     },
+     {
+      "annotation": "str",
+      "default": "'/api/auth'",
+      "kind": "keyword_only",
+      "name": "base_path"
+     },
+     {
+      "annotation": "int",
+      "default": "8",
+      "kind": "keyword_only",
+      "name": "concurrency"
+     },
+     {
+      "annotation": "float",
+      "default": "2.0",
+      "kind": "keyword_only",
+      "name": "queue_timeout"
+     },
+     {
+      "annotation": "float",
+      "default": "30.0",
+      "kind": "keyword_only",
+      "name": "negative_ttl"
+     },
+     {
+      "annotation": "int",
+      "default": "1024",
+      "kind": "keyword_only",
+      "name": "max_remembered"
+     },
+     {
+      "annotation": "int",
+      "default": "65536",
+      "kind": "keyword_only",
+      "name": "max_bytes"
+     },
+     {
+      "annotation": "bool",
+      "default": "False",
+      "kind": "keyword_only",
+      "name": "refuse_unsigned_bearer"
+     },
+     {
+      "annotation": "Callable[[], float]",
+      "default": "function time.monotonic",
+      "kind": "keyword_only",
+      "name": "clock"
+     },
+     {
+      "annotation": "Callable[[], datetime] | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "now"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "cookie_name": {
+     "kind": "property",
+     "returns": "str"
+    },
+    "credential_source": {
+     "kind": "attribute"
+    },
+    "csrf": {
+     "kind": "property",
+     "returns": "CsrfPolicy"
+    },
+    "extract": {
+     "form": "def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "HTTPConnection",
+       "kind": "positional_or_keyword",
+       "name": "connection"
+      }
+     ],
+     "returns": "RemoteCredential | None"
+    },
+    "origin": {
+     "kind": "property",
+     "returns": "str"
+    },
+    "prepare": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [],
+     "returns": "None"
+    },
+    "probe": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [],
+     "returns": "None"
+    },
+    "refuse_unsigned_bearer": {
+     "kind": "property",
+     "returns": "bool"
+    },
+    "remembered": {
+     "kind": "property",
+     "returns": "int"
+    },
+    "secrets": {
+     "kind": "property",
+     "returns": "tuple[SharedSecret, ...]"
+    },
+    "secure_cookies": {
+     "kind": "property",
+     "returns": "bool"
+    },
+    "secure_prefix": {
+     "kind": "property",
+     "returns": "str"
+    },
+    "transport": {
+     "kind": "property",
+     "returns": "Transport"
+    },
+    "uri": {
+     "kind": "property",
+     "returns": "str"
+    },
+    "verify": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "Any",
+       "kind": "positional_or_keyword",
+       "name": "credential"
+      },
+      {
+       "annotation": "type[UserModelT]",
+       "kind": "positional_or_keyword",
+       "name": "user_model"
+      }
+     ],
+     "returns": "Session[UserModelT]"
+    }
+   }
+  },
+  "ResponseTooLarge": {
+   "bases": [
+    "UntrustedResponse"
+   ],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "int",
+      "kind": "keyword_only",
+      "name": "max_bytes"
+     }
+    ]
+   },
+   "kind": "exception",
+   "members": {
+    "max_bytes": {
+     "annotation": "int",
+     "kind": "attribute"
+    }
+   }
+  },
+  "Session": {
+   "bases": [],
+   "fields": {
+    "cookie": {
+     "alias": null,
+     "annotation": "tuple[str, SecretStr] | None",
+     "default": "None"
+    },
+    "expires_at": {
+     "alias": null,
+     "annotation": "AwareDatetime | None"
+    },
+    "id": {
+     "alias": null,
+     "annotation": "str | None",
+     "default": "None"
+    },
+    "impersonated_by": {
+     "alias": null,
+     "annotation": "str | None",
+     "default": "None"
+    },
+    "origin": {
+     "alias": null,
+     "annotation": "str | None",
+     "default": "None"
+    },
+    "raw": {
+     "alias": null,
+     "annotation": "RawPayload"
+    },
+    "token": {
+     "alias": null,
+     "annotation": "SecretStr | None",
+     "default": "None"
+    },
+    "user": {
+     "alias": null,
+     "annotation": "UserT"
+    }
+   },
+   "kind": "class",
+   "members": {}
+  },
+  "SessionError": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str",
+      "kind": "keyword_only",
+      "name": "reason"
+     }
+    ]
+   },
+   "kind": "exception",
+   "members": {
+    "reason": {
+     "annotation": "str",
+     "kind": "attribute"
+    },
+    "response_detail": {
+     "annotation": "ClassVar[str]",
+     "kind": "attribute"
+    },
+    "response_headers": {
+     "annotation": "ClassVar[Mapping[str, str] | None]",
+     "kind": "attribute"
+    },
+    "response_status": {
+     "annotation": "ClassVar[int]",
+     "kind": "attribute"
+    }
+   },
+   "response": {
+    "detail": "Not authenticated",
+    "headers": {
+     "WWW-Authenticate": "Bearer"
+    },
+    "status": 401
+   }
+  },
+  "SessionExpired": {
+   "bases": [
+    "SessionError"
+   ],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str",
+      "kind": "keyword_only",
+      "name": "reason"
+     }
+    ]
+   },
+   "kind": "exception",
+   "members": {
+    "reason": {
+     "annotation": "str",
+     "kind": "attribute"
+    },
+    "response_detail": {
+     "annotation": "ClassVar[str]",
+     "kind": "attribute"
+    },
+    "response_headers": {
+     "annotation": "ClassVar[Mapping[str, str] | None]",
+     "kind": "attribute"
+    },
+    "response_status": {
+     "annotation": "ClassVar[int]",
+     "kind": "attribute"
+    }
+   },
+   "response": {
+    "detail": "Not authenticated",
+    "headers": {
+     "WWW-Authenticate": "Bearer"
+    },
+    "status": 401
+   }
+  },
+  "SessionRevoked": {
+   "bases": [
+    "SessionError"
+   ],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str",
+      "kind": "keyword_only",
+      "name": "reason"
+     }
+    ]
+   },
+   "kind": "exception",
+   "members": {
+    "reason": {
+     "annotation": "str",
+     "kind": "attribute"
+    },
+    "response_detail": {
+     "annotation": "ClassVar[str]",
+     "kind": "attribute"
+    },
+    "response_headers": {
+     "annotation": "ClassVar[Mapping[str, str] | None]",
+     "kind": "attribute"
+    },
+    "response_status": {
+     "annotation": "ClassVar[int]",
+     "kind": "attribute"
+    }
+   },
+   "response": {
+    "detail": "Not authenticated",
+    "headers": {
+     "WWW-Authenticate": "Bearer"
+    },
+    "status": 401
+   }
+  },
+  "SessionStore": {
+   "bases": [],
+   "kind": "protocol",
+   "members": {
+    "fetch_session_by_token": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "token"
+      }
+     ],
+     "returns": "StoredSession | None"
+    },
+    "fetch_user_by_id": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "user_id"
+      }
+     ],
+     "returns": "StoredUser | None"
+    }
+   }
+  },
+  "SharedSecret": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str",
+      "kind": "positional_or_keyword",
+      "name": "value"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "fingerprint": {
+     "kind": "property",
+     "returns": "str"
+    },
+    "get_secret_value": {
+     "form": "def",
+     "kind": "method",
+     "parameters": [],
+     "returns": "str"
+    }
+   }
+  },
+  "SignedDoubleSubmit": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "SharedSecret",
+      "kind": "keyword_only",
+      "name": "secret"
+     },
+     {
+      "annotation": "Sequence[str]",
+      "kind": "keyword_only",
+      "name": "allowed_origins"
+     },
+     {
+      "annotation": "str",
+      "default": "'x-csrf-token'",
+      "kind": "keyword_only",
+      "name": "header"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "allowed_origins": {
+     "kind": "property",
+     "returns": "tuple[str, ...]"
+    },
+    "check": {
+     "form": "def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "CsrfFacts",
+       "kind": "positional_or_keyword",
+       "name": "facts"
+      },
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "session_token"
+      }
+     ],
+     "returns": "None"
+    },
+    "required_header": {
+     "kind": "property",
+     "returns": "str"
+    },
+    "token_for": {
+     "form": "def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "session_token"
+      }
+     ],
+     "returns": "str"
+    }
+   }
+  },
+  "SqlAlchemySessionStore": {
+   "bases": [
+    "CoreStore"
+   ],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "AsyncEngine",
+      "kind": "keyword_only",
+      "name": "engine"
+     },
+     {
+      "annotation": "str",
+      "default": "'session'",
+      "kind": "keyword_only",
+      "name": "session_table"
+     },
+     {
+      "annotation": "str",
+      "default": "'user'",
+      "kind": "keyword_only",
+      "name": "user_table"
+     },
+     {
+      "annotation": "str | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "schema"
+     },
+     {
+      "annotation": "Sequence[str] | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "session_columns"
+     },
+     {
+      "annotation": "Sequence[str] | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "user_columns"
+     },
+     {
+      "annotation": "float | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "statement_timeout"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "connect": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [],
+     "returns": "None"
+    },
+    "engine": {
+     "kind": "property",
+     "returns": "AsyncEngine"
+    },
+    "fetch_session_by_token": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "token"
+      }
+     ],
+     "returns": "StoredSession | None"
+    },
+    "fetch_user_by_id": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "user_id"
+      }
+     ],
+     "returns": "StoredUser | None"
+    },
+    "statement_timeout": {
+     "kind": "property",
+     "returns": "float | None"
+    }
+   }
+  },
+  "StoredSession": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str",
+      "kind": "keyword_only",
+      "name": "token"
+     },
+     {
+      "annotation": "str",
+      "kind": "keyword_only",
+      "name": "user_id"
+     },
+     {
+      "annotation": "datetime",
+      "kind": "keyword_only",
+      "name": "expires_at"
+     },
+     {
+      "annotation": "Mapping[str, Any]",
+      "kind": "keyword_only",
+      "name": "payload"
+     },
+     {
+      "annotation": "StoredUser | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "user"
+     },
+     {
+      "annotation": "str | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "impersonated_by"
+     },
+     {
+      "annotation": "str | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "id"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "expires_at": {
+     "annotation": "datetime",
+     "kind": "attribute"
+    },
+    "id": {
+     "annotation": "str | None",
+     "kind": "attribute"
+    },
+    "impersonated_by": {
+     "annotation": "str | None",
+     "kind": "attribute"
+    },
+    "payload": {
+     "annotation": "Mapping[str, Any]",
+     "kind": "attribute"
+    },
+    "token": {
+     "annotation": "str",
+     "kind": "attribute"
+    },
+    "user": {
+     "annotation": "StoredUser | None",
+     "kind": "attribute"
+    },
+    "user_id": {
+     "annotation": "str",
+     "kind": "attribute"
+    }
+   }
+  },
+  "StoredUser": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "str",
+      "kind": "keyword_only",
+      "name": "id"
+     },
+     {
+      "annotation": "Mapping[str, Any]",
+      "kind": "keyword_only",
+      "name": "payload"
+     },
+     {
+      "annotation": "bool | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "banned"
+     },
+     {
+      "annotation": "datetime | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "ban_expires"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "ban_expires": {
+     "annotation": "datetime | None",
+     "kind": "attribute"
+    },
+    "banned": {
+     "annotation": "bool | None",
+     "kind": "attribute"
+    },
+    "id": {
+     "annotation": "str",
+     "kind": "attribute"
+    },
+    "payload": {
+     "annotation": "Mapping[str, Any]",
+     "kind": "attribute"
+    }
+   }
+  },
+  "SyncStoreAdapter": {
+   "bases": [
+    "CoreStore"
+   ],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "Engine",
+      "kind": "keyword_only",
+      "name": "engine"
+     },
+     {
+      "annotation": "str",
+      "default": "'session'",
+      "kind": "keyword_only",
+      "name": "session_table"
+     },
+     {
+      "annotation": "str",
+      "default": "'user'",
+      "kind": "keyword_only",
+      "name": "user_table"
+     },
+     {
+      "annotation": "str | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "schema"
+     },
+     {
+      "annotation": "Sequence[str] | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "session_columns"
+     },
+     {
+      "annotation": "Sequence[str] | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "user_columns"
+     },
+     {
+      "annotation": "int | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "max_concurrency"
+     },
+     {
+      "annotation": "float | None",
+      "default": "None",
+      "kind": "keyword_only",
+      "name": "statement_timeout"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "connect": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [],
+     "returns": "None"
+    },
+    "engine": {
+     "kind": "property",
+     "returns": "Engine"
+    },
+    "fetch_session_by_token": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "token"
+      }
+     ],
+     "returns": "StoredSession | None"
+    },
+    "fetch_user_by_id": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "user_id"
+      }
+     ],
+     "returns": "StoredUser | None"
+    },
+    "statement_timeout": {
+     "kind": "property",
+     "returns": "float | None"
+    }
+   }
+  },
+  "Transport": {
+   "bases": [],
+   "kind": "protocol",
+   "members": {
+    "get": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "url"
+      },
+      {
+       "annotation": "Mapping[str, str] | None",
+       "default": "None",
+       "kind": "keyword_only",
+       "name": "headers"
+      },
+      {
+       "annotation": "int",
+       "kind": "keyword_only",
+       "name": "max_bytes"
+      }
+     ],
+     "returns": "TransportResponse"
+    },
+    "post": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "str",
+       "kind": "positional_or_keyword",
+       "name": "url"
+      },
+      {
+       "annotation": "Mapping[str, str] | None",
+       "default": "None",
+       "kind": "keyword_only",
+       "name": "headers"
+      },
+      {
+       "annotation": "bytes",
+       "default": "b''",
+       "kind": "keyword_only",
+       "name": "content"
+      },
+      {
+       "annotation": "int",
+       "kind": "keyword_only",
+       "name": "max_bytes"
+      }
+     ],
+     "returns": "TransportResponse"
+    }
+   }
+  },
+  "TransportResponse": {
+   "bases": [],
+   "constructor": {
+    "parameters": [
+     {
+      "annotation": "int",
+      "kind": "positional_or_keyword",
+      "name": "status_code"
+     },
+     {
+      "annotation": "Mapping[str, str]",
+      "kind": "positional_or_keyword",
+      "name": "headers"
+     },
+     {
+      "annotation": "bytes",
+      "kind": "positional_or_keyword",
+      "name": "content"
+     }
+    ]
+   },
+   "kind": "class",
+   "members": {
+    "content": {
+     "annotation": "bytes",
+     "kind": "attribute"
+    },
+    "headers": {
+     "annotation": "Mapping[str, str]",
+     "kind": "attribute"
+    },
+    "status_code": {
+     "annotation": "int",
+     "kind": "attribute"
+    }
+   }
+  },
+  "UntrustedResponse": {
+   "bases": [],
+   "constructor": null,
+   "kind": "exception",
+   "members": {}
+  },
+  "User": {
+   "bases": [],
+   "fields": {
+    "created_at": {
+     "alias": "createdAt",
+     "annotation": "UpstreamDatetime | None",
+     "default": "None"
+    },
+    "email": {
+     "alias": "email",
+     "annotation": "str | None",
+     "default": "None"
+    },
+    "email_verified": {
+     "alias": "emailVerified",
+     "annotation": "bool | None",
+     "default": "None"
+    },
+    "id": {
+     "alias": "id",
+     "annotation": "UserId"
+    },
+    "image": {
+     "alias": "image",
+     "annotation": "str | None",
+     "default": "None"
+    },
+    "name": {
+     "alias": "name",
+     "annotation": "str | None",
+     "default": "None"
+    },
+    "updated_at": {
+     "alias": "updatedAt",
+     "annotation": "UpstreamDatetime | None",
+     "default": "None"
+    }
+   },
+   "kind": "class",
+   "members": {}
+  },
+  "UserT": {
+   "bound": "User",
+   "kind": "value",
+   "type": "TypeVar",
+   "variance": "covariant"
+  },
+  "VERIFIED_BETTER_AUTH": {
+   "kind": "value",
+   "type": "tuple"
+  },
+  "Verifier": {
+   "bases": [],
+   "kind": "protocol",
+   "members": {
+    "credential_source": {
+     "annotation": "str",
+     "kind": "attribute"
+    },
+    "extract": {
+     "form": "def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "HTTPConnection",
+       "kind": "positional_or_keyword",
+       "name": "connection"
+      }
+     ],
+     "returns": "object | None"
+    },
+    "verify": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [
+      {
+       "annotation": "Any",
+       "kind": "positional_or_keyword",
+       "name": "credential"
+      },
+      {
+       "annotation": "type[UserModelT]",
+       "kind": "positional_or_keyword",
+       "name": "user_model"
+      }
+     ],
+     "returns": "Session[UserModelT]"
+    }
+   }
+  },
+  "normalize_base_url": {
+   "form": "def",
+   "kind": "function",
+   "parameters": [
+    {
+     "annotation": "str",
+     "kind": "positional_or_keyword",
+     "name": "value"
+    },
+    {
+     "annotation": "str",
+     "default": "'base_url'",
+     "kind": "keyword_only",
+     "name": "field"
+    }
+   ],
+   "returns": "str"
+  },
+  "parse_user": {
+   "form": "def",
+   "kind": "function",
+   "parameters": [
+    {
+     "annotation": "type[UserModelT]",
+     "kind": "positional_or_keyword",
+     "name": "user_model"
+    },
+    {
+     "annotation": "Any",
+     "kind": "positional_or_keyword",
+     "name": "payload"
+    }
+   ],
+   "returns": "UserModelT"
+  }
+ },
+ "package": {
+  "loggers": [
+   "fastapi_better_auth"
+  ],
+  "openapi_security_schemes": [
+   "BetterAuthBearer",
+   "BetterAuthCookie"
+  ]
+ }
+}
