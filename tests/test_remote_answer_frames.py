@@ -233,6 +233,8 @@ NO_BEARER_COOKIE = (
     " its status (remote_probe.py:_advise), so this cookie-free branch cannot carry one"
 )
 
+NESTED_ANSWER = "the answer nested past the recursion limit"
+
 ANSWERS: dict[str, Answer] = {
     # `_status_failure`, one row per branch.
     "a 429 carrying the answer": Answer(
@@ -276,7 +278,7 @@ ANSWERS: dict[str, Answer] = {
         "it is not JSON",
         "remote_response.py:_decoded",
     ),
-    "the answer nested past the recursion limit": Answer(
+    NESTED_ANSWER: Answer(
         lambda: Reply(b"[" * NESTING + WHOLE + b"]" * NESTING),
         AuthServiceUnavailable,
         "it is not JSON",
@@ -642,7 +644,15 @@ def test_every_answer_names_a_token_or_says_why_it_cannot() -> None:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("config", list(CONFIGS))
-@pytest.mark.parametrize("label", list(ANSWERS))
+@pytest.mark.parametrize(
+    "label",
+    [
+        pytest.param(label, marks=pytest.mark.reaches_recursion_limit)
+        if label == NESTED_ANSWER
+        else label
+        for label in ANSWERS
+    ],
+)
 async def test_upstreams_answer_is_in_no_frame_of_what_the_application_receives(
     label: str, config: str, records: list[logging.LogRecord], monkeypatch: pytest.MonkeyPatch
 ) -> None:
