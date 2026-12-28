@@ -215,6 +215,17 @@ async def test_neither_the_token_nor_the_store_s_error_is_on_the_error_that_leav
     assert kept == []
 
 
+async def test_the_advice_is_true_of_a_store_that_would_answer_a_request() -> None:
+    """One that needs a request, whose pool opens later, or whose pool is another loop's."""
+    message = str(await refused(verifier(FakeStore(session_error=LookupError()))))
+
+    assert message.endswith(
+        "startup (LookupError). A request with a session cookie may be refused. Fix reachability,"
+        " what the store's login may read, or what a store of your own needs before it can answer;"
+        " or omit startup()/lifespan to leave it to the first request."
+    )
+
+
 async def test_a_refusal_of_the_store_s_own_is_named_by_class_only() -> None:
     left = await refused(verifier(Answering(AuthServiceUnavailable(reason=PLANTED))))
 
@@ -580,6 +591,38 @@ async def test_a_store_that_lends_our_redis_lookup_is_asked_for_both_keys_where_
     await verifier(Lends()).prepare()
 
     assert len(client.calls) == 2
+
+
+async def test_a_redis_store_that_gives_its_client_through_a_property_is_asked_for_both() -> None:
+    """One built on first use, or one for each tenant. Its requests read it the same way."""
+    client = RecordingRedis()
+
+    class Lazy(RedisSessionStore):
+        @property
+        def _client(self) -> Any:  # pyright: ignore[reportIncompatibleVariableOverride]
+            return client
+
+        @_client.setter
+        def _client(self, value: Any) -> None:
+            """What the constructor was given is not kept."""
+
+    await verifier(Lazy(client=RecordingRedis())).prepare()
+
+    assert len(client.calls) == 2
+
+
+async def test_a_callable_that_only_looks_like_our_lookup_is_no_fault() -> None:
+    class Bare:
+        def __init__(self) -> None:
+            self.__func__ = RedisSessionStore.fetch_session_by_token
+
+        async def __call__(self, token: str) -> StoredSession | None:
+            return None
+
+    store = FakeStore()
+    vars(store)["fetch_session_by_token"] = Bare()
+
+    await verifier(store).prepare()
 
 
 # ---------------------------------------------------------------- a store that never answers

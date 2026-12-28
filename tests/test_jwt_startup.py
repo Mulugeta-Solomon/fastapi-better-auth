@@ -183,6 +183,21 @@ async def test_a_set_without_a_key_for_the_configured_algorithms_stops_it(
     assert lines(records) == [], "no fetch failed: the error is all that says it"
 
 
+async def test_the_advice_steps_back_where_the_fault_says_what_to_change() -> None:
+    """None of the three things to check is wrong where a set has more keys than are read."""
+    many = [{**SIGNER.jwk, "kid": f"k{at}"} for at in range(jwks.MAX_KEYS + 1)]
+    verifier, _ = deployment(json_reply({"keys": many}))
+
+    message = await refused(verifier)
+
+    assert "it carries 33 keys, over the 32 cap" in message
+    assert message.endswith(
+        "Unless the fault itself says what to change, check base_url=, that Better Auth's jwt"
+        " plugin is mounted there, and algorithms=; or omit startup()/lifespan to let the first"
+        " token fetch the key set instead."
+    )
+
+
 async def test_one_key_of_a_configured_algorithm_is_enough() -> None:
     verifier, _ = deployment(json_reply({"keys": [ELSEWHERE.jwk, SIGNER.jwk]}))
 
@@ -318,7 +333,9 @@ async def test_a_memory_failure_while_the_answer_is_read_is_said_again_too(
     with pytest.raises(MemoryError):
         await verifier.prepare()
 
-    assert "raised MemoryError" in await refused(verifier)
+    again = await refused(verifier)
+    assert "raised MemoryError" in again
+    assert again.endswith("That error says why there is no key set.")
     assert transport.calls == 1
 
 
