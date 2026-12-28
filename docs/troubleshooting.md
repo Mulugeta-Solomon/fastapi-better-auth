@@ -32,8 +32,8 @@ The CSRF policy refused it. Its `Origin` is not in `allowed_origins`, or the bro
 `Sec-Fetch-Site: cross-site`. Add every front end's origin, and this API's own origin if its pages
 post back to it. A request with no `Origin` is refused too, unless it is a `GET`, `HEAD` or
 `OPTIONS`: with `curl`, send one of your allowed origins, as in
-`-H 'Origin: https://app.example.com'`. See [CSRF](csrf.md). A front end on another site cannot write through a cookie
-mode at all, whatever is in `allowed_origins`; see
+`-H 'Origin: https://app.example.com'`. See [CSRF](csrf.md). A front end on another site cannot
+write through a cookie mode at all, whatever is in `allowed_origins`; see
 [Deploying across two origins](cross-origin.md).
 
 ## A request is `400` with `{"detail": "Ambiguous request"}`

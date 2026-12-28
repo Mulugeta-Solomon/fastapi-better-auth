@@ -63,6 +63,7 @@ from fastapi_better_auth import (
 # The database Better Auth writes sessions to. The URL names an async driver, which you install:
 #   postgresql+asyncpg://user:password@host/dbname      pip install asyncpg
 #   sqlite+aiosqlite:////absolute/path/to/database.db   pip install aiosqlite
+#   (on Windows: sqlite+aiosqlite:///C:/path/to/database.db)
 engine = create_async_engine(os.environ["DATABASE_URL"])
 store = SqlAlchemySessionStore(engine=engine)
 

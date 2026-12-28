@@ -5,7 +5,8 @@ and what you have to change when you upgrade.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The project is
 pre-1.0, so any release may change behaviour, a patch release too. From 0.9.2 on, what you may
-have to do about a change stands under that release's "Upgrade notes". The full release notes for each version are on the
+have to do about a change stands under that release's "Upgrade notes". The full release notes for
+each version are on the
 [GitHub releases page](https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases).
 
 ## [Unreleased]
@@ -130,6 +131,7 @@ have to do about a change stands under that release's "Upgrade notes". The full 
   credential, such as a bearer token, no longer a `400`. On its own it is a request without a
   session cookie: `401` where a session is required, anonymous where it is optional, and
   `RemoteVerifier` sends nothing to the auth server.
+- On MySQL, or with a PostgreSQL `timestamp` column, run Better Auth with `TZ=UTC`. See Fixed, below.
 
 ### Added
 
