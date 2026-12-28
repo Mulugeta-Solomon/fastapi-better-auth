@@ -19,19 +19,19 @@ from sqlalchemy import Engine
 from fastapi_better_auth import User, parse_user
 from tests.skips import unimportable
 
-from .conftest import (
-    PASSWORD,
-    SESSION_COOKIE,
-    MysqlServer,
-    raw_token,
-    sign_in,
-    sign_out,
-    sign_up,
-)
+from .conftest import SESSION_COOKIE, MysqlServer, raw_token, sign_out
 from .response_note import response_note
 
 try:
-    from .mysql_harness import DRIVERS, ConnectionCount, Store, answer, store_on, sync_engine
+    from .mysql_harness import (
+        DRIVERS,
+        ConnectionCount,
+        Store,
+        answer,
+        fresh_session,
+        store_on,
+        sync_engine,
+    )
 except ImportError as exc:
     unimportable(
         exc,
@@ -72,9 +72,8 @@ def observer(mysql_server: MysqlServer) -> Iterator[Engine]:
 
 @pytest.fixture
 def signed_in_user(mysql_server: MysqlServer) -> tuple[str, str, str]:
-    """A new user with a live session: its id, its email and its session cookie."""
-    user_id, email = sign_up(mysql_server.base, "mysql")
-    return user_id, email, sign_in(mysql_server.base, email, PASSWORD)
+    """Its id, its email and its session cookie."""
+    return fresh_session(mysql_server.base)
 
 
 def upstream_session(base: str, cookie: str) -> dict[str, Any]:

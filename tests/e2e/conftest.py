@@ -6,7 +6,7 @@ import pathlib
 import secrets
 import subprocess
 import urllib.parse
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -495,7 +495,7 @@ def sign_out(base: str, cookie: str) -> None:
     assert resp.status_code == 200, response_note(resp)
 
 
-def admin_post(base: str, path: str, body: dict[str, str], cookie: str) -> httpx.Response:
+def admin_post(base: str, path: str, body: Mapping[str, object], cookie: str) -> httpx.Response:
     return httpx.post(
         f"{base}/api/auth/admin/{path}",
         json=body,
