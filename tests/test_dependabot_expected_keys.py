@@ -14,6 +14,7 @@ from typing import Any, cast
 import pytest
 
 from tests.dependabot_runs_support import (
+    KEYS_OF_ROWS,
     NOW,
     FakeGh,
     Row,
@@ -93,7 +94,7 @@ def test_a_configured_key_with_no_completed_scheduled_run_is_answered_beside_the
 ) -> None:
     gh = FakeGh([page(without_docker(instead))])
 
-    code = script.main(["--repo", "acme/bridge"], gh=gh, clock=lambda: NOW)
+    code = script.main(["--repo", "acme/bridge"], gh=gh, clock=lambda: NOW, expected=KEYS_OF_ROWS)
 
     assert code == 0
     values = dict(

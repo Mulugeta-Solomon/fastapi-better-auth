@@ -1,0 +1,81 @@
+# The MySQL harness: one MySQL server and two Better Auth servers on it, for the tests marked
+# `mysql`. A file of its own, not a profile of harness/docker-compose.yml, whose every command
+# starts every profile it declares: the Postgres and Redis lanes would each start MySQL as well.
+#
+#   docker compose -f harness/mysql/docker-compose.yml up --build -d --wait
+#
+# The rules of the base file hold here: ports on 127.0.0.1 only, each host port from a
+# HARNESS_*_PORT variable, a default below 32768, images as tag@digest. The passwords and the auth
+# secret are fixed and published. The ports leave room after the base file's.
+name: harness-mysql
+
+services:
+  # The 8.4 LTS line. Dependabot brings its patches, and never a new minor or major.
+  mysql:
+    image: mysql:8.4.13@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+    environment:
+      MYSQL_ROOT_PASSWORD: harness
+      MYSQL_DATABASE: harness
+      MYSQL_USER: harness
+      MYSQL_PASSWORD: harness
+    # Creates harness_serial for auth-mysql-serial, on the first start only.
+    volumes:
+      - ./databases.sql:/docker-entrypoint-initdb.d/databases.sql:ro
+    ports:
+      - "127.0.0.1:${HARNESS_MYSQL_PORT:-13306}:3306"
+    # Over TCP: the temporary server the image runs its init files on has no network
+    # (--skip-networking in its docker-entrypoint.sh), so an answer means the real one is up.
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uharness", "-pharness", "--silent"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  # The setup the stores page describes: TZ=UTC, and mysql2's timezone option left out.
+  auth-mysql:
+    build:
+      context: ../auth-server
+      args:
+        BETTER_AUTH_VERSION: ${BETTER_AUTH_VERSION:-}
+    environment:
+      DATABASE_URL: mysql://harness:harness@mysql:3306/harness
+      BETTER_AUTH_SECRET: harness-secret-do-not-use-in-production
+      BETTER_AUTH_URL: http://localhost:${HARNESS_AUTH_MYSQL_PORT:-3110}
+      PORT: "3110"
+      TZ: UTC
+    ports:
+      - "127.0.0.1:${HARNESS_AUTH_MYSQL_PORT:-3110}:3110"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3110/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  # Database-generated ids (generateId "serial"), on a database of its own. The process runs nine
+  # hours ahead of UTC with mysql2's timezone "Z", so the times it stores show what "Z" alone does.
+  auth-mysql-serial:
+    build:
+      context: ../auth-server
+      args:
+        BETTER_AUTH_VERSION: ${BETTER_AUTH_VERSION:-}
+    environment:
+      DATABASE_URL: mysql://harness:harness@mysql:3306/harness_serial
+      BETTER_AUTH_SECRET: harness-secret-do-not-use-in-production
+      BETTER_AUTH_URL: http://localhost:${HARNESS_AUTH_MYSQL_SERIAL_PORT:-3111}
+      PORT: "3111"
+      GENERATE_ID: "serial"
+      TZ: Asia/Tokyo
+      MYSQL_TIMEZONE: "Z"
+    ports:
+      - "127.0.0.1:${HARNESS_AUTH_MYSQL_SERIAL_PORT:-3111}:3111"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3111/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      mysql:
+        condition: service_healthy

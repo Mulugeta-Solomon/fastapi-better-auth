@@ -22,6 +22,7 @@ import pytest
 
 from tests.dependabot_runs_support import (
     FAILED_OF_ROWS,
+    KEYS_OF_ROWS,
     NOW,
     NOW_TEXT,
     PASSED_OF_ROWS,
@@ -1234,7 +1235,7 @@ def test_main_without_a_gh_argument_reads_through_the_default_runner(
 
     monkeypatch.setattr(subprocess, "run", fake_run)
 
-    code = script.main(["--repo", "acme/bridge"], clock=lambda: NOW)
+    code = script.main(["--repo", "acme/bridge"], clock=lambda: NOW, expected=KEYS_OF_ROWS)
 
     assert code == 0
     assert [call[:2] for call in seen] == [["gh", "api"], ["gh", "api"]]
