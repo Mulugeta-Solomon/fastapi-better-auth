@@ -39,6 +39,10 @@ AUTH_UUID_PORT = harness_port("HARNESS_AUTH_UUID_PORT", "3106")
 AUTH_PRESERVE_PORT = harness_port("HARNESS_AUTH_PRESERVE_PORT", "3107")
 POSTGRES_PORT = harness_port("HARNESS_POSTGRES_PORT", "15432")
 REDIS_PORT = harness_port("HARNESS_REDIS_PORT", "16379")
+# harness/mysql/docker-compose.yml, which the tests marked `mysql` run against.
+MYSQL_PORT = harness_port("HARNESS_MYSQL_PORT", "13306")
+AUTH_MYSQL_PORT = harness_port("HARNESS_AUTH_MYSQL_PORT", "3110")
+AUTH_MYSQL_SERIAL_PORT = harness_port("HARNESS_AUTH_MYSQL_SERIAL_PORT", "3111")
 
 HARNESS_URL = os.environ.get("HARNESS_URL", f"http://localhost:{AUTH_PORT}")
 REDIS_HARNESS_URL = os.environ.get("REDIS_HARNESS_URL", f"http://localhost:{AUTH_REDIS_PORT}")

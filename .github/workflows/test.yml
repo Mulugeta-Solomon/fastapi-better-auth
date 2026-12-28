@@ -224,6 +224,37 @@ jobs:
         if: always()
         run: docker compose --profile redis --profile strict --profile throttled --profile postures down -v
 
+  mysql:
+    # Advisory only: a red here never blocks a merge or a release, and the gate job below does not
+    # wait for it. The tests marked `mysql`, against a MySQL server and the Better Auth servers of
+    # harness/mysql/docker-compose.yml, a harness of its own beside the one the e2e jobs start.
+    # tests/test_harness_mysql.py holds this job to its commands.
+    name: e2e (mysql-8.4, advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: pyproject.toml
+          python-version: "3.13"
+      - name: Start harness (MySQL)
+        run: docker compose -f harness/mysql/docker-compose.yml up --build -d --wait
+      - name: Sync (dev and mysql groups)
+        run: uv sync --locked --group mysql
+      - name: Live tests on MySQL
+        # --no-sync: the environment is the one the step above made, drivers included.
+        run: uv run --no-sync pytest tests/e2e -m mysql -q -rs
+      - name: Harness logs
+        if: failure()
+        run: docker compose -f harness/mysql/docker-compose.yml logs
+      - name: Teardown
+        if: always()
+        run: docker compose -f harness/mysql/docker-compose.yml down -v
+
   e2e-gate:
     # The required check. A job whose needs failed is skipped, and GitHub reports a skipped job
     # as "Success" for a required check, so this runs on always() and fails unless every leg of

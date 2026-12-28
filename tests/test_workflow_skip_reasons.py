@@ -14,8 +14,9 @@ import re
 import pytest
 
 TEST_WORKFLOW = pathlib.Path(__file__).resolve().parents[1] / ".github" / "workflows" / "test.yml"
-PYTEST_RUNS = 7
-"""unit, os, floors, prerelease, the e2e job's unit and conformance steps, and e2e-floors' one."""
+PYTEST_RUNS = 8
+"""unit, os, floors, prerelease, the e2e job's unit and conformance steps, and one each in e2e-floors
+and mysql."""
 INVOCATION = re.compile(r"\buv run (?:--[\w-]+ )*pytest\b|(?<!\S)-m pytest\b")
 REPORTS_SKIPS = re.compile(r"(?<!\S)-r[a-zA-Z]*s[a-zA-Z]*(?!\S)")
 """`-rs`, or any `-r` set that includes `s` (`-rsx`, `-rfEs`)."""
@@ -42,9 +43,10 @@ PYTEST_LINES = [
     "run: uv run pytest -q -rs --cov=fastapi_better_auth --cov-append",
     "run: uv run pytest -m e2e -q -rs --cov=fastapi_better_auth --cov-append --cov-fail-under=80",
     "run: uv run --frozen pytest -m e2e -q -rs",
+    "run: uv run --no-sync pytest tests/e2e -m mysql -q -rs",
 ]
 """Each pytest run in `test.yml`, in file order: unit, os, floors, prerelease, then the e2e job's
-unit and conformance steps, then e2e-floors'. An option nobody noticed - `--collect-only`, `-k`,
+unit and conformance steps, then e2e-floors' and mysql's. An option nobody noticed - `--collect-only`, `-k`,
 `--ignore=`, `--deselect` - turns a lane that proves something into one that runs nothing and
 stays green, and no other check reads a run's options."""
 WORKFLOW = TEST_WORKFLOW.read_text(encoding="utf-8")

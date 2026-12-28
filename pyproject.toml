@@ -83,7 +83,7 @@ Repository = "https://github.com/Mulugeta-Solomon/fastapi-better-auth"
 Issues = "https://github.com/Mulugeta-Solomon/fastapi-better-auth/issues"
 
 [tool.pytest.ini_options]
-addopts = "-m 'not e2e'"
+addopts = "-m 'not e2e and not mysql'"
 # A test still running after this many seconds dumps every thread's stack and keeps going, so a
 # hang says where it is instead of sitting silent until CI's job timeout. Tests take seconds.
 faulthandler_timeout = 180
@@ -95,6 +95,7 @@ filterwarnings = [
 ]
 markers = [
     "e2e: conformance tests against the live harness (harness/docker-compose.yml); run with -m e2e",
+    "mysql: live tests against the MySQL harness (harness/mysql/docker-compose.yml); run with -m mysql",
 ]
 
 [tool.ruff]

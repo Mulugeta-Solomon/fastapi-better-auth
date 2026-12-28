@@ -78,6 +78,7 @@ EXPECTED_KEYS: tuple[Key, ...] = (
     ("docker_compose", "/harness"),
     ("docker_compose", "/harness/backends/newest"),
     ("docker_compose", "/harness/backends/postgres-17-redis-7.4"),
+    ("docker_compose", "/harness/mysql"),
     ("github_actions", "/"),
     ("npm_and_yarn", "/harness/auth-server"),
     ("uv", "/"),

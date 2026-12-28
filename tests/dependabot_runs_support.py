@@ -56,6 +56,17 @@ PASSED_OF_ROWS = (
     "docker_compose:/harness/backends/postgres-17-redis-7.4 github_actions:/ "
     "npm_and_yarn:/harness/auth-server"
 )
+KEYS_OF_ROWS = (
+    ("docker", "/harness/auth-server"),
+    ("docker_compose", "/harness"),
+    ("docker_compose", "/harness/backends/newest"),
+    ("docker_compose", "/harness/backends/postgres-17-redis-7.4"),
+    ("github_actions", "/"),
+    ("npm_and_yarn", "/harness/auth-server"),
+    ("uv", "/"),
+)
+"""The keys configured when the rows were read. A case that answers the rows whole expects these: a
+block added since has no run among them."""
 
 
 def row(
