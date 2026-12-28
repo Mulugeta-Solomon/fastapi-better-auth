@@ -7,7 +7,9 @@ prove at startup that both servers use the same value.
 
 `SharedSecret` holds the value your Better Auth server signs cookies with: its `secret` option, or
 the `BETTER_AUTH_SECRET` it reads from the environment. Mode A requires it. Mode C uses it, when
-you configure it, to refuse forged cookies locally. Mode B does not use it.
+you configure it, to refuse forged cookies locally and, with `refuse_unsigned_bearer=True`, to
+[check the server at startup](better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential).
+Mode B does not use it.
 
 ```text
 SharedSecret(os.environ["BETTER_AUTH_SECRET"])
@@ -43,7 +45,9 @@ Give the policy a `SharedSecret` of its own, and rotating this one does not touc
 A secret with the right *shape* and the wrong *value* is accepted at construction and then fails one
 request at a time, as a constant-time comparison miss inside the verifier — the same uniform `401` a
 forged cookie earns, and by default not logged at all. Two deployment configs, two secret stores, one
-stale copy, and the symptom is "nobody can sign in" with nothing anywhere saying why.
+stale copy, and the symptom is "nobody can sign in" with nothing anywhere saying why. Only Mode C
+with `refuse_unsigned_bearer=True` refuses to start instead, and only where `auth.startup()` or
+`auth.lifespan` runs: without them each request is that `401`.
 
 `SharedSecret.fingerprint` closes that, and it costs one line on each side. It is `tok_fp=` followed
 by the first eight hex characters of SHA-256 over the secret's UTF-8 bytes: stable for a given value,

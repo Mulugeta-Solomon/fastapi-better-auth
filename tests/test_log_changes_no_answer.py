@@ -148,7 +148,7 @@ async def sql(case: str, tmp_path: pathlib.Path) -> AsyncIterator[StoreFixture]:
 
 @pytest.fixture(autouse=True)
 def advice_not_given_yet(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
-    """The unsigned-bearer advice is given once in a process, so each run gets a latch of its own."""
+    """The unsigned-bearer advice has a latch that outlives a run, so each gets its own."""
 
     def reset() -> None:
         monkeypatch.setattr(remote_probe, "_advised", Once())

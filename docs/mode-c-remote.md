@@ -118,15 +118,15 @@ app = FastAPI(lifespan=auth.lifespan)
 ```
 
 `FastAPI(lifespan=auth.lifespan)` runs `BetterAuth.startup()`, which runs each verifier's `prepare()`
-once — for this one, the probe. The probe is a single bare `get-session` request carrying no cookie,
-and it asserts the contract Mode C rests on: reachable, `200`, `application/json`, body exactly
+once — for this one, the probe. It starts with a single bare `get-session` request carrying no cookie,
+and asserts the contract Mode C rests on: reachable, `200`, `application/json`, body exactly
 `null`. A `base_path` that points at nothing is a `ConfigurationError` naming the URI it tried, at
 boot, rather than a 401 per request forever. It is also the backstop against a `Transport` that
 retains cookies: both shipped adapters install a dead cookie jar, but a `Transport` you write is
 yours, and a session document coming back from a request that carried no cookie means the client is
 replaying somebody's. That is refused by name rather than served. `refuse_unsigned_bearer=True`
 adds one more rung to the same probe — the upstream `bearer` plugin's posture, refused at boot
-instead of warned about; see
+instead of warned about. It needs `secret=` or `secrets=`; see
 [`requireSignature`](better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential).
 
 The probe sorts its failures into two kinds:
@@ -134,7 +134,8 @@ The probe sorts its failures into two kinds:
 - **Contract failure:** a redirect, a `4xx` other than `408`, `425` and `429`, a body that is not
   JSON `null`, a session document from the cookie-less request, an answer whose status is no `int`,
   which only a `Transport` of your own can give, and, under `refuse_unsigned_bearer=True`, a server
-  that accepts an unsigned bearer token. These are facts about the deployment. `prepare()` raises
+  that accepts an unsigned bearer token or whose answer does not show whether it does. These are
+  facts about the deployment. `prepare()` raises
   `ConfigurationError`, and the failure is remembered.
 - **Temporary failure:** a timeout, a refused connection, an oversized or content-encoded answer,
   or a `408`, `425`, `429` or any `5xx` status. These say the server could not answer *now*, for
@@ -144,14 +145,15 @@ The probe sorts its failures into two kinds:
   them.
 
 What the probe does **not** prove: that a real cookie will verify, that your secret matches, that
-the server will still be up on the next request. It proves the URI and the contract, once.
+the server will still be up on the next request. It proves the URI and the contract, once. With
+`refuse_unsigned_bearer=True`, a server that recognises none of your secrets fails it too.
 
 Without the lifespan, the probe still runs — lazily, on the first request that gets that far. A
 contract failure there is remembered permanently, and every later request raises the same
 `ConfigurationError`. A temporary failure is not remembered: the request is refused with a 401
 (`AuthServiceUnavailable`, or a `503` under [the `503`
 opt-in](errors.md#answering-503-while-the-auth-service-is-down)) and the probe is retried no sooner
-than ten seconds after the start of the one that failed, so an auth service that comes up a moment
+than ten seconds after the end of the one that failed, so an auth service that comes up a moment
 after yours, or answers `503` while it restarts, recovers on its own. A `WARNING` says why the probe
 failed: a temporary status has a line of its own, once per verifier, and a probe that got no answer
 has the line that [When the auth server cannot be used](#when-the-auth-server-cannot-be-used)
@@ -175,7 +177,7 @@ outbound calls by construction:
    request. A new value each time is not in the cache; step 3 is what stops that.
 5. If upstream has recently answered `429`, the backoff latch refuses without calling it again.
 6. If the readiness probe has not passed yet, it runs now, unless it has failed for good or one
-   that failed began in the last ten seconds, and the request is refused until it passes.
+   that failed ended in the last ten seconds, and the request is refused until it passes.
 7. Only then the call, through a concurrency limiter (8 in flight by default) so one stalled auth
    service cannot park every worker task. A request that has its slot goes through steps 4 and 5
    once more before it calls. So of the copies of one forged cookie that arrive together, only those
@@ -286,6 +288,6 @@ Every parameter is keyword-only. An unusable value is a `ConfigurationError` at 
 | `negative_ttl` | `30.0` | Seconds a `200`-with-`null` answer is remembered per cookie value, after percent-decoding, 0 to 300. `0` turns the cache off. |
 | `max_remembered` | `1024` | The most remembered `null` answers, 1 to 65536. |
 | `max_bytes` | `65536` | The largest `get-session` body read, in bytes. |
-| `refuse_unsigned_bearer` | `False` | `True` makes the probe refuse a server whose `bearer` plugin is at `requireSignature: false`. |
+| `refuse_unsigned_bearer` | `False` | `True` makes the probe refuse a server whose `bearer` plugin is at `requireSignature: false`. It needs `secret=` or `secrets=`; see [`requireSignature`](better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential). |
 | `clock` | `time.monotonic` | Monotonic seconds for the caches, the backoff latch, the probe retry window and the 60 seconds between two log lines about one cause. It never decides a refusal. |
 | `now` | `None` | The clock for the expiry and ban checks, for tests. It can only make the verifier stricter. See [Testing](testing.md#moving-the-verifiers-clock). |
