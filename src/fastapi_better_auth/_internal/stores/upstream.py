@@ -2,12 +2,33 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import enum
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .records import has_usable_offset
 
 UTC_SUFFIXES = ("Z", "z")
+NO_INSTANT = "a stored date is text that names no instant"
+
+EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+FIRST_MILLISECOND = 100_000_000_000
+LAST_MILLISECOND = 253_402_300_799_999
+"""March 1973 and the end of the year 9999. Seconds up to the year 5138 lie below the first."""
+NOT_MILLISECONDS = "is a number, but not whole milliseconds since 1970"
+
+
+class NoDate(enum.Enum):
+    """What SQLite's date type answers for a stored value that is no date: that, and not `None`.
+
+    A column that is NULL says something, and a `banExpires` that is says that a ban has no end.
+    One that cannot be read says nothing, so its row is refused. These are constants that hold
+    nothing of the row, and `as_moment` makes no moment of them. Their text is for the log.
+    """
+
+    VALUE = "is not a date"
+    NUMBER = NOT_MILLISECONDS
 
 
 def as_moment(value: Any) -> datetime | None:
@@ -24,8 +45,7 @@ def as_moment(value: Any) -> datetime | None:
 
     Redis answers a string, because `JSON.stringify(new Date())` produces one - always UTC,
     always a trailing `Z`, always three fractional digits. `fromisoformat` did not accept that
-    `Z` before Python 3.11, so the suffix is rewritten before parsing rather than left to the
-    interpreter to disagree about across the supported matrix.
+    `Z` before Python 3.11, so `text_moment` reads it the same across the supported matrix.
 
     A value with a `tzinfo` that answers no offset is neither: it is unreadable, and `None`.
     Reading it as UTC, as a naive one is read, would let a refused session through.
@@ -34,12 +54,52 @@ def as_moment(value: Any) -> datetime | None:
         return _instant(value)
     if not isinstance(value, str) or not value:
         return None
-    candidate = f"{value[:-1]}+00:00" if value.endswith(UTC_SUFFIXES) else value
     try:
-        parsed = datetime.fromisoformat(candidate)
+        parsed = text_moment(value, datetime.fromisoformat)
     except ValueError:
         return None
     return _instant(parsed)
+
+
+def text_moment(stored: str, parse: Callable[[str], datetime]) -> datetime:
+    """The moment `stored` text names, or a `ValueError`: one rule for both kinds of store.
+
+    `parse` is `datetime.fromisoformat`, or SQLAlchemy's own reader in front of it. That parser
+    takes the `Z` Better Auth ends a date with only since Python 3.11, so the suffix is rewritten
+    as an offset. It also reads text that is no date, and not the same text on every version:
+
+    - it passes over one stray character before an offset. An ASCII digit there is left to it, so
+      `10:04:175Z` is 10:04:17 on every Python; anything else is refused;
+    - after a day alone it takes the `+` for its separator and drops the zone;
+    - since 3.11 it takes eight digits for a day, and a number of milliseconds kept as text can
+      then be a day long past. Text that is a number is refused.
+    """
+    marked = stored.endswith(UTC_SUFFIXES)
+    body = stored[:-1] if marked else stored
+    if body.replace(".", "", 1).isdigit():
+        raise ValueError(NO_INSTANT)
+    if not marked:
+        return parse(stored)
+    last = body[-1:]
+    if not (last.isascii() and last.isdigit()):
+        raise ValueError(NO_INSTANT)
+    moment = parse(f"{body}+00:00")
+    if moment.tzinfo is None:
+        raise ValueError(NO_INSTANT)
+    return moment
+
+
+def millisecond_moment(value: float) -> datetime | None:
+    """The instant a whole number of milliseconds names, or `None` for any other number.
+
+    Seconds are never guessed from the size of a number: Better Auth reads a number of seconds in
+    such a column as January 1970, and a store that read it as today would honour a session Better
+    Auth has expired.
+    """
+    # `type`, not `isinstance`: a `bool` is an `int` too, and is no date.
+    if type(value) is not int or not FIRST_MILLISECOND <= value <= LAST_MILLISECOND:
+        return None
+    return EPOCH + timedelta(milliseconds=value)
 
 
 def _instant(value: datetime) -> datetime | None:

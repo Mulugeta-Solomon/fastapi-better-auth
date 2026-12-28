@@ -441,8 +441,18 @@ class StoreFixture:
     ) -> tuple[SqlAlchemySessionStore | SyncStoreAdapter, StatementLog]:
         options = {key: schema[key] for key in ("session_table", "user_table") if key in schema}
         options.update(store_options or {})
-        path = self._tmp_path / f"harness{len(self.engines)}.sqlite"
+        path = self.fresh_path()
         build_schema(path, **schema)
+        return self.over(path, **options)
+
+    def fresh_path(self) -> pathlib.Path:
+        """Where the next database goes; `over` opens a store on it once it is made."""
+        return self._tmp_path / f"harness{len(self.engines)}.sqlite"
+
+    def over(
+        self, path: pathlib.Path, **options: Any
+    ) -> tuple[SqlAlchemySessionStore | SyncStoreAdapter, StatementLog]:
+        """A store of the flavour under test over a database a case made by other means."""
         log = StatementLog()
         engine: Engine | AsyncEngine
         store: SqlAlchemySessionStore | SyncStoreAdapter

@@ -78,6 +78,11 @@ More lines at `WARNING`, and how often some of the lines named above are logged:
   session's `createdAt` has no time zone and, read as UTC, lies more than 30 minutes in the future.
   It names no session and no time, and the lookup is answered as before. See
   [Stored times](stores.md#stored-times).
+- **A SQL store with two columns that may be the same field:** `impersonatedBy` and
+  `impersonated_by`, or `emailVerified` and `email_verified`. One line per store object for each such
+  pair, when it reads the schema, with the names of the table and the two columns. The store reads
+  the one with Better Auth's own name. See
+  [Which schemas the SQL stores read](stores.md#which-schemas-the-sql-stores-read).
 - **Redis store: a revocation key it cannot read.** One line for each lookup it refuses for that
   reason, with a fingerprint of the session's key. A session that was revoked logs nothing. See
   [The Redis store](stores.md#the-redis-store).

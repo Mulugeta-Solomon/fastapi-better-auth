@@ -18,7 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     # Every job is bounded: a hung test would otherwise hold the runner for six hours and say
     # nothing. Unit lanes take minutes; pytest's faulthandler_timeout dumps the stacks first.
-    timeout-minutes: 15
+    # The whole suite has needed over 14 minutes on a slow Windows runner, so 25 leaves room.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -64,7 +65,7 @@ jobs:
   os:
     name: unit (${{ matrix.os }}, py3.13)
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -87,7 +88,7 @@ jobs:
     # so the declared floors are never actually exercised. This lane installs them.
     name: unit (declared floors, py3.10)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -110,7 +111,7 @@ jobs:
     # 3.15 pre-release because no stable 3.15 exists yet.
     name: unit (py3.15 pre-release, advisory)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
