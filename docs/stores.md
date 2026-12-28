@@ -95,14 +95,13 @@ were already kept stay in the table, so after turning it off, revoke every user'
 `RemoteVerifier` needs Better Auth 1.5.6 or newer here: older versions accept such a session
 themselves.
 
-With `secondaryStorage` and `storeSessionInDatabase` both on, prefer `RedisSessionStore`. A sign-in
-at the same moment as "revoke all sessions" can leave its row in the database, and a SQL store
-accepts that row.
+With `secondaryStorage` and `storeSessionInDatabase` both on, run Better Auth 1.7.16 or newer and
+use `RedisSessionStore`. A sign-in at the same moment as "revoke all sessions" can leave its row in
+the database, and a SQL store accepts that row.
 
 Switching Better Auth's `secondaryStorage` on or off moves its sessions. What stays in the old place
-is no longer removed at sign-out, so a store that still reads that place accepts it until it
-expires. Change the store here at the same time, and end the sessions that were made before the
-switch.
+may no longer be removed at sign-out, so a store that still reads that place accepts it until it
+expires. Change the store here at the same time, and delete the sessions left in the old place.
 
 **On Postgres, the SQL store's role needs `SELECT` on `session` and `user` and nothing else**
 (`GRANT SELECT ON "session", "user" TO <role>`): the admin plugin's columns and your

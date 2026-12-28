@@ -28,7 +28,7 @@ cannot answer gets that same answer by default, or a `503` with
 | **Auth server down** | keeps working; it never calls the server | keeps working from cached keys, for at most one day by default | refuses every request |
 | **Cost per request** | one store read | none | one call to the auth server, unless refused locally first |
 | **CSRF policy** | required | not needed | required |
-| **Pick it when** | FastAPI can read the database or Redis that Better Auth writes sessions to | FastAPI must keep working while the auth server is down, and a sign-out may take up to the token lifetime to apply | FastAPI can only reach the Better Auth server over the network |
+| **Pick it when** | FastAPI can read the database or Redis that Better Auth writes sessions to | FastAPI must keep working while the auth server is down, and a sign-out may take up to the token lifetime to apply (longer with Better Auth's `cookieCache`) | FastAPI can only reach the Better Auth server over the network |
 
 **Which mode.** Start from the last row. Mode B can be combined with Mode A or Mode C; each request
 is checked by the verifier whose credential it carries. Mode A and Mode C read the same cookie, so

@@ -5,8 +5,8 @@ its key-set cache, and know what happens when the key set cannot be fetched.
 
 Mode B reads an `Authorization: Bearer <JWT>` header and checks the token offline, against the
 public keys your Better Auth server publishes. It makes no call to the auth server per request.
-The price is that it cannot see a sign-out or a ban until the token expires. See
-[Choosing a mode](choosing-a-mode.md) for the comparison.
+The price is that it cannot see a sign-out or a ban until the token expires (longer with Better
+Auth's `cookieCache`). See [Choosing a mode](choosing-a-mode.md) for the comparison.
 
 ## Quickstart
 
@@ -134,7 +134,8 @@ give them another `aud` than the one this verifier expects.
 
 What Mode B cannot do is see a ban or a sign-out: a JWT is verified offline and stays valid until it
 expires. With Better Auth's `session.cookieCache` on, the delay can be longer: after a sign-out
-elsewhere, a browser that still holds the cached cookie can get new JWTs until that cache expires.
-Before Better Auth 1.7.22, an expired session could get one as well, so use 1.7.22 or newer. Keep
-token lifetimes short, and use [Mode A](mode-a-cookie.md) or [Mode C](mode-c-remote.md) where
-revocation must be prompt.
+elsewhere, a browser that still holds the cached cookie can get new JWTs for as long as Better Auth
+accepts that cookie. Leave `cookieCache` off if a sign-out has to stop new JWTs. Before Better Auth
+1.7.22, an expired session could get one as well, so use 1.7.22 or newer. Keep token lifetimes
+short, and use [Mode A](mode-a-cookie.md) or [Mode C](mode-c-remote.md) where revocation must be
+prompt.

@@ -96,6 +96,8 @@ notes". The full release notes for each version are on the
 - [Choosing a mode](docs/choosing-a-mode.md) now says which modes see a refusal of your own inside
   Better Auth, and the [security policy](SECURITY.md) what the HTTP and Redis clients can still hold
   after a cancelled request.
+- [Logging](docs/logging.md), [Troubleshooting](docs/troubleshooting.md) and
+  [Mode C](docs/mode-c-remote.md) now say exactly when the library tries again after a failed attempt.
 
 ## [0.10.0] - 2026-12-24
 

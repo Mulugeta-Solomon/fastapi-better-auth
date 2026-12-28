@@ -169,8 +169,8 @@ outbound calls by construction:
    value after percent-decoding, so repeating one forged cookie does not cost one upstream call per
    request. A new value each time is not in the cache; step 3 is what stops that.
 5. If upstream has recently answered `429`, the backoff latch refuses without calling it again.
-6. If the readiness probe has not passed yet, it runs now, unless one that failed began in the last ten
-   seconds, and the request is refused until it passes.
+6. If the readiness probe has not passed yet, it runs now, unless it has failed for good or one
+   that failed began in the last ten seconds, and the request is refused until it passes.
 7. Only then the call, through a concurrency limiter (8 in flight by default) so one stalled auth
    service cannot park every worker task. A request that has its slot goes through steps 4 and 5
    once more before it calls. So of the copies of one forged cookie that arrive together, only those
