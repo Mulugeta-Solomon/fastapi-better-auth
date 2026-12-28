@@ -56,9 +56,11 @@ contract either way. Remembering one as a contract verdict would turn a few seco
 restart into an outage lasting until the process restarts, so each is a reachability failure like a
 timeout: `AuthServiceUnavailable`, retried on the caller's window, never remembered. The same holds
 for the bearer rung when it refuses, because there a transient status leaves the posture unproven -
-but only for an answer that sets no new cookie. A new cookie on the manufactured-bearer request is
-the permissive posture's evidence whatever status sits beside it, so under `refuse_unsigned_bearer`
-it takes precedence: a `503` that sets one is the remembered `ConfigurationError`, not an outage.
+but only for an answer that sets no new cookie. A new cookie on the manufactured-bearer request can
+be the permissive posture's evidence whatever status sits beside it, so under
+`refuse_unsigned_bearer` it takes precedence: a `503` that sets one is the remembered
+`ConfigurationError`, not an outage. Only beside a `200` with `null` does that error say what the
+bearer plugin is set to: with any other answer, something else can have set the cookie.
 Every other status that is not `200` remains a contract failure, one that is no number
 included: a transport that hands one over is a fault of the deployment. The transient line is
 logged at most once per `outage` latch the caller passes, naming the status and its class and never
@@ -102,6 +104,7 @@ AUTHORIZATION = "authorization"
 COOKIE = "cookie"
 PROBE_MARKER = "probe"
 MANUFACTURED_TOKEN_LENGTH = 32
+MADE_UP_BEARER = "a manufactured bearer token"
 TOKEN_ALPHABET = string.ascii_letters + string.digits
 ROUTING_STATUSES = frozenset({404, 405, 415})
 TRANSIENT_STATUSES = {408: "request timeout", 425: "too early", 429: "rate limited"}
@@ -213,11 +216,25 @@ def _read(response: TransportResponse) -> _Reading:
     try:
         return _Reading(
             status_number(response.status_code),
-            is_cacheable_null(response),
+            _is_null(response),
             set_cookie_marks(response.headers.get(SET_COOKIE)),
         )
     finally:
         del response  # D-094: what upstream answered can name a session token.
+
+
+def _is_null(response: TransportResponse) -> bool:
+    """`is_cacheable_null`, and false for what cannot be read: a `Transport` of the operator's own
+    can hand over a content type that is no text or a body that is none, and the advisory half of
+    the bearer rung refuses nobody."""
+    try:
+        return is_cacheable_null(response)
+    except MemoryError:
+        raise  # It says nothing about the answer, and a verdict is remembered.
+    except Exception:  # noqa: BLE001 - whatever it hands over, it is not null
+        return False
+    finally:
+        del response  # D-094: as `_read`
 
 
 def _refuse_transient(status: int | None, uri: str, outage: Once | None) -> None:
@@ -295,8 +312,8 @@ async def _advise(
     rung like the four before it: its own failures propagate (so a reachability failure or a
     transient status stays an `AuthServiceUnavailable` the caller can retry - an unproven posture
     must not pass the probe) and an accepted token is a `ConfigurationError`, as is an answer that
-    shows neither posture. A cookie the answer sets and `bare` does not is the acceptance, and it is
-    judged first: with it the status is irrelevant and the answer is never retried away.
+    shows neither posture. A cookie the answer sets and `bare` does not is judged first, so an answer
+    with one is never retried away. Beside a `200` with `null` it is the acceptance.
 
     Args:
         bare: The marks of the cookies the bare answer set, which are nothing to do with the token.
@@ -316,8 +333,10 @@ async def _advise(
         token = ""
     if answer.marks <= bare:
         if refuse:
-            _refuse_unjudged(answer, uri, outage, sent="a manufactured bearer token")
+            _refuse_unjudged(answer, uri, outage, sent=MADE_UP_BEARER)
         return
+    if refuse and not answer.null:
+        raise ConfigurationError(_unknown_posture_message(answer, uri, MADE_UP_BEARER))
     if refuse:
         raise ConfigurationError(_unsigned_bearer_message(uri))
     if _advised.fire():
@@ -415,8 +434,9 @@ def _unsigned_bearer_message(uri: str) -> str:
 def _unproven_message(uri: str, cookie_name: str) -> str:
     return (
         f"get-session at {uri} was sent a cookie signed with secret= for a session that does not"
-        " exist and did not set it again, so RemoteVerifier(refuse_unsigned_bearer=True) cannot see"
-        " whether an unsigned bearer token is accepted. Check that secret= is the server's own"
+        " exist and did not set it again, or sets it on every answer, so"
+        " RemoteVerifier(refuse_unsigned_bearer=True) cannot see whether an unsigned bearer token is"
+        " accepted. Check that secret= is the server's own"
         f" secret; that the server names its session cookie {cookie_name!r} (cookie_name=,"
         " secure_prefix=, secure_cookies=); that Better Auth is 1.7.8 or later if it runs the"
         " customSession plugin; that no proxy removes set-cookie; and that a Transport of your own"
@@ -427,18 +447,27 @@ def _unproven_message(uri: str, cookie_name: str) -> str:
 
 def _unknown_posture_message(answer: _Reading, uri: str, sent: str) -> str:
     if answer.null:
-        said = " with a set-cookie that names no cookie"
+        said = " with a set-cookie in which no cookie name can be read"
     elif answer.status == 200:
         said = " with something other than null as application/json"
     else:
         said = ""
+    if answer.null:
+        look = (
+            "Look for what sets a cookie without a name or, with a Transport of your own, for a"
+            " set-cookie that it does not hand over as text."
+        )
+    else:
+        look = (
+            "The bare request was answered 200 with null, so look for what treats a request with a"
+            " credential differently: something in front of Better Auth, or a plugin of its own that"
+            " reads the same header, as the API-key plugin can."
+        )
     return (
         f"get-session answered {status_label(answer.status)}{said} at {uri} to {sent}, which"
         " does not show whether an unsigned bearer token is accepted, so"
-        " RemoteVerifier(refuse_unsigned_bearer=True) refuses the server. The bare"
-        " request was answered 200 with null, so look for what treats a request with a credential"
-        " differently: something in front of Better Auth, or a plugin of its own that reads the same"
-        " header, as the API-key plugin can. Or drop the flag to go back to the advisory check."
+        f" RemoteVerifier(refuse_unsigned_bearer=True) refuses the server. {look} Or drop the flag to"
+        " go back to the advisory check."
     )
 
 

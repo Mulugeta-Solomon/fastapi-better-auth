@@ -222,6 +222,7 @@ PYDANTIC_VALIDATING = "main.py:model_validate.obj"
 raises: a third party's frame, outside what this library can scrub."""
 
 NO_USER = {
+    "the bearer rung answered null and a set-cookie, refused": "the body is null",
     "a JSON string that is the token": "the body is a bare string, with no user in it",
     "200 + null, signature not verified": "the body is the literal null and nothing else",
     "200 + null, signature verified": "the body is the literal null and nothing else",
@@ -529,13 +530,24 @@ ANSWERS: dict[str, Answer] = {
         interrupted=True,
         bearer_rung=True,
     ),
-    "the bearer rung answered a set-cookie, refused": Answer(
+    "the bearer rung answered the answer and a set-cookie": Answer(
         _whole(),
+        ConfigurationError,
+        "200 with something other than null as application/json",
+        "remote_probe.py:_advise",
+        probed=False,
+        bearer_rung=True,
+        new_cookie=True,
+    ),
+    "the bearer rung answered null and a set-cookie, refused": Answer(
+        lambda: json_reply(None),
         ConfigurationError,
         "accepted a manufactured bearer token",
         "remote_probe.py:_advise",
         probed=False,
         bearer_rung=True,
+        names=(),
+        cannot_name="the body is null",
         new_cookie=True,
     ),
     "an interrupt at the bearer rung's advisory warning": Answer(

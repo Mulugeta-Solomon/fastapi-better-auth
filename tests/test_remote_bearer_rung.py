@@ -42,6 +42,7 @@ from tests.better_auth_stand_in import (
     COOKIE,
     STICKY,
     WAYS,
+    OnesOwn,
     StandIn,
     reached_by,
 )
@@ -157,7 +158,7 @@ CASES: dict[str, Case] = {
     },
     **{
         f"{label} to the token, with a new cookie": Case(
-            {"instead": {BEARER: with_a_new_cookie(reply)}}, ADVISES, ACCEPTED
+            {"instead": {BEARER: with_a_new_cookie(reply)}}, ADVISES, NO_ANSWER
         )
         for label, reply in NOT_NULL.items()
     },
@@ -175,12 +176,12 @@ CASES: dict[str, Case] = {
             "adds": (STICKY,),
         },
         ADVISES,
-        ACCEPTED,
+        NO_ANSWER,
     ),
     "a 401 that sets a new cookie": Case(
         {"instead": {BEARER: Reply(b"", status=401, headers=(("set-cookie", f"{COOKIE_NAME}="),))}},
         ADVISES,
-        ACCEPTED,
+        NO_ANSWER,
     ),
 }
 
@@ -274,7 +275,7 @@ async def test_the_refusal_of_an_answer_that_shows_nothing_says_what_it_was(stat
         (NOT_NULL["a session document"], "200 with something other than null as application/json"),
         (
             Reply(b"null", headers=(("set-cookie", "=1"),)),
-            "200 with a set-cookie that names no cookie",
+            "200 with a set-cookie in which no cookie name can be read",
         ),
     ],
     ids=["a page", "a session document", "a cookie with no name"],
@@ -289,6 +290,88 @@ async def test_the_refusal_of_a_200_says_what_was_wrong_with_it(reply: Reply, sa
     named = TOKEN in message or "sign in" in message
     assert message.startswith(f"get-session answered {said} at {URI} to a signed cookie")
     assert not named, "nothing of the body"
+
+
+@pytest.mark.parametrize("handed_over", ["=1", ["a=1"]], ids=["a cookie with no name", "a list"])
+async def test_a_set_cookie_nothing_can_be_read_from_is_what_the_refusal_tells_to_look_for(
+    handed_over: Any,
+) -> None:
+    """It is on every answer, so nothing treats a request with a credential differently."""
+    odd = Odd({}, set_cookie=handed_over)
+    with pytest.raises(ConfigurationError) as caught:
+        await built(odd, refuse_unsigned_bearer=True).probe()
+
+    message = str(caught.value)
+    assert "200 with a set-cookie in which no cookie name can be read" in message
+    assert "sets a cookie without a name" in message
+    assert "Transport of your own" in message
+    assert "differently" not in message
+
+
+ODD: Mapping[str, Mapping[str, Any]] = {
+    "a content type that is a list": {"content_type": ["application/json"]},
+    "a content type that is None": {"content_type": None},
+    "a body that is None": {"content": None},
+    "a 401 whose body is None": {"content": None, "status_code": 401},
+}
+"""What a transport of one's own can hand over that no HTTP client does."""
+
+
+@pytest.mark.parametrize("label", list(ODD))
+async def test_an_answer_that_cannot_be_read_refuses_nobody_without_the_flag(
+    label: str, records: list[logging.LogRecord]
+) -> None:
+    await built(Odd({BEARER: ODD[label]})).probe()
+
+    assert lines(records) == []
+
+
+@pytest.mark.parametrize("kind", [BEARER, COOKIE])
+@pytest.mark.parametrize("label", list(ODD))
+async def test_an_answer_that_cannot_be_read_shows_nothing_with_the_flag(
+    label: str, kind: str
+) -> None:
+    odd = Odd({kind: ODD[label]})
+    with pytest.raises(ConfigurationError, match="does not show whether"):
+        await built(odd, refuse_unsigned_bearer=True, secret=SECRET).probe()
+
+
+async def test_running_out_of_memory_over_an_answer_is_no_verdict_on_the_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def starved(response: Any) -> bool:
+        raise MemoryError
+
+    server = StandIn()
+    verifier = built(OnesOwn(server), refuse_unsigned_bearer=True, secret=SECRET)
+    with monkeypatch.context() as patched:
+        patched.setattr(remote_probe, "is_cacheable_null", starved)
+        with pytest.raises(MemoryError):
+            await verifier.prepare()
+
+    assert verifier._contract_failure is None  # pyright: ignore[reportPrivateUsage]
+
+
+class Odd:
+    """A strict server behind a transport that hands over the answers of some kinds oddly."""
+
+    def __init__(self, odd: Mapping[str, Mapping[str, Any]], set_cookie: Any = None) -> None:
+        self._server = StandIn()
+        self._inner = OnesOwn(self._server)
+        self._odd = odd
+        self._set_cookie = set_cookie
+
+    async def get(self, url: str, *, headers: Any = None, max_bytes: int) -> Any:
+        answer = await self._inner.get(url, headers=headers, max_bytes=max_bytes)
+        given = dict(self._odd.get(self._server.asked[-1], {}))
+        if "content_type" in given:
+            given["headers"] = {"content-type": given.pop("content_type")}
+        if self._set_cookie is not None:
+            given["headers"] = {**answer.headers, "set-cookie": self._set_cookie}
+        return replace(answer, **given)
+
+    async def post(self, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("get-session is a GET")  # pragma: no cover
 
 
 async def test_a_refusal_names_no_cookie_that_an_answer_set() -> None:
@@ -480,6 +563,7 @@ async def test_the_refusal_names_what_to_check_and_no_value() -> None:
     message = str(caught.value)
     for named in ("secret=", repr(COOKIE_NAME), "secure_cookies", "customSession", "1.7.8"):
         assert named in message, named
+    assert "or sets it on every answer" in message
     assert "removes set-cookie" in message
     assert "Transport of your own" in message
     assert URI in message

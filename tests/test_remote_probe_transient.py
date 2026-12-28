@@ -307,11 +307,11 @@ async def test_the_bearer_rung_under_the_gate_treats_a_transient_status_as_an_ou
 
 @pytest.mark.parametrize("status", TRANSIENT)
 async def test_under_the_gate_a_set_cookie_outranks_a_transient_status(status: int) -> None:
-    """A `set-cookie` on the manufactured-bearer request is the evidence the gate exists to catch,
-    whatever status sits beside it: a `503` that also set a cookie still shows an upstream that
-    accepts unsigned bearer tokens. So it is the remembered `ConfigurationError` it always was -
-    not an outage to retry - and a later healthy, cookie-free answer cannot make the verifier
-    ready."""
+    """A new cookie on the manufactured-bearer request can be the evidence the gate exists to catch,
+    whatever status sits beside it. So a `503` that also sets one is the remembered
+    `ConfigurationError` it always was - not an outage to retry - and a later healthy, cookie-free
+    answer cannot make the verifier ready. Something else than Better Auth can have set it, so the
+    text does not say what the bearer plugin is set to."""
     clock = Clock()
     transport = StatusScript(HEALTHY, bearer=status)
     transport.bearer_sets_cookie = True
@@ -319,7 +319,8 @@ async def test_under_the_gate_a_set_cookie_outranks_a_transient_status(status: i
 
     with pytest.raises(ConfigurationError) as caught:
         await run(v)
-    assert "requireSignature" in str(caught.value)
+    assert "does not show whether" in str(caught.value)
+    assert "requireSignature" not in str(caught.value)
     assert "CLEARED-SENTINEL" not in str(caught.value)
     probes = transport.bare
 

@@ -85,7 +85,7 @@ class StandIn:
         return [("set-cookie", f"{name}=; {rest}") for name in (self.name, data)]
 
 
-class _OnesOwn:
+class OnesOwn:
     def __init__(self, server: StandIn) -> None:
         self._server = server
 
@@ -110,7 +110,7 @@ async def _streamed(body: bytes) -> AsyncIterator[bytes]:
 @asynccontextmanager
 async def reached_by(way: str, server: StandIn) -> AsyncGenerator[Transport, None]:
     if way == WAYS[0]:
-        yield _OnesOwn(server)
+        yield OnesOwn(server)
         return
     module: Any = {"httpx": httpx, "httpx2": httpx2}[way]
     adapter: Any = {"httpx": HttpxTransport, "httpx2": Httpx2Transport}[way]
