@@ -30,8 +30,9 @@ each version are on the
   first request, as it was, do not pass `auth.lifespan` and do not call `auth.startup()`.
 - **A test that runs `auth.lifespan` now reaches the store and the key set.** A stub store gets one
   `fetch_session_by_token()` with a token it was never given, and a stub `Transport` gets one `get()`
-  that a test may not have counted. A stub that raises there stops the application, and so does one
-  that answers the key set with something else. `app.dependency_overrides` does not change that: it
+  that a test may not have counted. A stub store that raises there stops the application. So does a
+  stub `Transport` that answers something that is no key set, such as `{}` or a mock's own status;
+  one that raises is a `WARNING`, and the application starts. `app.dependency_overrides` does not change that: it
   replaces what a route asks, not what the lifespan runs. Without a stub, the test asks your real
   database and auth server.
 - **`CookieVerifier` and `JwtVerifier` have a `prepare()`,** so `isinstance(verifier,
