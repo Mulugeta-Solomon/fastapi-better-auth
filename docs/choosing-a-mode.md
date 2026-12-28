@@ -32,8 +32,10 @@ already has, because upstream's `get-session` route never reads `banned` — the
 bans when a session is **created** (`dist/plugins/admin/admin.mjs:33-49`) and deletes the user's
 sessions when the ban goes through its own route (`ban-user`, `dist/plugins/admin/routes.mjs:508`,
 sessions deleted at `:540`; `update-user` with `banned: true` does the same at `:305`). So a ban
-written straight into the database is still caught here, in Mode A on SQL and in Mode C. It is
-**not** caught when Better Auth runs with `secondaryStorage` and the ban is written straight to the
+written straight into the database is still caught here, in Mode A on SQL and in Mode C. The SQL
+stores find it only in a column named `banned`; see
+[Which schemas the SQL stores read](stores.md#which-schemas-the-sql-stores-read). It is **not**
+caught when Better Auth runs with `secondaryStorage` and the ban is written straight to the
 database: the session document in Redis was written before the ban and still says `banned: false`,
 and that document is what both Mode A and Mode C read there. On that topology, ban through the
 admin route, which deletes the user's sessions. A session key that the delete misses still says
