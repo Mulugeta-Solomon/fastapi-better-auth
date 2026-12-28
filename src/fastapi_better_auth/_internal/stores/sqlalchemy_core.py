@@ -603,12 +603,10 @@ def session_from(
     token: str,
     *,
     ahead_once: Once | None = None,
-    impersonator_once: Once | None = None,
 ) -> StoredSession | None:
     """Build a record from the joined row, or answer a miss and say why in the log.
 
-    `ahead_once` is the store's own latch for the one line about a session created in the future,
-    and `impersonator_once` the one for an `impersonatedBy` that cannot be read.
+    `ahead_once` is the store's own latch for the one line about a session created in the future.
     """
     failure: BaseException | None = None
     try:
@@ -656,12 +654,6 @@ def session_from(
             and ahead_once.fire()
         ):
             created_ahead(AHEAD_MINUTES)
-        impersonated_by = as_text(payload.get("impersonatedBy"))
-        if impersonator_once is not None:
-            # Off the row as well: `_with_ids` has already made an unreadable typed id `None`.
-            unread_impersonator(
-                impersonator_once, row.get(f"{SESSION_PREFIX}impersonatedBy"), impersonated_by
-            )
         try:
             return StoredSession(
                 token=stored_token,
@@ -669,7 +661,7 @@ def session_from(
                 expires_at=expires_at,
                 payload=payload,
                 user=user,
-                impersonated_by=impersonated_by,
+                impersonated_by=as_text(payload.get("impersonatedBy")),
                 id=session_id,
             )
         except BaseException as exc:  # noqa: BLE001 - the same object is raised below
@@ -689,8 +681,22 @@ def session_from(
         payload = {}
         token = ""
         stored_token = user = None
-        session_id = user_id = expires_at = impersonated_by = None
+        session_id = user_id = expires_at = None
         failure = None
+
+
+def note_unread_impersonator(
+    once: Once, rows: Sequence[Mapping[str, Any]], record: StoredSession
+) -> None:
+    """Say, once for each store, that the row `record` is from has an `impersonatedBy` nobody could
+    read. Asked of the row, because `_with_ids` has already made an unreadable typed id `None`."""
+    try:
+        stored = rows[0].get(f"{SESSION_PREFIX}impersonatedBy")
+        unread_impersonator(once, stored, record.impersonated_by)
+    finally:
+        rows = ()
+        del record
+        stored = None
 
 
 def user_from(

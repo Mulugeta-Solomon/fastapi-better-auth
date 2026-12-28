@@ -141,6 +141,7 @@ class CoreStore(ABC):
         """
         starved: MemoryError | None = None
         found: Rows = ()
+        record: StoredSession | None = None
         try:
             try:
                 if not token.strip() or as_text(token) is None or (self._no_nul and NUL in token):
@@ -148,13 +149,10 @@ class CoreStore(ABC):
                 plan = await self._ready()
                 found = await self._select(plan.session_statement, {self._sql.TOKEN_PARAM: token})
                 self._outage.rearm()
-                return self._sql.session_from(
-                    found,
-                    plan,
-                    token,
-                    ahead_once=self._ahead_once,
-                    impersonator_once=self._impersonator_once,
-                )
+                record = self._sql.session_from(found, plan, token, ahead_once=self._ahead_once)
+                if record is not None:
+                    self._sql.note_unread_impersonator(self._impersonator_once, found, record)
+                return record
             except MemoryError as exc:
                 starved = exc
             frameless(starved)
@@ -165,7 +163,7 @@ class CoreStore(ABC):
             # rows that repeat it. The return value is already computed; these are not it.
             token = ""
             found = ()
-            starved = None
+            record = starved = None
 
     async def fetch_user_by_id(self, user_id: str) -> StoredUser | None:
         """The user row with this id. See `SessionStore.fetch_user_by_id`.

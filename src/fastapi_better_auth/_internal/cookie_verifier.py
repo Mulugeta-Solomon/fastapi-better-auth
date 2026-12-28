@@ -4,13 +4,14 @@ The mode to reach for when the browser talks to this service directly with the c
 set on sign-in. It composes the two layers this phase already merged - a `CsrfPolicy` and a
 `SessionStore` - into one pinned pipeline, and the ordering of that pipeline is the whole design:
 
-    parse (structure) -> CSRF -> signature -> store -> expiry / ban -> parse_user
+    parse (structure) -> CSRF -> signature -> store -> expiry / user / ban -> parse_user
 
 CSRF runs **before** the signature is checked, so a cross-site attacker cannot tell a CSRF refusal
 (403) from a signature refusal (401) and use the difference as an oracle for whether the cookie
 their victim is carrying is currently valid. A bad signature is refused before the store is ever
 touched, so a forged cookie spends nothing on a lookup. Neither the keyring's `compare_digest` nor
 the store is reached on a CSRF failure. These are named invariants, spy-tested, not hopes.
+The `user` step refuses a user that a store answered for a session of somebody else.
 """
 
 from __future__ import annotations
@@ -484,11 +485,11 @@ class CookieVerifier:
         # No token here. What the store answers is the user's personal data, and a late answer is
         # refused while this frame holds it, so `found` is dropped as `_looked_up` drops its
         # record, and `user_id` with it.
-        subject = fingerprint(user_id)
         failed: Exception | None = None
         late = False
         found: StoredUser | None = None
         try:
+            subject = _named_by_its_text(user_id)
             with anyio.CancelScope(deadline=deadline) as scope:
                 try:
                     found = await self._store.fetch_user_by_id(user_id)
@@ -562,12 +563,16 @@ def _is_the_user(session_user: object, user: StoredUser) -> bool:
 
 
 def _is_one_id(session_user: object, user: object) -> bool:
-    """Whether two ids are the same text, compared in constant time.
+    """Whether two ids are the same text, compared in constant time. `None` is no id and
+    never the same as another.
 
-    Annotated `str` on the records, but a store of the application's own may hand over a number or
-    a `uuid.UUID` on either side: those are compared as the text they write themselves as.
+    Annotated `str` on the records, but a store of the application's own may hand over bytes, a
+    number or a `uuid.UUID` on either side: bytes are the text they hold, and anything else the text
+    it writes itself as.
     """
     try:
+        if session_user is None or user is None:
+            return False
         return hmac.compare_digest(_octets(session_user), _octets(user))
     finally:
         # An id of the application's own type can raise when it is written as text.
@@ -577,11 +582,24 @@ def _is_one_id(session_user: object, user: object) -> bool:
 def _octets(identifier: object) -> bytes:
     """`surrogatepass`, because the error of a strict encoding holds the id. It gives no two texts
     the same bytes."""
+    text: str | None = None
     try:
+        if isinstance(identifier, (bytes, bytearray)):
+            return bytes(identifier)
         text = identifier if isinstance(identifier, str) else str(identifier)
         return text.encode("utf-8", "surrogatepass")
     finally:
         identifier = text = None
+
+
+def _named_by_its_text(identifier: object) -> str:
+    """The fingerprint of an id of any type: of text its own, else of the text it is compared as."""
+    try:
+        if isinstance(identifier, str):
+            return fingerprint(identifier)
+        return fingerprint(_octets(identifier).decode("utf-8", "replace"))
+    finally:
+        identifier = None
 
 
 def _joined_cookie_header(connection: HTTPConnection) -> str:

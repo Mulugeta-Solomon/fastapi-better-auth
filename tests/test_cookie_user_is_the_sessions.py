@@ -21,6 +21,7 @@ import pytest
 from pydantic import field_validator
 
 from fastapi_better_auth import (
+    AuthServiceUnavailable,
     InvalidCredential,
     SessionExpired,
     SessionRevoked,
@@ -70,11 +71,13 @@ class OneSession:
             CAPTURED_TOKEN, user_id=session_user, user=user if embed else None, **session
         )
         self._user = user
+        self.asked_for: list[Any] = []
 
     async def fetch_session_by_token(self, token: str) -> Any:
         return self._record
 
     async def fetch_user_by_id(self, user_id: str) -> StoredUser:
+        self.asked_for.append(user_id)
         return self._user
 
 
@@ -168,6 +171,9 @@ BOTH_WAYS = {
     "two numbers": (7, 7),
     "an enumeration's text and the text": (Named.ANN, "ann"),
     "text that utf-8 cannot write": (f"ann{HIGH}", f"ann{HIGH}"),
+    "bytes and the text they hold": ("usér".encode(), "usér"),
+    "a bytearray and its text": (bytearray(b"ann"), "ann"),
+    "two of bytes that are no text": (b"\xff", b"\xff"),
 }
 
 
@@ -188,15 +194,70 @@ async def test_one_id_in_two_types_is_one_user(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("session_user", "user"), [(OWN, OWN), (str(ONE), ONE), ("7", 7)], ids=["text", "uuid", "int"]
+    ("session_user", "user"),
+    [
+        (OWN, OWN),
+        (str(ONE), ONE),
+        (ONE, str(ONE)),
+        ("7", 7),
+        (7, "7"),
+        (b"ann", "ann"),
+        ("ann", b"ann"),
+        (f"ann{HIGH}", f"ann{HIGH}"),
+    ],
+    ids=[
+        "text",
+        "the user's a uuid",
+        "the session's a uuid",
+        "the user's a number",
+        "the session's a number",
+        "the session's bytes",
+        "the user's bytes",
+        "text that utf-8 cannot write",
+    ],
 )
 @PLACED
 async def test_a_user_found_by_id_may_have_it_in_another_type(
-    place: Place, session_user: str, user: Any
+    place: Place, session_user: Any, user: Any
 ) -> None:
-    session = await asked(OneSession(session_user, place(session_user, user), embed=False))
+    """The store is asked with the value it gave, whatever its type."""
+    store = OneSession(session_user, place(session_user, user), embed=False)
+
+    session = await asked(store)
 
     assert session.user.id is (user if place is in_the_payload else None)
+    assert len(store.asked_for) == 1 and store.asked_for[0] is session_user
+
+
+@pytest.mark.anyio
+@EMBEDDED
+async def test_bytes_in_the_payload_sign_in_as_the_text_they_hold(embed: bool) -> None:
+    """The library's own `User` reads them as text."""
+    store = OneSession("ann", in_the_payload("ann", b"ann"), embed=embed)
+
+    assert (await asked(store, User)).user.id == "ann"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("session_user", "text"), [(OWN, OWN), (7, "7"), (ONE, str(ONE)), (b"ann", "ann")], ids=type
+)
+async def test_a_failed_lookup_by_id_is_named_by_the_id_s_text(
+    session_user: Any, text: str, records: list[logging.LogRecord]
+) -> None:
+    class Down(OneSession):
+        async def fetch_user_by_id(self, user_id: str) -> StoredUser:
+            raise RuntimeError("the database is gone")
+
+    store = Down(session_user, stored_user(), embed=False)
+
+    with pytest.raises(AuthServiceUnavailable) as caught:
+        await asked(store)
+
+    (said_once,) = said(records)
+    assert said_once.startswith("session store lookup could not complete (RuntimeError,")
+    assert said_once.endswith(f"[{fingerprint(text)}]")
+    assert held_by_the_library(caught.value, [store]) == []
 
 
 @pytest.mark.anyio
@@ -240,6 +301,9 @@ TWO = {
     "a number and a float": (7, 7.0),
     "two texts that utf-8 cannot write": (HIGH, LOW),
     "one that utf-8 cannot write and what stands for it": (HIGH, "?"),
+    "one that utf-8 cannot write and its escape": (HIGH, "\\ud800"),
+    "bytes and how Python writes them": (b"ann", "b'ann'"),
+    "bytes and text in another case": (b"ann", "Ann"),
 }
 
 
@@ -260,10 +324,29 @@ async def test_nothing_is_folded_trimmed_or_converted(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(("session_user", "user"), [(None, OWN), (OWN, None)])
-async def test_a_record_with_no_id_is_nobody_s(session_user: Any, user: Any) -> None:
-    with pytest.raises(SessionRevoked):
-        await asked(OneSession(session_user, in_the_record(session_user, user), embed=True))
+@EMBEDDED
+@pytest.mark.parametrize(
+    ("session_user", "user"),
+    [(None, OWN), (OWN, None), (None, None), (None, "None"), ("None", None)],
+)
+async def test_a_record_with_no_id_is_nobody_s(
+    session_user: Any, user: Any, embed: bool, records: list[logging.LogRecord]
+) -> None:
+    with pytest.raises(SessionRevoked) as caught:
+        await asked(OneSession(session_user, in_the_record(session_user, user), embed=embed))
+
+    assert caught.value.reason == REASON
+    assert said(records) == [LINE]
+
+
+@pytest.mark.anyio
+@EMBEDDED
+@pytest.mark.parametrize("own", [0, "", False], ids=repr)
+async def test_a_payload_id_that_is_falsy_is_still_an_id(own: Any, embed: bool) -> None:
+    with pytest.raises(SessionRevoked) as caught:
+        await asked(OneSession(OWN, in_the_payload(OWN, own), embed=embed))
+
+    assert caught.value.reason == REASON
 
 
 @pytest.mark.anyio
@@ -313,8 +396,9 @@ def held_by_the_library(error: BaseException, ignore: list[object]) -> list[str]
         OneSession(NoText(), in_the_record(None, OWN), embed=True),
         OneSession(OWN, in_the_record(OWN, NoText()), embed=True),
         OneSession(OWN, in_the_payload(OWN, NoText()), embed=True),
+        OneSession(NoText(), in_the_record(None, OWN), embed=False),
     ],
-    ids=["the session's", "the user's", "the payload's"],
+    ids=["the session's", "the user's", "the payload's", "the session's, the user by id"],
 )
 async def test_an_id_that_has_no_text_is_the_application_s_error(store: OneSession) -> None:
     """It leaves as it is, as an error of the user model does: the dispatcher logs it and refuses."""

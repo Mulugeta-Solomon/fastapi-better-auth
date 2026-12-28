@@ -21,6 +21,7 @@ from tests.log_hygiene import LIBRARY_LOGGER, capturing, interrupted_log
 from tests.refusal_frames import RAISED, holding
 from tests.stores import (
     ADMIN_ID,
+    EXPIRES_AT,
     FLAVOURS,
     SESSION_ROW,
     TOKEN,
@@ -171,7 +172,72 @@ async def test_it_is_not_said_again_for_another_type(records: list[logging.LogRe
     assert said(records) == [line("float")]
 
 
+READ_FIRST = pytest.mark.parametrize(
+    "first", [ADMIN_ID, None, ""], ids=["one that is read", "a null", "empty text"]
+)
+
+
+@pytest.mark.anyio
+@READ_FIRST
+async def test_the_redis_store_says_it_after_sessions_with_nothing_to_say(
+    first: str | None, records: list[logging.LogRecord]
+) -> None:
+    client = RecordingRedis(
+        {
+            SECOND: stored(session=wire_session(token=SECOND, impersonatedBy=first)),
+            TOKEN: stored(session=wire_session(impersonatedBy=7.5)),
+        }
+    )
+    store = RedisSessionStore(client=client)
+
+    assert await store.fetch_session_by_token(SECOND) is not None
+    assert said(records) == []
+
+    await the_session(store)
+    assert said(records) == [line("float")]
+
+
+@pytest.mark.anyio
+@READ_FIRST
+async def test_a_sql_store_says_it_after_sessions_with_nothing_to_say(
+    build: StoreFixture, first: str | None, records: list[logging.LogRecord]
+) -> None:
+    store, _ = build(
+        sessions=(
+            {**SESSION_ROW, "token": SECOND, "id": "second", "impersonatedBy": first},
+            {**SESSION_ROW, "impersonatedBy": b"admin"},
+        )
+    )
+
+    assert await store.fetch_session_by_token(SECOND) is not None
+    assert said(records) == []
+
+    await the_session(store)
+    assert said(records) == [line("bytes")]
+
+
 # ---------------------------------------------------------------- what is not
+
+
+@pytest.mark.anyio
+async def test_a_redis_document_of_two_users_leaves_the_line_for_the_next(
+    records: list[logging.LogRecord],
+) -> None:
+    two_users = wire_session(token=SECOND, userId="another-user", impersonatedBy=True)
+    client = RecordingRedis(
+        {
+            SECOND: stored(session=two_users),
+            TOKEN: stored(session=wire_session(impersonatedBy=7.5)),
+        }
+    )
+    store = RedisSessionStore(client=client)
+
+    assert await store.fetch_session_by_token(SECOND) is None
+    (refused,) = said(records)
+    assert "two different user ids" in refused
+
+    await the_session(store)
+    assert said(records) == [refused, line("float")]
 
 
 @pytest.mark.anyio
@@ -285,7 +351,7 @@ async def test_an_interrupted_line_of_a_sql_store_leaves_nothing_in_a_library_fr
     with interrupted_log(), pytest.raises(KeyboardInterrupt) as caught:
         await store.fetch_session_by_token(TOKEN)
 
-    assert "sqlalchemy_core.py:session_from" in library_frames(caught.value)
+    assert "sqlalchemy_core.py:note_unread_impersonator" in library_frames(caught.value)
     assert held_by_the_library(caught.value, []) == []
 
 
@@ -307,3 +373,35 @@ async def test_a_record_that_cannot_be_built_leaves_the_administrator_in_no_libr
 
     assert "sqlalchemy_core.py:session_from" in library_frames(caught.value)
     assert held_by_the_library(caught.value, []) == []
+
+
+class Interrupting(str):
+    """Text that is interrupted while it is read."""
+
+    def strip(self, chars: str | None = None, /) -> str:
+        raise KeyboardInterrupt
+
+
+def test_an_interrupt_while_the_administrator_s_id_is_read_leaves_it_in_no_library_frame() -> None:
+    plan = sqlalchemy_core.plan_for(
+        "session",
+        "user",
+        None,
+        {"session": sqlalchemy_core.SESSION_COLUMNS, "user": sqlalchemy_core.USER_COLUMNS},
+    )
+    row: dict[str, Any] = {f"s_{name}": None for name in plan.session_columns}
+    row.update({f"u_{name}": None for name in plan.user_columns})
+    row.update(
+        s_id="a-session",
+        s_expiresAt=EXPIRES_AT,
+        s_token=TOKEN,
+        s_userId=USER_ID,
+        u_id=USER_ID,
+        s_impersonatedBy=Interrupting(ADMIN_ID),
+    )
+
+    with pytest.raises(KeyboardInterrupt) as caught:
+        sqlalchemy_core.session_from([row], plan, TOKEN)
+
+    assert "sqlalchemy_core.py:session_from" in library_frames(caught.value)
+    assert held_by_the_library(caught.value, [row]) == []
