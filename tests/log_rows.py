@@ -47,7 +47,7 @@ from tests.stores import (
     wire_session,
     wire_user,
 )
-from tests.tokens import ORIGIN, claims, ed25519_signer, weak_rsa_signer
+from tests.tokens import ORIGIN, OUTLASTS_A_RUN, claims, ed25519_signer, weak_rsa_signer
 from tests.transports import Reply, ScriptedTransport, json_reply
 
 Headers = Mapping[str, str]
@@ -136,7 +136,7 @@ async def started(starting: Callable[[], Awaitable[None]]) -> str:
 # ---------------------------------------------------------------- the three modes
 
 
-BEARER: Headers = {"authorization": f"Bearer {SIGNER.sign(claims())}"}
+BEARER: Headers = {"authorization": f"Bearer {SIGNER.sign(claims(lifetime=OUTLASTS_A_RUN))}"}
 COOKIE: Headers = {"cookie": f"{cookies.COOKIE}={cookies.sign(TOKEN)}"}
 REMOTE: Headers = {"cookie": f"{remote_fixtures.COOKIE_NAME}={remote_fixtures.COOKIE_VALUE}"}
 
@@ -164,7 +164,12 @@ def wanting() -> type[User]:
 async def skipped_key(*entries: Mapping[str, Any]) -> Outcome:
     """A key set of one entry that is skipped, then the key the token was signed with."""
     transport = ScriptedTransport(json_reply({"keys": [*entries, *KEY_SET["keys"]]}))
-    verifier = JwtVerifier(base_url=ORIGIN, transport=transport, algorithms=("EdDSA", "RS256"))
+    verifier = JwtVerifier(
+        base_url=ORIGIN,
+        transport=transport,
+        algorithms=("EdDSA", "RS256"),
+        max_token_lifetime=OUTLASTS_A_RUN,
+    )
     current = required(verifier)
     answers = (await ask(current, BEARER), await ask(current, BEARER))
     return Outcome(answers, (transport.calls,))
@@ -208,7 +213,11 @@ async def cookie_wanting() -> Outcome:
 
 
 async def bearer_wanting() -> Outcome:
-    verifier = JwtVerifier(base_url=ORIGIN, transport=ScriptedTransport(json_reply(KEY_SET)))
+    verifier = JwtVerifier(
+        base_url=ORIGIN,
+        transport=ScriptedTransport(json_reply(KEY_SET)),
+        max_token_lifetime=OUTLASTS_A_RUN,
+    )
     return Outcome((await ask(required(verifier, wanting()), BEARER),))
 
 
