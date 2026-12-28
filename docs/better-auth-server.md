@@ -27,21 +27,42 @@ advice taken on faith: the conformance lane runs two live Better Auth servers, o
 and pins the behaviour in both directions — `tests/e2e/test_conformance.py::TestBearerPosture`.
 
 `RemoteVerifier` checks for the permissive posture at startup. Alongside the probe it sends one
-request carrying a manufactured random token and looks at nothing but whether a `set-cookie` header
-came back: the permissive posture emits one, the strict posture does not. By default that check is
-advisory — one warning per process naming the fix, and nothing else. It never reads that header's
-value and never replays a real credential.
+request carrying a manufactured random token and compares which cookies come back with the answer to
+the probe's bare request: the permissive posture clears a session cookie, the strict posture does
+not. A cookie that is set on every answer, by a load balancer for example, is in both and counts for
+nothing. By default that check is advisory — one warning per process naming the fix, and nothing
+else. It reads the cookies' names and never a value, and it never replays a real credential.
 
 **Make it a hard gate with `RemoteVerifier(refuse_unsigned_bearer=True)`.** The same request becomes
-a rung of the probe: a `set-cookie` is a `ConfigurationError` naming
+a rung of the probe: a new cookie is a `ConfigurationError` naming
 `bearer({ requireSignature: true })`, so `prepare()` refuses and a server wired through
 `FastAPI(lifespan=auth.lifespan)` never starts. It is remembered like every other contract failure —
 a deployment that skipped the lifespan and probes lazily refuses every request instead. Its own
 reachability failure is *not* a verdict, and neither is a `408`, `425`, `429` or `5xx` answer that
-sets no cookie: each is a temporary failure, the `AuthServiceUnavailable` the unreachable-at-boot
-path already handles, and is retried rather than remembered. A `set-cookie` is the verdict whatever
-status comes with it. The flag is
-opt-in because the posture is your server's to set, and off is the current behaviour exactly.
+sets no new cookie: each is a temporary failure, the `AuthServiceUnavailable` the unreachable-at-boot
+path already handles, and is retried rather than remembered. Any other status but `200`, such as a
+`401` from something in front of Better Auth, does not show the posture and is a
+`ConfigurationError` too. A new cookie is the verdict whatever status comes with it. The flag is
+opt-in because the posture is your server's to set.
+
+**Give it `secret=` as well.** An answer with no new cookie is what a strict server sends. It is also
+what is left of a permissive server's answer when its `set-cookie` does not arrive: behind a proxy
+that removes the header, or with the `customSession` plugin of Better Auth before 1.7.8, which does
+not pass it on. With `secret=` the probe sends a third request to tell the two apart: a cookie it
+signs itself, for a session that does not exist. Better Auth clears such a cookie in either posture.
+If it does not come back cleared, the posture cannot be proven and `prepare()` raises
+`ConfigurationError`. Check then that:
+
+- `secret=` is the secret your Better Auth server signs with. Of several `secrets=`, one is enough;
+- `cookie_name`, `secure_prefix` and `secure_cookies` spell the name of the server's session cookie;
+- Better Auth is 1.7.8 or later, if it runs the `customSession` plugin;
+- no proxy removes `set-cookie` from the answers of `get-session`.
+
+**Without `secret=` the check cannot prove that a server is strict.** The server passes, and one
+`WARNING` for each address says that nothing controlled the check.
+
+**The check sees only the path it takes.** A proxy that drops the `Authorization` header on the way
+from this API makes a permissive server look strict, with `secret=` or without.
 
 **Modes A and B have no such check, and cannot.** Neither talks to your Better Auth server — Mode A
 reads the session store, Mode B verifies offline against a cached key set — so neither is ever in a

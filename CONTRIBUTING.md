@@ -92,11 +92,12 @@ published on `127.0.0.1` only. If a default port is taken on your machine, set t
 `HARNESS_*_PORT` variable (for example `HARNESS_POSTGRES_PORT`) before both commands: Compose and
 the tests read the same variables. The tests can also be pointed at other servers with
 `HARNESS_URL`, `REDIS_HARNESS_URL`, `STRICT_HARNESS_URL`, `THROTTLED_HARNESS_URL`,
-`COOKIES_HARNESS_URL`, `CUSTOM_SESSION_HARNESS_URL`, `SERIAL_HARNESS_URL`, `UUID_HARNESS_URL`,
-`HARNESS_POSTGRES_URL`, `HARNESS_SERIAL_POSTGRES_URL`, `HARNESS_UUID_POSTGRES_URL` and
-`HARNESS_REDIS_URL` (defaults in `tests/e2e/conftest.py`). A Postgres volume created before the serial and uuid databases existed
-lacks them: take the harness down with `down -v` once. Locally, a test whose profile is not
-running is skipped with a reason; in CI it fails. `harness/README.md` describes each server.
+`COOKIES_HARNESS_URL`, `PRESERVE_HARNESS_URL`, `CUSTOM_SESSION_HARNESS_URL`, `SERIAL_HARNESS_URL`,
+`UUID_HARNESS_URL`, `HARNESS_POSTGRES_URL`, `HARNESS_SERIAL_POSTGRES_URL`,
+`HARNESS_UUID_POSTGRES_URL` and `HARNESS_REDIS_URL` (defaults in `tests/e2e/conftest.py`). A Postgres
+volume created before the serial and uuid databases existed lacks them: take the harness down with
+`down -v` once. Locally, a test whose profile is not running is skipped with a reason; in CI it
+fails. `harness/README.md` describes each server.
 
 ### Writing a live test
 

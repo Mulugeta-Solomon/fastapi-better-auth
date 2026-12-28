@@ -281,16 +281,24 @@ carry into production without noticing.
   one down inherits the blast radius of the session it names. **The fix is upstream and is one
   line: `bearer({ requireSignature: true })`.** This library cannot fix it. What it does do is
   notice: alongside its boot probe, `RemoteVerifier` sends one request carrying a manufactured
-  random token and reads nothing but whether a `set-cookie` header came back — the permissive
-  posture emits one, the strict posture does not — and logs a single warning naming the fix. By
-  default that is all it does: it never refuses, never reads that header's value, and never replays
-  a real credential; a verifier that refused to start over a server-side option *by default* would
-  be this library overruling an operator, and a runtime probe that replayed a live token to test the
+  random token and reads nothing but the names of the cookies that come back — the permissive
+  posture sets one that the bare request did not, the strict posture does not — and logs a single
+  warning naming the fix. By default that is all it does: it never refuses, never reads a cookie's
+  value, and never replays a real credential; a verifier that refused to start over a server-side
+  option *by default* would be this library overruling an operator, and a runtime probe that replayed a live token to test the
   posture would be this library forging a request on a user's behalf. A deployment that wants the
   refusal can ask for it: `RemoteVerifier(refuse_unsigned_bearer=True)` turns that same check into a
   rung of the boot probe, so `prepare()` raises `ConfigurationError` naming
-  `bearer({ requireSignature: true })` and the application does not start — still reading only
-  whether a `set-cookie` came back, never its value, and never replaying a real credential.
+  `bearer({ requireSignature: true })` and the application does not start — still reading only the
+  cookies' names, never a value, and never replaying a real credential. **Configure `secret=` beside
+  it.** The probe then also sends a cookie it signs itself, for a session that does not exist, and
+  refuses a server that does not visibly clear it, because there it could not have seen a permissive
+  posture either. Without `secret=` the flag cannot prove that a server is strict: a proxy that removes
+  `set-cookie`, or the `customSession` plugin of Better Auth before 1.7.8, hides what it looks for.
+  The server then passes and a `WARNING` says so. With or without `secret=`, a proxy that drops the
+  `Authorization` header between this API and the server hides the posture.
+  [Configuring the Better Auth server](docs/better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential)
+  says what each refusal means.
 - **Mode C's verification traffic shares one upstream rate-limit bucket.** Better Auth keys its
   limiter on `` `${ip}|${path}` ``, reads only `x-forwarded-for` by default, and falls back to the
   shared sentinel `no-trusted-ip` when it can derive no address — which is exactly what a

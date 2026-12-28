@@ -184,7 +184,9 @@ class TransportResponse:
     It is **wrong** for `Set-Cookie`, whose values legitimately contain commas: never read
     `Set-Cookie` or any comma-bearing header off this mapping - a join is ambiguous for them,
     and a server could smuggle a second value past a caller's single-value check. This library
-    reads responses and never sets cookies, so the headers it consults are safe.
+    reads responses and never sets cookies. Of a `Set-Cookie` its startup probe reads the cookies'
+    names and no value: a comma inside a value can add a name there and never hide one. A `Transport`
+    that hands over only one of several `Set-Cookie` lines does hide names from it.
 
     Instances compare by value. Formally hashable, but `hash()` raises `TypeError` at call
     time because `headers` is a mapping - the same house rule `Session` follows. Key on

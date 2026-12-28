@@ -46,8 +46,12 @@ means `base_path` is wrong. A body that is not JSON `null` usually means somethi
 instead of Better Auth: a proxy, or another server on that address. The default client reaches a
 loopback `base_url` directly, so there a proxy can answer only through a client you passed in: see
 [Proxies and the environment](http-clients.md#proxies-and-the-environment). Under
-`refuse_unsigned_bearer=True`, the server's `bearer` plugin is at
-`requireSignature: false`. An unreachable server, or a `408`, `425`, `429` or `5xx` answer, also
+`refuse_unsigned_bearer=True`, three more messages: "accepted a manufactured bearer token" means the
+server's `bearer` plugin is at `requireSignature: false`; "did not clear a cookie signed with
+secret=" means the probe could not prove the opposite; "does not show whether an unsigned bearer token
+is accepted" means something else answered a request that carried a credential.
+[`requireSignature`](better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential)
+lists what to check. An unreachable server, or a `408`, `425`, `429` or `5xx` answer, also
 stops startup but is not remembered: start again once the server answers. See
 [Mode C](mode-c-remote.md#quickstart).
 

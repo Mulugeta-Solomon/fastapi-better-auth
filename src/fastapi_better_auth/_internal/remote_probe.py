@@ -35,6 +35,14 @@ neither posture is one too, and its own reachability failure surfaces as `AuthSe
 the way rung 1's does, so a transient outage is retried rather than remembered as a verdict. Neither
 setting replays a real credential or acts as a kill switch at request time.
 
+**No new cookie is evidence only where one would have been seen.** A proxy can remove `set-cookie`,
+and the `customSession` plugin of Better Auth before 1.7.8 does not pass on what goes with a `null`.
+So on, and with a secret, a third request carries a cookie this library signs for a made-up token.
+Better Auth clears that in either posture, and if the cleared name does not arrive the server is
+refused: its posture cannot be proven. Without a secret there is no such control, and the pass is
+logged as one that nothing controlled. The control does not cover the way of an `Authorization`
+header: a proxy that drops it on the way hides the posture from this probe.
+
 The probe raises `ConfigurationError` for a contract failure (permanent: a redirect, a `4xx` other
 than the three below, a non-JSON or non-null body, a dead jar) and `AuthServiceUnavailable` for a
 reachability failure (transient); the caller decides whether a reachability failure stops startup or
@@ -118,9 +126,9 @@ async def run_probe(
     """Prove the deployment honours the 200-null contract, then check `requireSignature`.
 
     Args:
-        transport: The HTTP boundary both requests go out through.
+        transport: The HTTP boundary every request goes out through.
         uri: The pinned get-session URI.
-        max_bytes: The largest body either request will read.
+        max_bytes: The largest body any of them will read.
         refuse_unsigned_bearer: Whether the bearer rung refuses a permissive upstream posture
             (`True`) or logs one advisory warning per process and serves (`False`, the default -
             the pre-gate behaviour, so an older caller of this internal entry point is unchanged).

@@ -28,6 +28,23 @@ notes". The full release notes for each version are on the
   number would stand. From `RemoteVerifier`'s startup probe it is a `ConfigurationError`, which is
   remembered until the application restarts. `HttpxTransport` and `Httpx2Transport` always give an
   `int`.
+- **`RemoteVerifier(refuse_unsigned_bearer=True)` refuses more servers at startup.** With `secret=`
+  or `secrets=`, the probe now has to see your server clear a cookie signed with it. An application
+  that started before stops with a `ConfigurationError` if the secret is not the server's, if
+  `cookie_name`, `secure_prefix` or `secure_cookies` do not spell the server's cookie, if the server
+  runs the `customSession` plugin on Better Auth before 1.7.8, or if a proxy removes `set-cookie`.
+  With or without a secret, an answer to the made-up bearer token that is not `200` and not a
+  temporary status, such as a `401` or `403` from a proxy, is refused as well.
+  [`requireSignature`](docs/better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential)
+  says what to check. Without the flag nothing new is refused.
+
+### Security
+
+- **`refuse_unsigned_bearer=True` passes only what it can judge.** With `secret=`, a third request
+  proves that the check would have seen a server that accepts an unsigned bearer token; if it would
+  not have, the server is refused. Without `secret=` that cannot be proven: the server still passes,
+  and one `WARNING` for each address says that nothing controlled the check. If you use the flag, set
+  `secret=` too.
 
 ### Added
 
@@ -78,6 +95,11 @@ notes". The full release notes for each version are on the
 - **`Session.impersonated_by` was `None` when the stored `impersonatedBy` was a number.**
   `RedisSessionStore` and `RemoteVerifier` now read an integer as its decimal text, as the SQL
   stores do for an integer column. `Session.raw` still holds the number.
+
+- **A cookie that a proxy sets on every answer is no longer taken for an accepted bearer token.**
+  Behind such a proxy, `RemoteVerifier` logged the `requireSignature` warning about a server that had
+  it set, and `refuse_unsigned_bearer=True` refused that server. The probe now compares the names of
+  the cookies with those of its bare request.
 
 ### Documentation
 

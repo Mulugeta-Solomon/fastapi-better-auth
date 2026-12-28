@@ -224,8 +224,11 @@ class RemoteVerifier:
             Off, that rung logs one advisory warning per process and serves. On, it is a contract
             failure: `prepare()` raises `ConfigurationError` naming
             `bearer({ requireSignature: true })`, and a lazily-probed verifier raises on every
-            request. Either way it reads only whether a `set-cookie` came back, never its value,
-            and never replays a real credential.
+            request. With a `secret` or `secrets` as well, the probe signs a cookie of a session that
+            does not exist and refuses a server that does not visibly clear it, because there it
+            could not have seen a permissive posture; without one, a server that passes is logged as
+            not controlled. It reads the names of the cookies that come back, never a value, and
+            never replays a real credential.
         clock: A monotonic clock, injected so the cache TTL, the backoff latch, the probe-retry
             window and the minute between two log lines about one cause are testable without
             sleeping. It never decides a refusal; `now` does.
@@ -373,7 +376,8 @@ class RemoteVerifier:
         Two failure classes are handled differently. A **contract** failure - a redirect, a `4xx`
         other than `408`/`425`/`429`, a non-JSON or non-null body, a session document from a bare
         request, an answer whose status is no `int`, which only a `Transport` of your own can give,
-        and under `refuse_unsigned_bearer=True` an upstream that accepts an unsigned bearer token -
+        and under `refuse_unsigned_bearer=True` an upstream that accepts an unsigned bearer token, or
+        that does not show whether it does -
         is a permanent fact about the deployment: it is remembered, and every later `prepare()`
         and `verify()` re-raises it. A **reachability** failure at startup - a
         timeout, a refused connection, or a transient status (`408`, `425`, `429`, any `5xx`) - is
@@ -418,7 +422,8 @@ class RemoteVerifier:
         detector: a session document from a bare request means the transport is replaying a
         retained cookie. A second request checks whether the bearer plugin is in the permissive
         `requireSignature: false` posture: with `refuse_unsigned_bearer=False` it logs one warning
-        and never refuses, with `True` it refuses.
+        and never refuses, with `True` it refuses, and then a third request with a cookie signed by
+        the configured secret, if there is one, proves that the second could have shown it.
 
         This is the raw one-shot probe. `prepare()` is the memoized, fail-closed version an
         operator wires into startup.
@@ -428,7 +433,7 @@ class RemoteVerifier:
                 `408`/`425`/`429`, a non-JSON or non-null body, a session document from a bare
                 request, an answer whose status is no `int`, which only a `Transport` of your own
                 can give, or (under `refuse_unsigned_bearer`) an upstream that accepts an unsigned
-                bearer token. The reason names the URI.
+                bearer token or does not show whether it does. The reason names the URI.
             AuthServiceUnavailable: A reachability failure - the server could not be reached, or
                 answered a transient status (`408`, `425`, `429`, any `5xx`).
         """
