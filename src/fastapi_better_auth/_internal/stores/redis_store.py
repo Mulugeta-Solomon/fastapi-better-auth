@@ -91,6 +91,13 @@ def _validated_prefix(key_prefix: object) -> str:
             " the raw token to form the Redis key, so it is the prefix your Better Auth"
             " `secondaryStorage` writes with, or empty if it adds none."
         )
+    # A blank prefix is one, so `as_text` is asked only about text it would not refuse as blank.
+    if key_prefix.strip() and as_text(key_prefix) is None:
+        raise ConfigurationError(
+            "key_prefix holds text that UTF-8 cannot write (an unpaired surrogate), so no Redis key"
+            " starts with it. It is the prefix your Better Auth `secondaryStorage` writes with;"
+            " check where the value was read or decoded."
+        )
     return key_prefix
 
 
@@ -282,13 +289,14 @@ class RedisSessionStore:
 
     Raises:
         ConfigurationError: If neither `url` nor `client` is given, if both are, if `key_prefix`
-            is not a string, if `max_bytes` is not a positive integer, if either deadline - as an
-            argument or in the URL's query string - is not a positive finite number of seconds,
-            if a deadline argument is changed alongside `client`, if redis-py rejects `url`, or
-            if `url` was given and the `redis` package is not installed. Every argument is checked
-            before a client is built; a deadline in the URL can only be read from the client
-            redis-py built, which is then dropped unused - its pool is lazy, so a refused
-            construction leaves no connection behind.
+            is not a string or holds text that UTF-8 cannot write, if `max_bytes` is not a
+            positive integer, if either deadline - as an argument or in the URL's query string -
+            is not a positive finite number of seconds, if a deadline argument is changed
+            alongside `client`, if redis-py rejects `url`, or if `url` was given and the `redis`
+            package is not installed. Every argument is checked before a client is built; a
+            deadline in the URL can only be read from the client redis-py built, which is then
+            dropped unused - its pool is lazy, so a refused construction leaves no connection
+            behind.
     """
 
     def __init__(

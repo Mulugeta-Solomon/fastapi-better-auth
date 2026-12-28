@@ -512,6 +512,29 @@ class TestConstruction:
         with pytest.raises(ConfigurationError, match="key_prefix"):
             RedisSessionStore(client=RecordingRedis(), key_prefix=7)  # type: ignore[arg-type]
 
+    @pytest.mark.parametrize(
+        "prefix", [chr(0xD800), f"ba:{chr(0xDC80)}"], ids=["alone", "after text"]
+    )
+    def test_a_prefix_that_utf_8_cannot_write_is_refused_and_not_quoted(self, prefix: str) -> None:
+        """No key can start with it, so every lookup would fail. The error of the encoding holds
+        the value, so it is on neither link."""
+        with pytest.raises(ConfigurationError, match="key_prefix") as caught:
+            RedisSessionStore(client=RecordingRedis(), key_prefix=prefix)
+
+        assert prefix not in str(caught.value)
+        assert ascii(prefix)[1:-1] not in str(caught.value)
+        assert (caught.value.__cause__, caught.value.__context__) == (None, None)
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("prefix", ["", " ", "clé:", "\x00"], ids=["none", "blank", "é", "NUL"])
+    async def test_any_other_prefix_is_put_in_front_as_it_is(self, prefix: str) -> None:
+        store = RedisSessionStore(
+            client=(client := RecordingRedis({f"{prefix}{TOKEN}": stored()})), key_prefix=prefix
+        )
+
+        assert await store.fetch_session_by_token(TOKEN) is not None
+        assert client.calls[0] == ("get", (f"{prefix}{TOKEN}",))
+
     def test_both_a_url_and_a_client_is_refused(self) -> None:
         """Two sources of truth for which Redis is authoritative is one too many."""
         with pytest.raises(ConfigurationError):
