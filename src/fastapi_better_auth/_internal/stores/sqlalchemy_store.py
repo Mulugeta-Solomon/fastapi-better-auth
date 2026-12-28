@@ -229,8 +229,11 @@ class CoreStore(ABC):
 
     def _unavailable(self, error: BaseException, marker: str) -> AuthServiceUnavailable:
         """The refusal a lookup's database error becomes, the operator told once per kind (R47)."""
-        report_once(self._outage, error, marker)
-        return self._sql.lookup_unavailable(marker)
+        try:
+            report_once(self._outage, error, marker)
+            return self._sql.lookup_unavailable(marker)
+        finally:
+            del error  # as `report_once`
 
     @abstractmethod
     async def _columns(self) -> Discovered:

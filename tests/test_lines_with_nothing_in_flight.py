@@ -9,7 +9,7 @@ only has to be written once.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
@@ -21,6 +21,7 @@ from fastapi_better_auth import (
 from tests.cookies import (
     CAPTURED_TOKEN,
     COOKIE,
+    USER_ID,
     FakeStore,
     http,
     run,
@@ -28,7 +29,8 @@ from tests.cookies import (
     stored_session,
     verifier,
 )
-from tests.log_hygiene import LIBRARY_LOGGER, capturing, errors_in_flight
+from tests.emit_frames import kept_exceptions, library_frames, shown
+from tests.log_hygiene import LIBRARY_LOGGER, capturing, errors_in_flight, interrupted_log
 from tests.stores import TOKEN, RecordingRedis
 
 
@@ -62,6 +64,42 @@ async def test_the_verifier_s_line_about_a_store_that_raised(
     assert heads(records) == ["session store lookup"]
     assert seen == [None]
     assert (caught.value.__cause__, caught.value.__context__) == (None, None)
+
+
+class Down(RecordingRedis):
+    """A Redis that cannot be reached, with a client whose error quotes the key."""
+
+    async def get(self, name: str) -> bytes | None:
+        raise ConnectionError(f"no answer for {name}")
+
+
+def quoting(user: bool) -> FakeStore:
+    error = ValueError(f"nothing for {USER_ID if user else CAPTURED_TOKEN}")
+    if not user:
+        return FakeStore(session_error=error)
+    sessions = {CAPTURED_TOKEN: stored_session(CAPTURED_TOKEN, user=None)}
+    return FakeStore(sessions=sessions, user_error=error)
+
+
+INTERRUPTED: dict[str, Callable[[], Any]] = {
+    "the session's lookup in an own store": lambda: quoting(user=False),
+    "the user's lookup in an own store": lambda: quoting(user=True),
+    "the Redis store": lambda: RedisSessionStore(client=Down()),
+}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("store", INTERRUPTED.values(), ids=list(INTERRUPTED))
+async def test_an_interrupted_line_leaves_the_store_s_error_in_no_frame(
+    store: Callable[[], Any],
+) -> None:
+    """The SQL stores' own line is held to the same in `test_store_lookup_warning.py`."""
+    with interrupted_log(), pytest.raises(KeyboardInterrupt) as caught:
+        await run(verifier(store=store()), http(cookie=f"{COOKIE}={sign(CAPTURED_TOKEN)}"))
+
+    assert "outage.py:report_once" in library_frames(caught.value)
+    assert kept_exceptions(caught.value) == []
+    assert shown(caught.value, (CAPTURED_TOKEN,), ()).in_library == ()
 
 
 @pytest.mark.anyio

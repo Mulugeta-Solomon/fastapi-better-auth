@@ -29,7 +29,14 @@ from fastapi_better_auth._internal.stores.outage import (
     OutageLatch,
     report_once,
 )
-from tests.log_hygiene import LIBRARY_LOGGER, broken_log_filter, capturing, errors_in_flight
+from tests.emit_frames import kept_exceptions, library_frames, shown
+from tests.log_hygiene import (
+    LIBRARY_LOGGER,
+    broken_log_filter,
+    capturing,
+    errors_in_flight,
+    interrupted_log,
+)
 from tests.stores import (
     FLAVOURS,
     TOKEN,
@@ -239,6 +246,24 @@ async def test_the_line_is_written_with_no_error_in_flight(
     assert len(outage_lines(warnings)) == 1
     assert seen == [None]
     assert (caught.value.__cause__, caught.value.__context__) == (None, None)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("lookup", ["fetch_session_by_token", "fetch_user_by_id"])
+async def test_an_interrupted_line_leaves_the_driver_s_error_in_no_frame(
+    build: StoreFixture, monkeypatch: pytest.MonkeyPatch, lookup: str
+) -> None:
+    """`Ctrl-C` while the line is written leaves through every frame between it and the caller, and
+    the driver's error quotes what was looked up."""
+    store, fault = await broken(build, monkeypatch)
+    fault.error = DeniedError
+
+    with interrupted_log(), pytest.raises(KeyboardInterrupt) as caught:
+        await getattr(store, lookup)(TOKEN)
+
+    assert "outage.py:report_once" in library_frames(caught.value)
+    assert kept_exceptions(caught.value) == []
+    assert shown(caught.value, (TOKEN,), ()).in_library == ()
 
 
 @pytest.mark.anyio

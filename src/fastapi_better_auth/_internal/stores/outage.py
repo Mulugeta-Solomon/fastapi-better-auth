@@ -78,6 +78,10 @@ def report_once(latch: OutageLatch, error: BaseException, marker: str) -> None:
             lookup_kinds_suppressed(MAX_REPORTED_KINDS)
     except Exception as unsaid:  # noqa: BLE001 - best effort by ruling (R47a); the refusal must not change
         frameless(unsaid)
+    finally:
+        # An interrupt while the line is written leaves through this frame, and the driver's error
+        # quotes what was looked up.
+        del error
 
 
 def failure_kind(error: BaseException) -> FailureKind:
