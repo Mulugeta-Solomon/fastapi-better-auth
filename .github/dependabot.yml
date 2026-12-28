@@ -39,13 +39,14 @@ updates:
   # Postgres major, no new Redis major or minor (Redis minors add features). Patches and new
   # digests still come. A line is a Postgres major and a Redis major.minor;
   # tests/test_backend_lines.py fails if a bump moves a held line or the default line off it.
-  # /harness skips backends/, whose lines have blocks of their own.
+  # /harness skips backends/ and mysql/, which have blocks of their own.
   - package-ecosystem: docker-compose
     directory: /harness
     schedule:
       interval: weekly
     exclude-paths:
       - "backends/**"
+      - "mysql/**"
     ignore:
       - dependency-name: "postgres"
         update-types: ["version-update:semver-major"]
@@ -66,3 +67,12 @@ updates:
     directory: /harness/backends/newest
     schedule:
       interval: weekly
+  # The MySQL harness, held to its LTS line: patches and digests only. MySQL's LTS lines are
+  # minors (8.4, 9.7), so a new minor is a new line too.
+  - package-ecosystem: docker-compose
+    directory: /harness/mysql
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: "mysql"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

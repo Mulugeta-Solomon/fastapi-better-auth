@@ -3,7 +3,8 @@
 The default line (`/harness`) and each held line take patches and new digests, never a new
 Postgres major or Redis major or minor; `newest` takes everything. One block per directory,
 so each directory holds one version of each image, and `/harness` skips `backends/`, whose
-lines have blocks of their own. Every rule is also driven against a planted config.
+lines have blocks of their own. The MySQL harness (`/harness/mysql`) is no backend line, and its
+block holds it to its MySQL minor. Every rule is also driven against a planted config.
 """
 
 from __future__ import annotations
@@ -20,6 +21,11 @@ from tests.test_backend_lines import FEWEST_LINES, ROOT, Edit, Script, compose_f
 DEPENDABOT = ROOT / ".github" / "dependabot.yml"
 POSTGRES_HELD = ["version-update:semver-major"]
 REDIS_HELD = ["version-update:semver-major", "version-update:semver-minor"]
+LINE_HELD = {"postgres": POSTGRES_HELD, "redis": REDIS_HELD}
+HELD = {"/harness/mysql": {"mysql": REDIS_HELD}}
+"""What a directory that is no Postgres and Redis line ignores instead of `LINE_HELD`. MySQL's LTS
+lines are minors (8.4), so its minor is held as well."""
+EXCLUDED = '    exclude-paths:\n      - "backends/**"\n      - "mysql/**"\n'
 
 
 @pytest.fixture(scope="module")
@@ -68,11 +74,11 @@ def dependabot_problems(text: str, root: pathlib.Path, newest: str) -> list[str]
             if "ignore:" in block:
                 problems.append(f"{directory} ignores updates, so the newest line cannot move")
             continue
-        if rules != {"postgres": POSTGRES_HELD, "redis": REDIS_HELD}:
+        if rules != HELD.get(directory, LINE_HELD):
             problems.append(f"{directory} does not hold its line: {rules}")
     harness = blocks.get("/harness", "")
-    if '    exclude-paths:\n      - "backends/**"\n' not in harness:
-        problems.append("/harness does not exclude backends/**, whose lines have their own rules")
+    if EXCLUDED not in harness:
+        problems.append("/harness does not exclude backends/** and mysql/**, which have own rules")
     return problems
 
 
@@ -112,8 +118,25 @@ DEPENDABOT_EDITS: list[tuple[Edit, str]] = [
         "no docker-compose block watches /harness/backends/newest",
     ),
     (
-        lambda text: text.replace('    exclude-paths:\n      - "backends/**"\n', ""),
+        lambda text: text.replace('      - "backends/**"\n', ""),
         "/harness does not exclude backends/**",
+    ),
+    (
+        lambda text: text.replace('      - "mysql/**"\n', ""),
+        "/harness does not exclude backends/**",
+    ),
+    (
+        lambda text: text.replace("directory: /harness/mysql", "directory: /harness/mariadb"),
+        "no docker-compose block watches /harness/mysql",
+    ),
+    (
+        lambda text: text.replace(
+            '      - dependency-name: "mysql"\n'
+            '        update-types: ["version-update:semver-major", "version-update:semver-minor"]',
+            '      - dependency-name: "mysql"\n'
+            '        update-types: ["version-update:semver-major"]',
+        ),
+        "/harness/mysql does not hold its line",
     ),
 ]
 
@@ -121,7 +144,15 @@ DEPENDABOT_EDITS: list[tuple[Edit, str]] = [
 @pytest.mark.parametrize(
     ("edit", "expected"),
     DEPENDABOT_EDITS,
-    ids=["held-redis-may-move", "newest-held", "newest-unwatched", "base-scans-backends"],
+    ids=[
+        "held-redis-may-move",
+        "newest-held",
+        "newest-unwatched",
+        "base-scans-backends",
+        "base-scans-mysql",
+        "mysql-unwatched",
+        "mysql-minor-may-move",
+    ],
 )
 def test_a_planted_dependabot_config_that_loses_a_line_is_named(
     script: Script, edit: Edit, expected: str

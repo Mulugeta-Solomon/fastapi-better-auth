@@ -1,7 +1,7 @@
 import { betterAuth } from "better-auth";
 import { admin, bearer, jwt } from "better-auth/plugins";
 import Redis from "ioredis";
-import pg from "pg";
+import { pool } from "./database.mjs";
 
 // REDIS_URL switches the harness into the secondary-storage topology, where sessions
 // live in Redis (keyed by raw token) and may never reach the Postgres session table.
@@ -81,10 +81,6 @@ const advanced = {
   }),
   ...(generateId !== undefined && { database: { generateId } }),
 };
-
-// Exported so the seed can promote a user to `admin`: role assignment is a database
-// operation upstream, and every admin endpoint is gated on it.
-export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
 export const auth = betterAuth({
   baseURL: process.env.BETTER_AUTH_URL ?? "http://localhost:3100",
