@@ -607,8 +607,8 @@ class RemoteVerifier:
         outbound gate, because the probe is itself outbound).
 
         A confirmed probe returns at once. A remembered contract failure re-raises permanently. An
-        unconfirmed verifier probes under the lock, throttled to one attempt per
-        `PROBE_RETRY_INTERVAL`; between attempts every request is `AuthServiceUnavailable` - never
+        unconfirmed verifier probes under the lock, and not within `PROBE_RETRY_INTERVAL` of the end
+        of an attempt that failed; between attempts every request is `AuthServiceUnavailable` - never
         fail-open. The lock collapses a first-request burst into one probe. A transient status
         (`408`, `425`, `429`, any `5xx`) takes the same window as a timeout: the probe raises it
         as `AuthServiceUnavailable`, so it is never remembered and the stamp spaces the retry.
@@ -642,12 +642,16 @@ class RemoteVerifier:
 
     async def _attempt_probe(self, to_a_request: bool) -> None:
         """One probe attempt under the lock. Contract failures are remembered permanently; a
-        reachability failure (a transient status included) keeps its stamp, which is what spaces
-        the next attempt; a cancelled attempt rolls back its stamp so it does not spend the retry
-        window (D-196)."""
+        reachability failure (a transient status included) is stamped again as it ends, which is
+        what spaces the next attempt; a cancelled attempt rolls back its stamp so it does not spend
+        the retry window (D-196).
+
+        As it ends, because several slow answers can outlast the window: counted from the start, it
+        would be over already, and each request that waited for this attempt would make another."""
         previous = self._probe_attempted_at
         self._probe_attempted_at = self._clock()
         cancelled = anyio.get_cancelled_exc_class()
+        unavailable: AuthServiceUnavailable | None = None
         try:
             await run_probe(
                 self._transport,
@@ -662,9 +666,18 @@ class RemoteVerifier:
         except ConfigurationError as contract:
             self._contract_failure = str(contract)
             raise
+        except AuthServiceUnavailable as refusal:
+            unavailable = refusal
         except cancelled:
             self._probe_attempted_at = previous
             raise
+        if unavailable is not None:
+            try:
+                # Outside the handler, so a clock that raises carries no chain.
+                self._probe_attempted_at = self._clock()
+                raise unavailable
+            finally:
+                unavailable = None
         self._probed_ok = True
         self._outage.completed()
 

@@ -83,14 +83,15 @@ class ClockBroke(RuntimeError):
 
 
 class BreakingClock:
-    """Monotonic seconds that never move, except at one read: called from `site`, it raises.
+    """Monotonic seconds that never move, except at one read: the `nth` from `site` raises.
 
     `site` is a library function as `file:function`. Which frame called is read off the stack at
     the call, so the clock raises at that read and nowhere else; `broke` records each time it did.
     """
 
-    def __init__(self, site: str) -> None:
+    def __init__(self, site: str, nth: int = 1) -> None:
         self.site = site
+        self.left = nth
         self.now = 1000.0
         self.broke: list[str] = []
 
@@ -100,6 +101,8 @@ class BreakingClock:
         called_from = "" if caller is None or not is_library(caller) else function_of(caller)
         here = caller = None
         if called_from == self.site:
+            self.left -= 1
+        if called_from == self.site and self.left <= 0:
             self.broke.append(called_from)
             raise ClockBroke("the injected monotonic clock broke")
         return self.now
@@ -157,6 +160,12 @@ READS = (
         "_clock",
         row="remote_verifier.py:_attempt_probe",
     ),
+    Read(
+        "_internal/remote_verifier.py",
+        "_attempt_probe",
+        "_clock",
+        row="remote_verifier.py:_attempt_probe, as it fails",
+    ),
     Read("_internal/stores/outage.py", "admit", "_clock", no_row=THE_LINE),
     Read("_internal/jwks.py", "_now", "_clock", no_row=KEY_SET_CLOCK),
     Read("_internal/jwks.py", "_is_fresh", "_now", no_row=KEY_SET_CLOCK),
@@ -174,12 +183,15 @@ class Scenario:
     """The requests that reach one read: every one is refused, and the last reads the clock there.
 
     `probed=False` leaves the readiness probe unconfirmed, the only way the probe's own reads are
-    reached on a request; `answers` is what upstream says, the probe's bare GET included.
+    reached on a request; `answers` is what upstream says, the probe's bare GET included. `nth` is
+    which read of that function raises, and a function with two has the second row's words after a
+    comma.
     """
 
     answers: tuple[Reply, ...]
     requests: int
     probed: bool = True
+    nth: int = 1
 
 
 COOKIE_SET = remote_fixtures.SET_COOKIE_HEADER
@@ -206,6 +218,10 @@ SCENARIOS = {
     # The first request runs the lazy probe, which stamps its attempt before it sends anything,
     # so upstream never answers and what it would have said cannot matter.
     "remote_verifier.py:_attempt_probe": Scenario((NULL,), requests=1, probed=False),
+    # The lazy probe met a 503, and the attempt is stamped again as it ends.
+    "remote_verifier.py:_attempt_probe, as it fails": Scenario(
+        (UNAVAILABLE,), requests=1, probed=False, nth=2
+    ),
 }
 
 
@@ -405,12 +421,13 @@ def held_in_frames(exc: BaseException, ignore: list[object]) -> list[str]:
 ROWED = [read.row for read in READS if read.row]
 
 
-@pytest.mark.parametrize("site", ROWED)
+@pytest.mark.parametrize("row", ROWED)
 def test_a_clock_that_raises_at_this_read_is_contained_and_leaves_nothing(
-    site: str, client_backend: str, records: list[logging.LogRecord]
+    row: str, client_backend: str, records: list[logging.LogRecord]
 ) -> None:
-    scenario = SCENARIOS[site]
-    clock = BreakingClock(site)
+    scenario = SCENARIOS[row]
+    site = row.partition(",")[0]
+    clock = BreakingClock(site, scenario.nth)
     upstream = remote_fixtures.RecordingTransport(*scenario.answers)
     app = session_app(BetterAuth(verifiers=[built(upstream, clock, scenario.probed)]))
     observed: list[HTTPException] = []
