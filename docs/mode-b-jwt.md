@@ -125,6 +125,11 @@ set is asked before any signature is checked. See
   integer too large for a float.
 - A token whose lifetime (`exp - iat`) is above `max_token_lifetime`, however well it is signed.
 
+**Any token from that key set that passes these checks is a session here.** The verifier checks the
+issuer, the audience, the subject and the lifetime, not what a token was made for. If your auth
+server signs other tokens with the same keys, with `auth.api.signJWT` or the OAuth provider plugin,
+give them another `aud` than the one this verifier expects.
+
 What Mode B cannot do is see a ban or a sign-out: a JWT is verified offline and stays valid until
 it expires. Keep token lifetimes short, and use [Mode A](mode-a-cookie.md) or
 [Mode C](mode-c-remote.md) where revocation must be prompt.

@@ -53,6 +53,11 @@ notes". The full release notes for each version are on the
   setting: snake-case column names, and on SQLite dates in whole milliseconds. Two columns for
   `impersonatedBy` or `emailVerified` in one table are a `WARNING`. See
   [Which schemas the SQL stores read](docs/stores.md#which-schemas-the-sql-stores-read).
+- **`BetterAuth.outages()` tells your application when a verifier keeps refusing because a service it
+  needs cannot answer.** It lists each verifier that has refused with `AuthServiceUnavailable` at
+  least three times one after another, over at least 30 seconds, until it verifies a session. Each
+  entry is an `Outage` with `credential_source`, `since`, `last` and `refusals`.
+  [Outages](docs/outages.md) has a recipe for one alert and one all-clear, and says what is not seen.
 - **`RemoteVerifier` logs a `WARNING` when it cannot use the auth server.** An auth server that
   could not be reached, timed out, or answered an error or something that is no session refused every
   request and left nothing in the log. So did a full outbound queue. The line names the address and
@@ -99,6 +104,15 @@ notes". The full release notes for each version are on the
 - **`Session.impersonated_by` was `None` when the stored `impersonatedBy` was a number.**
   `RedisSessionStore` and `RemoteVerifier` now read an integer as its decimal text, as the SQL
   stores do for an integer column. `Session.raw` still holds the number.
+
+### Documentation
+
+- [Shared secret](docs/shared-secret.md) now says when the old secret has to leave `secrets=[...]` in a
+  rotation, and what a rotation does in Mode C and to CSRF tokens. [Mode B](docs/mode-b-jwt.md) now says
+  that other tokens signed with the same keys need another `aud`.
+- [Stores](docs/stores.md) said that Better Auth puts no prefix in front of its Redis keys. Its own
+  package, `@better-auth/redis-storage`, uses `better-auth:` unless told otherwise, and
+  `RedisSessionStore(key_prefix="better-auth:")` reads those keys.
 
 ## [0.10.0] - 2026-12-24
 

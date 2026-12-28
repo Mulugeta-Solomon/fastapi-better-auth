@@ -32,6 +32,7 @@ needs a database, a network or your own application.
 - [Authorization](authorization.md): `require`, `require_membership`, `AuthorizationRefused`.
 - [Errors](errors.md): each exception and the HTTP answer it gets.
 - [Logging](logging.md): what is logged, at which level, and how often.
+- [Outages](outages.md): `auth.outages()`, with one alert and one all-clear.
 - [Testing](testing.md): overriding the session, and moving the verifier's clock.
 - [OpenAPI and `/docs`](openapi.md)
 - [HTTP clients](http-clients.md): `HttpxTransport`, `Httpx2Transport`, proxies.

@@ -68,8 +68,9 @@ def problems(calls: list[LogCall], listed: Mapping[LogSite, str]) -> list[str]:
     unlisted = [
         f"{call.place} logs outside `with {GUARD}:`. A log filter or handler that raises would"
         f" change the answer there. Put the call, and nothing else, inside `with {GUARD}:`"
-        f" (`_internal/{GUARD}.py`), or list it in `UNGUARDED` in tests/test_log_calls.py with"
-        " the reason nothing it raises can reach an answer"
+        f" (`_internal/{GUARD}.py`; import it at the top of the module, and bind its name to"
+        " nothing else), or list it in `UNGUARDED` in tests/test_log_calls.py with the reason"
+        " nothing it raises can reach an answer"
         for call in calls
         if not call.guarded and call.site not in listed
     ]
@@ -189,6 +190,33 @@ def test_the_reader_says_which_call_is_guarded(source: str, guarded: list[bool])
     assert read(source) == guarded
 
 
+@pytest.mark.parametrize(
+    "bound_again",
+    [
+        "def f(best_effort):\n    ...\n",
+        "async def f(*, best_effort=None):\n    ...\n",
+        "def f():\n    best_effort = nullcontext()\n",
+        "def f():\n    for best_effort in guards:\n        ...\n",
+        "def f():\n    with nullcontext() as best_effort:\n        ...\n",
+        "def f():\n    from contextlib import nullcontext as best_effort\n",
+        "def best_effort():\n    ...\n",
+        "class best_effort:\n    ...\n",
+        "try:\n    ...\nexcept E as best_effort:\n    ...\n",
+        "match a:\n    case best_effort:\n        ...\n",
+        "match a:\n    case [*best_effort]:\n        ...\n",
+        "match a:\n    case {**best_effort}:\n        ...\n",
+        "import best_effort\n",
+        "del best_effort\n",
+    ],
+)
+def test_a_guard_s_name_that_something_else_binds_guards_nothing(bound_again: str) -> None:
+    """Nothing here says which of the two a `with` means, so the module's calls count as bare."""
+    line = "with best_effort:\n    logger.warning('x')\n"
+
+    assert read(IMPORTED + line) == [True]
+    assert read(IMPORTED + bound_again + line) == [False]
+
+
 def test_a_call_that_is_neither_is_named_with_what_to_do() -> None:
     source = "def later():\n    logger.warning('a new line')\n"
 
@@ -219,6 +247,14 @@ def test_a_reason_for_a_call_that_is_guarded_or_gone_is_stale() -> None:
 )
 def test_a_guard_around_anything_else_is_found(body: str) -> None:
     tree = ast.parse(f"{IMPORTED}with best_effort:\n    {body}\n")
+
+    assert len(crowded_guards(tree, PLANTED)) == 1
+
+
+@pytest.mark.parametrize("managers", ["best_effort, work()", "work(), best_effort"])
+def test_a_guard_that_shares_its_with_is_found(managers: str) -> None:
+    """The guard drops what a manager after it raises, and the line is never written."""
+    tree = ast.parse(f"{IMPORTED}with {managers}:\n    logger.warning('x')\n")
 
     assert len(crowded_guards(tree, PLANTED)) == 1
 

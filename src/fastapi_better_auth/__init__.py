@@ -35,6 +35,7 @@ from ._internal.errors import (
 from ._internal.httpx_transports import Httpx2Transport, HttpxTransport
 from ._internal.jwt_verifier import JwtVerifier
 from ._internal.models import AdminUser, Session, User, UserT
+from ._internal.outages import Outage
 from ._internal.parsing import parse_user
 from ._internal.remote_verifier import RemoteVerifier
 from ._internal.shared_secret import SharedSecret
@@ -81,6 +82,7 @@ __all__ = [
     "MissingCredential",
     "NotAuthorized",
     "OriginCheck",
+    "Outage",
     "PreparedVerifier",
     "RedisSessionStore",
     "RemoteVerifier",

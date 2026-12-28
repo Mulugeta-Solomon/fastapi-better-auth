@@ -181,8 +181,9 @@ They describe the `main` branch; changes not yet released are listed in the
 - [User models](https://github.com/Mulugeta-Solomon/fastapi-better-auth/blob/main/docs/user-models.md)
   and [The verified session](https://github.com/Mulugeta-Solomon/fastapi-better-auth/blob/main/docs/sessions.md)
 - [Authorization](https://github.com/Mulugeta-Solomon/fastapi-better-auth/blob/main/docs/authorization.md)
-- [Errors](https://github.com/Mulugeta-Solomon/fastapi-better-auth/blob/main/docs/errors.md)
-  and [Logging](https://github.com/Mulugeta-Solomon/fastapi-better-auth/blob/main/docs/logging.md)
+- [Errors](https://github.com/Mulugeta-Solomon/fastapi-better-auth/blob/main/docs/errors.md),
+  [Logging](https://github.com/Mulugeta-Solomon/fastapi-better-auth/blob/main/docs/logging.md) and
+  [Outages](https://github.com/Mulugeta-Solomon/fastapi-better-auth/blob/main/docs/outages.md)
 - [Testing](https://github.com/Mulugeta-Solomon/fastapi-better-auth/blob/main/docs/testing.md)
 - [OpenAPI and `/docs`](https://github.com/Mulugeta-Solomon/fastapi-better-auth/blob/main/docs/openapi.md)
   and [HTTP clients](https://github.com/Mulugeta-Solomon/fastapi-better-auth/blob/main/docs/http-clients.md)

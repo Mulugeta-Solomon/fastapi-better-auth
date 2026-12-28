@@ -87,7 +87,8 @@ def _validated_prefix(key_prefix: object) -> str:
     if not isinstance(key_prefix, str):
         raise ConfigurationError(
             f"key_prefix must be a string; got {type(key_prefix).__name__}. It is prepended to"
-            " the raw token to form the Redis key, and Better Auth itself uses no prefix at all."
+            " the raw token to form the Redis key, so it is the prefix your Better Auth"
+            " `secondaryStorage` writes with, or empty if it adds none."
         )
     return key_prefix
 
@@ -265,9 +266,9 @@ class RedisSessionStore:
         client: A `redis.asyncio.Redis` to borrow instead. When given, the extra is not needed -
             it buys the client, not the store - and this store never closes it: lifecycle belongs
             to whoever built it. A client built from `url` *is* closed by `aclose()`.
-        key_prefix: Prepended to the token to form the key. Empty by default, which is what
-            Better Auth itself uses; set it for a deployment whose `secondaryStorage`
-            implementation namespaces its keys.
+        key_prefix: Prepended to the token to form the key; empty by default. It must be the
+            prefix Better Auth's `secondaryStorage` writes with: the official
+            `@better-auth/redis-storage` uses `better-auth:` unless its `keyPrefix` says otherwise.
         max_bytes: The largest stored value this store will parse. It bounds the parse and the
             record, not the read - the client has already received the value by the time it gets
             here - so read it as a refusal to believe something absurd, not as a DoS control.
