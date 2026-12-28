@@ -178,14 +178,14 @@ def test_a_server_that_is_down_fails_in_ci_and_skips_elsewhere(
 
 
 def test_the_live_modules_ask_the_servers_the_file_starts() -> None:
-    ports = {"text": PORTS["auth-mysql"][1], "serial": PORTS["auth-mysql-serial"][1]}
-    databases = {"text": DATABASES["auth-mysql"], "serial": DATABASES["auth-mysql-serial"]}
+    services = {"text": "auth-mysql", "serial": "auth-mysql-serial"}
 
     assert conftest.MYSQL_COMPOSE == "harness/mysql/docker-compose.yml"
-    assert set(conftest.MYSQL_SERVERS) == set(ports)
+    assert set(conftest.MYSQL_SERVERS) == set(services)
     for mode, (url, database) in conftest.MYSQL_SERVERS.items():
-        assert url == f"http://localhost:{ports[mode]}"
-        assert database == databases[mode]
+        variable, default, _ = PORTS[services[mode]]
+        assert url == f"http://localhost:{conftest.harness_port(variable, str(default))}"
+        assert database == DATABASES[services[mode]]
 
 
 def test_the_drivers_are_a_group_of_their_own_and_no_dependency_of_the_library() -> None:
