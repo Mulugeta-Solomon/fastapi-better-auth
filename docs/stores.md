@@ -22,6 +22,12 @@ answer a UTC offset) and `payload` (the session as Better Auth stores it), and o
 `ban_expires`, aware in the same way. When `StoredSession.user` is set, `fetch_user_by_id` is not
 called. [Mode A](mode-a-cookie.md#quickstart) has a complete in-memory store.
 
+**Answer a session with that session's user.** `CookieVerifier` compares `StoredSession.user_id` with
+`StoredUser.id` and with the `id` in its `payload`, when there is one. If either differs, the request
+is refused as signed out and a `WARNING` is logged. Give all of them as the text Better Auth writes.
+Bytes are compared as the text they hold, and a number or a `uuid.UUID` as the text that `str()`
+makes of it, so `7` and `"7"` are one id, and a `uuid.UUID` and its upper-case text are two.
+
 Either record raises `ValueError` for a moment that is not aware, and any constructor can fail
 when memory runs out. That error's traceback holds the constructor's frames, which hold every
 value you passed it, the token included; an error linked to it as its `__cause__` or
@@ -326,7 +332,7 @@ and `client` is given.
 |---|---|---|
 | `url` | `None` | A Redis URL. The store builds a client from it and closes that client in `aclose()`. |
 | `client` | `None` | Your own `redis.asyncio.Redis`. The store never changes it and never closes it. |
-| `key_prefix` | `""` | Put in front of every key the store reads. It must be the prefix Better Auth's `secondaryStorage` writes with: the official `@better-auth/redis-storage` uses `better-auth:` unless its `keyPrefix` says otherwise, and a storage you wrote yourself has the one you gave it. |
+| `key_prefix` | `""` | Put in front of every key the store reads. It must be the prefix Better Auth's `secondaryStorage` writes with: the official `@better-auth/redis-storage` uses `better-auth:` unless its `keyPrefix` says otherwise, and a storage you wrote yourself has the one you gave it. A prefix that UTF-8 cannot write is a `ConfigurationError`. |
 | `max_bytes` | `65536` | The largest stored value the store parses. A larger one is a miss, with a `WARNING`. |
 | `socket_timeout` | `2.0` | Seconds a client built from `url` waits on one socket operation. |
 | `socket_connect_timeout` | `3.0` | Seconds a client built from `url` waits to connect. |

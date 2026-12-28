@@ -46,6 +46,10 @@ class SessionStore(Protocol):
     know what one means to the request that needed it, and the verifier above translates it into
     a refusal.
 
+    **A session is answered with its own user.** `CookieVerifier` compares `StoredSession.user_id`
+    with `StoredUser.id` and with the `id` in its `payload`, as text, and refuses the request with a
+    `WARNING` when either differs.
+
     **Neither method verifies anything.** No signature is checked here, no clock is read, no ban
     is enforced. `expires_at` in the past is a valid record. The verifier owns all of it,
     because only the verifier knows this deployment's leeway and what a refusal looks like.

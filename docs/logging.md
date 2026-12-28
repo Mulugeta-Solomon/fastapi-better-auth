@@ -90,6 +90,9 @@ More lines at `WARNING`, and how often some of the lines named above are logged:
   pair, when it reads the schema, with the names of the table and the two columns. The store reads
   the one with Better Auth's own name. See
   [Which schemas the SQL stores read](stores.md#which-schemas-the-sql-stores-read).
+- **A store that cannot read a session's `impersonatedBy`.** One line per store object, with the type
+  of the value and not the value. No session is refused for it, and `Session.impersonated_by` is
+  `None`. Blank text is no such value.
 - **Redis store: a revocation key it cannot read.** One line for each lookup it refuses for that
   reason, with a fingerprint of the session's key. A session that was revoked logs nothing. See
   [The Redis store](stores.md#the-redis-store).

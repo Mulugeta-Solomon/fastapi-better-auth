@@ -13,6 +13,13 @@ each version are on the
 
 ### Upgrade notes
 
+- **A session store of your own has to answer a session with that session's user.** `CookieVerifier`
+  now compares `StoredSession.user_id` with `StoredUser.id` and with the `id` in its `payload`, as
+  text, and refuses the request as signed out, with a `WARNING`, when either differs. Check what your
+  store puts there: one user's id in two of your tables, or one uuid in two spellings, was accepted
+  and is refused now. A number and its digits are the same id, and so are bytes and the text they
+  hold, and a `uuid.UUID` and its lower-case text with hyphens. `None` is nobody's id.
+  `SqlAlchemySessionStore`, `SyncStoreAdapter` and `RedisSessionStore` always answer one id.
 - **`auth.lifespan` and `auth.startup()` now ask the session store and the key set, and stop the
   application if one of them cannot be used.** They did nothing in Mode A and Mode B. One verifier's
   fault stops the whole application, also while another verifier could serve. If you use one of the two
@@ -55,13 +62,35 @@ each version are on the
   included. Until now they came only at `await store.connect()`, or with the first request that needed
   the store.
 
+### Security
+
+- **`CookieVerifier` did not check that the user it got from a store is the session's.** With a session
+  store of your own that answers a session with another user, the request was signed in as that user.
+  You are affected only with a store of your own that can do that. The verifier now compares the ids
+  for every store; see the upgrade note above.
+
 ### Added
 
+- **A store logs a `WARNING` for an `impersonatedBy` that it cannot read,** such as bytes, a fraction or
+  a list. `Session.impersonated_by` is `None` then, which also means that nobody is impersonating.
+  The session is not refused for it, as before. The line comes once per store object and names the
+  type of the value, not the value. `RemoteVerifier` writes no such line.
 - **`auth.lifespan` finds a session store that cannot answer, and an address without a key set, before
   the first user does.** `CookieVerifier.prepare()` looks a made-up session up in its store, and
   `JwtVerifier.prepare()` fetches the key set, which the first token then finds. The error names the
   store's class with the driver's error class and SQLSTATE, or the key set's address and what was
   wrong there. See [Mode A](docs/mode-a-cookie.md#start-up) and [Mode B](docs/mode-b-jwt.md#start-up).
+
+### Fixed
+
+- **A token or a user id with a NUL character is a miss on PostgreSQL,** and nothing is sent.
+  PostgreSQL's text cannot hold one, so its driver or the server raised an error, and the request was
+  refused as `AuthServiceUnavailable`, with the `WARNING` of an outage. A database whose text can hold
+  one, such as SQLite or MySQL, is asked as before.
+- **`RedisSessionStore(key_prefix=...)` accepted a prefix that UTF-8 cannot write.** With redis-py's
+  defaults, no session could be found then. It is now a `ConfigurationError` when the store is built.
+- **A session store of your own may leave the user out and give `StoredSession.user_id` as a number or
+  a `uuid.UUID`.** Every such request was a `401`, with the error logged at `ERROR`.
 
 ## [0.11.0] - 2026-12-28
 

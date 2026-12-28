@@ -30,6 +30,7 @@ from fastapi_better_auth import (
     SharedSecret,
     User,
 )
+from fastapi_better_auth._internal.once import Once
 from fastapi_better_auth._internal.reasons import REDACTED
 from fastapi_better_auth._internal.stores import redis_store as redis_store_module
 from tests.stores import (
@@ -512,6 +513,29 @@ class TestConstruction:
         with pytest.raises(ConfigurationError, match="key_prefix"):
             RedisSessionStore(client=RecordingRedis(), key_prefix=7)  # type: ignore[arg-type]
 
+    @pytest.mark.parametrize(
+        "prefix", [chr(0xD800), f"ba:{chr(0xDC80)}"], ids=["alone", "after text"]
+    )
+    def test_a_prefix_that_utf_8_cannot_write_is_refused_and_not_quoted(self, prefix: str) -> None:
+        """No key can start with it, so every lookup would fail. The error of the encoding holds
+        the value, so it is on neither link."""
+        with pytest.raises(ConfigurationError, match="key_prefix") as caught:
+            RedisSessionStore(client=RecordingRedis(), key_prefix=prefix)
+
+        assert prefix not in str(caught.value)
+        assert ascii(prefix)[1:-1] not in str(caught.value)
+        assert (caught.value.__cause__, caught.value.__context__) == (None, None)
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("prefix", ["", " ", "clé:", "\x00"], ids=["none", "blank", "é", "NUL"])
+    async def test_any_other_prefix_is_put_in_front_as_it_is(self, prefix: str) -> None:
+        store = RedisSessionStore(
+            client=(client := RecordingRedis({f"{prefix}{TOKEN}": stored()})), key_prefix=prefix
+        )
+
+        assert await store.fetch_session_by_token(TOKEN) is not None
+        assert client.calls[0] == ("get", (f"{prefix}{TOKEN}",))
+
     def test_both_a_url_and_a_client_is_refused(self) -> None:
         """Two sources of truth for which Redis is authoritative is one too many."""
         with pytest.raises(ConfigurationError):
@@ -595,10 +619,13 @@ class TestFailures:
         database anywhere on this object, so the fallback D-008 forbids cannot be added by
         accident. C5: an allowlist, not a type denylist - a `_fallback_dsn = "postgresql://..."`
         is a `str` and would slip a name-based check, so this asserts the store's attributes ARE
-        exactly the four it should have and nothing has crept in."""
+        exactly the five it should have and nothing has crept in. `_impersonator_once` is the latch
+        of a line that is written once."""
         store, _client = store_over(**{TOKEN: stored()})
 
-        assert set(vars(store)) == {"_built", "_client", "_prefix", "_max_bytes"}
+        kept = vars(store)
+        assert set(kept) == {"_built", "_client", "_prefix", "_max_bytes", "_impersonator_once"}
+        assert type(kept["_impersonator_once"]) is Once
 
 
 class TestConstantTimeTokenCompare:

@@ -292,7 +292,7 @@ def test_a_baseline_that_does_not_exist_has_no_earlier_record(
         json.dumps({"tags": {"latest": {"version": MARKER}}}),
         json.dumps({"tags": {"latest": {"version": "1.7.28\nforged " + MARKER}}}),
         json.dumps({"tags": {"latest": {"version": "1.7.x"}, "beta": {"version": 1}}}),
-        "[" * 100_000 + "]" * 100_000,
+        pytest.param("[" * 100_000 + "]" * 100_000, marks=pytest.mark.reaches_recursion_limit),
     ],
     ids=[
         "not-json",

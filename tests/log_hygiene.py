@@ -348,6 +348,15 @@ COVERED_BY: Mapping[LogSite, str] = {
             " remove the first."
         ),
     ): "test_a_second_spelling_warning_carries_only_names",
+    LogSite(
+        module="diagnostics",
+        level="warning",
+        template=(
+            "a stored session has an impersonatedBy that this store cannot read as a user id: a"
+            " value of the type %s. No session is refused for it, and its impersonated_by is None,"
+            " as if nobody were impersonating. This line is written once for each store."
+        ),
+    ): "test_an_unread_impersonator_warning_carries_only_a_type",
 }
 
 

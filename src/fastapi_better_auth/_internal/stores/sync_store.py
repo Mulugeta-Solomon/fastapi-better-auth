@@ -136,6 +136,7 @@ class SyncStoreAdapter(CoreStore):
             user_columns=user_columns,
         )
         self._engine = self._sql.validated_sync_engine(engine)
+        self._no_nul = self._sql.cannot_hold_a_nul(self._engine)
         self._timeout = self._sql.bounded_engine(
             self._engine, validated_statement_timeout(statement_timeout)
         )

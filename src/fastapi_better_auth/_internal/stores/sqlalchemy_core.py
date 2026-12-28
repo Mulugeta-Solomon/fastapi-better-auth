@@ -61,12 +61,13 @@ from sqlalchemy.types import TypeEngine
 from ..errors import AuthServiceUnavailable, ConfigurationError
 from ..once import Once, OnceByKey
 from ..reasons import fingerprint
-from .diagnostics import created_ahead, drifted, spelled_twice, unusable
+from .diagnostics import created_ahead, drifted, spelled_twice, unread_impersonator, unusable
 from .records import StoredSession, StoredUser
 from .sql_ids import INT64_RANGE, IdKind, IntegerRange, bind_id, read_id
 from .sql_names import TableNames, names_in, refuse_an_unseen_ban
 from .sql_widths import integer_range
 from .sqlalchemy_bound import (
+    POSTGRES,
     bounded_engine,
     confirmed_bound,
     new_probe,
@@ -574,6 +575,17 @@ def _user_statement(user: Table, user_columns: tuple[str, ...], id_column: IdCol
     return select(*labelled).where(user.c["id"] == parameter).limit(ROW_LIMIT)
 
 
+def cannot_hold_a_nul(engine: Engine | AsyncEngine) -> bool:
+    """Whether no text in this engine's database can have a NUL, so that nothing is asked for one.
+
+    True of PostgreSQL, whose drivers and server each refuse one in a way of their own. SQLite and
+    MySQL can hold it. Known by the dialect's own name alone: a database behind a dialect of another
+    name is asked, also where it speaks Postgres's protocol, because this library does not know what
+    its text can hold.
+    """
+    return engine.dialect.name == POSTGRES
+
+
 def bound_user_id(plan: Plan, user_id: str) -> str | int | uuid.UUID | None:
     """The value `fetch_user_by_id` binds, or `None` when no row can hold it.
 
@@ -671,6 +683,20 @@ def session_from(
         stored_token = user = None
         session_id = user_id = expires_at = None
         failure = None
+
+
+def note_unread_impersonator(
+    once: Once, rows: Sequence[Mapping[str, Any]], record: StoredSession
+) -> None:
+    """Say, once for each store, that the row `record` is from has an `impersonatedBy` nobody could
+    read. Asked of the row, because `_with_ids` has already made an unreadable typed id `None`."""
+    try:
+        stored = rows[0].get(f"{SESSION_PREFIX}impersonatedBy")
+        unread_impersonator(once, stored, record.impersonated_by)
+    finally:
+        rows = ()
+        del record
+        stored = None
 
 
 def user_from(

@@ -13,7 +13,7 @@ Every request-time exception below is a subclass of `SessionError`, which is a F
 | `MissingCredential` | `401` | `{"detail": "Not authenticated"}` | `Bearer` | `current_session()` found no credential at all. `optional_session()` returns `None` instead. |
 | `InvalidCredential` | `401` | `{"detail": "Not authenticated"}` | `Bearer` | A credential was present and did not verify: malformed, bad signature, wrong issuer or audience, unknown key id. |
 | `SessionExpired` | `401` | `{"detail": "Not authenticated"}` | `Bearer` | The credential verified, but its lifetime has run out. |
-| `SessionRevoked` | `401` | `{"detail": "Not authenticated"}` | `Bearer` | The credential verified, but the session is gone: signed out, deleted, or the user is banned. |
+| `SessionRevoked` | `401` | `{"detail": "Not authenticated"}` | `Bearer` | The credential verified, but the session is gone: signed out, deleted, or the user is banned. Or a session store of your own answered it with another user. |
 | `AuthServiceUnavailable` | `401` | `{"detail": "Not authenticated"}` | `Bearer` | A dependency could not answer: the key set, the session store, or the Better Auth server. With [the opt-in](#answering-503-while-the-auth-service-is-down) it is `503`, `{"detail": "Service unavailable"}`, `Retry-After` and no challenge. |
 | `AmbiguousCredentials` | `400` | `{"detail": "Ambiguous request"}` | none | Two or more credentials arrived on one request. |
 | `CsrfFailure` | `403` | `{"detail": "Forbidden"}` | none | A cookie-mode request failed its CSRF check. |

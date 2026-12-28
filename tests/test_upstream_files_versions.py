@@ -122,6 +122,7 @@ From 3.14 the parser reads it, and it is refused as not a JSON object. Either is
 REFUSALS = ("is not JSON", "is not a JSON object")
 
 
+@pytest.mark.reaches_recursion_limit
 def test_a_packument_that_nests_very_deep_is_refused(
     script: Any, baseline: pathlib.Path, workflow: Workflow, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -133,6 +134,7 @@ def test_a_packument_that_nests_very_deep_is_refused(
     assert any(f"the better-auth packument {refusal}" in err for refusal in REFUSALS)
 
 
+@pytest.mark.reaches_recursion_limit
 def test_a_baseline_that_nests_very_deep_is_refused(
     script: Any, baseline: pathlib.Path, workflow: Workflow, capsys: pytest.CaptureFixture[str]
 ) -> None:
