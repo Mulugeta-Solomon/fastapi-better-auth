@@ -246,22 +246,28 @@ class BetterAuth:
     async def startup(self) -> None:
         """Run every verifier's optional `prepare()`, in declared order.
 
-        A verifier that implements `PreparedVerifier` - `RemoteVerifier` does, to run its
-        get-session probe once - has its startup work done here; one that does not is skipped, so
-        this is safe to call whatever the modes are. Sequential rather than a task group: a
+        A verifier that implements `PreparedVerifier` has its startup work done here; one that does
+        not is skipped, so this is safe to call whatever the modes are. `CookieVerifier` looks a
+        made-up session up in its store, `JwtVerifier` fetches its key set, and `RemoteVerifier`
+        probes get-session. The first fault stops, and the verifiers after it are not asked.
+        Sequential rather than a task group: a
         `ConfigurationError` from one verifier must reach the operator as itself, not wrapped in an
         `ExceptionGroup` they then have to unwrap, and there are at most a handful of verifiers.
         Idempotent, because every `prepare()` is.
 
-        Call it from a lifespan handler, or use `lifespan` directly:
+        Call it from a lifespan handler, on the event loop that serves the requests - a database
+        driver's or an HTTP client's pooled connections belong to the loop that opened them - or use
+        `lifespan` directly:
 
             app = FastAPI(lifespan=auth.lifespan)
 
         Raises:
-            ConfigurationError: If a verifier's `prepare()` decides the deployment cannot serve -
-                for `RemoteVerifier`, a get-session server that cannot be reached at boot or that
-                does not honour the 200-null contract. It propagates out of the lifespan and stops
-                the server from taking traffic.
+            ConfigurationError: If a verifier's `prepare()` decides the deployment cannot serve:
+                for `CookieVerifier`, a store that cannot answer a lookup, an unreachable one
+                included; for `JwtVerifier`, an address that answers and has no key set it can use,
+                but not an auth server that cannot answer now; for `RemoteVerifier`, a get-session
+                server that cannot be reached at boot or that does not honour the 200-null contract.
+                It propagates out of the lifespan and stops the server from taking traffic.
         """
         starved: MemoryError | None = None
         try:
