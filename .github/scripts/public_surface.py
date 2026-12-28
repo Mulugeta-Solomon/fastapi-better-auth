@@ -25,8 +25,9 @@ import json
 import pathlib
 import sys
 import textwrap
+from abc import ABC
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, TypeVar, cast
+from typing import Any, Generic, Protocol, TypeVar, cast
 
 from pydantic import BaseModel
 
@@ -35,6 +36,8 @@ SURFACE_FILE = pathlib.Path(__file__).resolve().parents[2] / "tests" / "public_s
 UNRECORDED_VALUES = frozenset({"VERIFIED_BETTER_AUTH"})
 """Exports whose value is left out: it changes with every compatibility record."""
 SCHEME_NAMES = ("BEARER_SCHEME_NAME", "COOKIE_SCHEME_NAME")
+SILENT_BASES: tuple[object, ...] = (object, Protocol, Generic, ABC)
+"""Bases that tell a caller nothing to catch or check by."""
 PUBLIC_DUNDERS = frozenset(
     {
         "__aenter__",
@@ -245,14 +248,26 @@ def response_of(error: type) -> Surface:
     }
 
 
-def class_entry(cls: type, root: str) -> Surface:
+def bases_of(cls: type, root: str, exported: Mapping[type, str]) -> list[str]:
+    """Our ancestors a caller can import, then what our own classes name from elsewhere.
+
+    Never a dependency's own chain, and only the top-level package of an outside base: both
+    change between a dependency's versions.
+    """
+    ours = [exported[owner] for owner in cls.__mro__[1:] if owner in exported]
+    outside = [
+        f"{base.__module__.split('.')[0]}.{base.__name__}"
+        for owner in reversed(our_classes(cls, root))
+        for base in owner.__bases__
+        if not is_ours(base, root) and base not in SILENT_BASES
+    ]
+    return ours + list(dict.fromkeys(outside))
+
+
+def class_entry(cls: type, root: str, exported: Mapping[type, str]) -> Surface:
     entry: Surface = {
         "kind": kind_of(cls),
-        "bases": [
-            owner.__name__
-            for owner in cls.__mro__[1:]
-            if is_ours(owner, root) and not owner.__name__.startswith("_")
-        ],
+        "bases": bases_of(cls, root, exported),
         "members": members_of(cls, root),
     }
     if issubclass(cls, BaseModel):
@@ -300,9 +315,10 @@ def value_entry(name: str, value: object) -> Surface:
 def read_names(names: Mapping[str, object], *, root: str) -> Surface:
     """The surface of each export. `root` is the module whose classes count as our own."""
     found: Surface = {}
+    exported = {value: name for name, value in names.items() if isinstance(value, type)}
     for name, value in names.items():
         if isinstance(value, type):
-            found[name] = class_entry(value, root)
+            found[name] = class_entry(value, root, exported)
         elif isinstance(value, TypeVar):
             found[name] = type_variable_entry(value)
         elif inspect.isfunction(value):

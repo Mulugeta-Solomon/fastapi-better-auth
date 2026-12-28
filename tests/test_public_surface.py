@@ -20,6 +20,7 @@ from collections.abc import AsyncGenerator, Mapping
 from typing import ClassVar, Protocol, TypeVar
 
 import pytest
+from fastapi import HTTPException
 from pydantic import BaseModel
 
 from tests.script_loader import ROOT, load_script_module
@@ -141,6 +142,34 @@ def test_a_protocol_that_gains_a_required_member_is_named() -> None:
         def check(self) -> None: ...
 
     assert differences(Before, After) == ["added: Thing > source"]
+
+
+def test_a_class_that_stops_being_an_http_exception_is_shown() -> None:
+    class Before(HTTPException):
+        pass
+
+    class After(Exception):
+        pass
+
+    assert differences(Before, After) == [
+        "changed: Thing > bases: ['fastapi.HTTPException'] -> ['builtins.Exception']"
+    ]
+
+
+def test_a_base_of_ours_that_is_not_exported_can_be_renamed() -> None:
+    class Core(Exception):
+        pass
+
+    class Kernel(Exception):
+        pass
+
+    class Before(Core):
+        pass
+
+    class After(Kernel):
+        pass
+
+    assert differences(Before, After) == []
 
 
 def test_positional_parameters_that_swap_places_are_named() -> None:
