@@ -1,0 +1,267 @@
+"""`CookieVerifier` takes a user from a store only when it is the session's own.
+
+The library's stores compare the two ids themselves. A store of the application's own may not, and
+the user it hands over is the one the request is signed in as. So the verifier compares the
+session's `user_id` with the user's `id`, for every store, wherever the user came from.
+
+Both are compared as text, because such a store may hand over a number or a uuid on either side.
+"""
+
+from __future__ import annotations
+
+import enum
+import hmac
+import logging
+import uuid
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+
+from fastapi_better_auth import SessionExpired, SessionRevoked, StoredUser
+from fastapi_better_auth._internal.reasons import fingerprint
+from tests.cookies import (
+    CAPTURED_TOKEN,
+    COOKIE,
+    FAR_PAST,
+    USER_PAYLOAD,
+    http,
+    run,
+    sign,
+    stored_session,
+    stored_user,
+    verifier,
+)
+from tests.emit_frames import library_frames, library_locals
+from tests.log_hygiene import LIBRARY_LOGGER, capturing, errors_in_flight, interrupted_log
+from tests.refusal_frames import RAISED, holding
+
+OWN = "session-user-Hb5Vx1Qm6pRt"
+OTHER = "another-user-Yc7Lf3Kd9sWn"
+MARKER = f"[{fingerprint(CAPTURED_TOKEN)}]"
+REASON = f"the session and its user have two different user ids {MARKER}"
+LINE = (
+    "stored session is unusable (the store answered a user whose id is not the session's user id);"
+    f" answering a miss {MARKER}"
+)
+ONE = uuid.UUID("0b6f2f0e-6f0a-4f9e-9a55-3d1f0b7c9a11")
+HIGH = chr(0xD800)
+LOW = chr(0xDC80)
+
+
+class Named(str, enum.Enum):
+    """Text by its type, whose `str()` is another text."""
+
+    ANN = "ann"
+
+
+class OneSession:
+    """A store of an application's own: one session, and one user embedded in it or found by id."""
+
+    def __init__(self, session_user: Any, user: StoredUser, *, embed: bool, **session: Any) -> None:
+        self._record = stored_session(
+            CAPTURED_TOKEN, user_id=session_user, user=user if embed else None, **session
+        )
+        self._user = user
+
+    async def fetch_session_by_token(self, token: str) -> Any:
+        return self._record
+
+    async def fetch_user_by_id(self, user_id: str) -> StoredUser:
+        return self._user
+
+
+@pytest.fixture
+def records() -> Iterator[list[logging.LogRecord]]:
+    with capturing() as collected:
+        yield collected
+
+
+def said(records: list[logging.LogRecord]) -> list[str]:
+    return [record.getMessage() for record in records if record.name == LIBRARY_LOGGER]
+
+
+async def asked(store: OneSession) -> Any:
+    return await run(verifier(store=store), http(cookie=f"{COOKIE}={sign(CAPTURED_TOKEN)}"))  # type: ignore[arg-type]
+
+
+EMBEDDED = pytest.mark.parametrize("embed", [True, False], ids=["embedded", "by id"])
+
+
+@pytest.mark.anyio
+@EMBEDDED
+async def test_another_user_is_refused_with_one_warning(
+    embed: bool, records: list[logging.LogRecord]
+) -> None:
+    store = OneSession(OWN, stored_user(id=OTHER), embed=embed)
+
+    with pytest.raises(SessionRevoked) as caught:
+        await asked(store)
+
+    assert caught.value.reason == REASON
+    assert said(records) == [LINE]
+    assert [record.levelname for record in records if record.name == LIBRARY_LOGGER] == ["WARNING"]
+    for hidden in (OWN, OTHER, CAPTURED_TOKEN):
+        assert hidden not in f"{caught.value.reason} {said(records)}"
+
+
+@pytest.mark.anyio
+@EMBEDDED
+async def test_it_is_said_before_the_other_user_s_ban_is_read(
+    embed: bool, records: list[logging.LogRecord]
+) -> None:
+    store = OneSession(OWN, stored_user(id=OTHER, banned=True), embed=embed)
+
+    with pytest.raises(SessionRevoked) as caught:
+        await asked(store)
+
+    assert caught.value.reason == REASON
+    assert said(records) == [LINE]
+
+
+@pytest.mark.anyio
+async def test_a_session_that_has_expired_is_that_first(records: list[logging.LogRecord]) -> None:
+    store = OneSession(OWN, stored_user(id=OTHER), embed=True, expires_at=FAR_PAST)
+
+    with pytest.raises(SessionExpired):
+        await asked(store)
+
+    assert said(records) == []
+
+
+BOTH_WAYS = {
+    "text": (OWN, OWN),
+    "text beyond ascii": ("usér-\N{GRINNING FACE}", "usér-\N{GRINNING FACE}"),
+    "a uuid and its text": (ONE, str(ONE)),
+    "two uuids": (ONE, uuid.UUID(ONE.hex)),
+    "a number and its digits": (7, "7"),
+    "two numbers": (7, 7),
+    "an enumeration's text and the text": (Named.ANN, "ann"),
+    "text that utf-8 cannot write": (f"ann{HIGH}", f"ann{HIGH}"),
+}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("swapped", [False, True], ids=["this way", "the other way"])
+@pytest.mark.parametrize("pair", BOTH_WAYS.values(), ids=list(BOTH_WAYS))
+async def test_one_id_in_two_types_is_one_user(
+    pair: tuple[Any, Any], swapped: bool, records: list[logging.LogRecord]
+) -> None:
+    session_user, user = reversed(pair) if swapped else pair
+
+    session = await asked(OneSession(session_user, stored_user(id=user), embed=True))
+
+    assert session.user.id == USER_PAYLOAD["id"]
+    assert said(records) == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("session_user", "user"), [(OWN, OWN), (str(ONE), ONE), ("7", 7)], ids=["text", "uuid", "int"]
+)
+async def test_a_user_found_by_id_may_have_it_in_another_type(session_user: str, user: Any) -> None:
+    session = await asked(OneSession(session_user, stored_user(id=user), embed=False))
+
+    assert session.user.id == USER_PAYLOAD["id"]
+
+
+TWO = {
+    "another case": ("Ann", "ann"),
+    "a space at the end": ("ann ", "ann"),
+    "a zero in front": ("07", 7),
+    "an accent written in two ways": ("é", "e\u0301"),
+    "a uuid and its text in upper case": (ONE, str(ONE).upper()),
+    "a uuid and its text without hyphens": (ONE, ONE.hex),
+    "a number and a float": (7, 7.0),
+    "nothing and text": (None, OWN),
+    "two texts that utf-8 cannot write": (HIGH, LOW),
+    "one that utf-8 cannot write and what stands for it": (HIGH, "?"),
+}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("swapped", [False, True], ids=["this way", "the other way"])
+@pytest.mark.parametrize("pair", TWO.values(), ids=list(TWO))
+async def test_nothing_is_folded_trimmed_or_converted(
+    pair: tuple[Any, Any], swapped: bool, records: list[logging.LogRecord]
+) -> None:
+    session_user, user = reversed(pair) if swapped else pair
+
+    with pytest.raises(SessionRevoked) as caught:
+        await asked(OneSession(session_user, stored_user(id=user), embed=True))
+
+    assert caught.value.reason == REASON
+    assert said(records) == [LINE]
+
+
+@pytest.mark.anyio
+async def test_the_two_are_compared_in_constant_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    compared: list[tuple[Any, Any]] = []
+    real = hmac.compare_digest
+
+    def spy(one: Any, other: Any) -> bool:
+        compared.append((one, other))
+        return real(one, other)
+
+    monkeypatch.setattr(hmac, "compare_digest", spy)
+
+    with pytest.raises(SessionRevoked):
+        await asked(OneSession(OWN, stored_user(id=OTHER), embed=True))
+
+    assert (OWN.encode(), OTHER.encode()) in compared
+
+
+class NoText:
+    """An id of an application's own type that cannot be written as text."""
+
+    def __init__(self) -> None:
+        self.held = OTHER
+
+    def __str__(self) -> str:
+        raise LookupError("no text for this id")
+
+
+def held_by_the_library(error: BaseException, ignore: list[object]) -> list[str]:
+    owned = library_locals(error)
+    return [
+        site
+        for needle in (CAPTURED_TOKEN, OWN, OTHER)
+        for site in holding(error, needle, ignore=ignore)
+        if site in owned or site.startswith(RAISED)
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("on_the_session", [True, False], ids=["the session's", "the user's"])
+async def test_an_id_that_has_no_text_is_the_application_s_error(on_the_session: bool) -> None:
+    """It leaves as it is, as an error of the user model does: the dispatcher logs it and refuses."""
+    pair: tuple[Any, Any] = (NoText(), OWN) if on_the_session else (OWN, NoText())
+    store = OneSession(pair[0], stored_user(id=pair[1]), embed=True)
+
+    with pytest.raises(LookupError, match="no text for this id") as caught:
+        await asked(store)
+
+    assert "cookie_verifier.py:_resolved" in library_frames(caught.value)
+    assert held_by_the_library(caught.value, [store]) == []
+
+
+@pytest.mark.anyio
+@EMBEDDED
+async def test_an_interrupted_line_leaves_no_id_and_no_token_in_a_library_frame(
+    embed: bool,
+) -> None:
+    store = OneSession(OWN, stored_user(id=OTHER), embed=embed)
+
+    with interrupted_log(), pytest.raises(KeyboardInterrupt) as caught:
+        await asked(store)
+
+    assert "cookie_verifier.py:_resolved" in library_frames(caught.value)
+    assert held_by_the_library(caught.value, [store]) == []
+
+
+@pytest.mark.anyio
+async def test_the_line_is_written_with_no_error_in_flight() -> None:
+    with errors_in_flight() as seen, pytest.raises(SessionRevoked):
+        await asked(OneSession(OWN, stored_user(id=OTHER), embed=True))
+
+    assert seen == [None]

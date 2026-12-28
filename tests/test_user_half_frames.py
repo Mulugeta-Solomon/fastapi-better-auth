@@ -154,6 +154,12 @@ COOKIE_ROWS: dict[str, Row] = {
     "by id, the user is banned": Row(
         lambda: ByIdStore(needled_user(banned=True)), SessionRevoked, "is banned"
     ),
+    "by id, a user that is not the session's": Row(
+        lambda: ByIdStore(needled_user(id="another-user")), SessionRevoked, "two different user ids"
+    ),
+    "a user that is not the session's": Row(
+        lambda: embedded(needled_user(id="another-user")), SessionRevoked, "two different user ids"
+    ),
     "by id, a user the model cannot parse": Row(
         lambda: ByIdStore(needled_user()), InvalidCredential, "payload rejected", Unparsable
     ),

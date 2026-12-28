@@ -16,6 +16,7 @@ the store is reached on a CSRF failure. These are named invariants, spy-tested, 
 from __future__ import annotations
 
 import contextlib
+import hmac
 import logging
 import math
 from collections.abc import Callable, Mapping, Sequence
@@ -61,7 +62,7 @@ from .reasons import fingerprint, safe_label
 from .refusal_clock import RefusalClock, check_ban, check_expiry
 from .shared_secret import SharedSecret
 from .signing import verify_signature
-from .stores.diagnostics import bound_not_below_deadline
+from .stores.diagnostics import bound_not_below_deadline, unusable
 from .stores.outage import OutageLatch, report_once
 from .stores.protocol import SessionStore
 from .stores.records import StoredSession, StoredUser
@@ -136,7 +137,8 @@ class CookieVerifier:
        session was signed out or never existed - never a fall-through to anything else. The
        lookup is bounded by `lookup_timeout`; a store that does not answer in time is
        `AuthServiceUnavailable`, never a miss.
-    5. **Expiry and bans**, which the store does not enforce and this verifier must.
+    5. **Expiry, whose session it is, and bans**, which this verifier decides for every store: a
+       user whose id is not the session's `user_id` is `SessionRevoked`, with a `WARNING`.
     6. **parse_user** into the requested model, and the `Session` it proves, carrying the raw token.
 
     Every refusal is a `SessionError`, so the response is the uniform 401 (403 for CSRF) whatever
@@ -357,7 +359,8 @@ class CookieVerifier:
         Raises:
             InvalidCredential: For a malformed cookie or a signature that verifies against no key.
             CsrfFailure: For a cross-site unsafe request, decided before the signature.
-            SessionRevoked: For a valid signature whose session or user is not in the store.
+            SessionRevoked: For a valid signature whose session or user is not in the store, or
+                whose user, as the store answered it, is not the session's.
             SessionExpired: For a session past its expiry.
             AuthServiceUnavailable: When the store could not be reached, or did not answer
                 within `lookup_timeout`. A failure the store did not translate itself is logged
@@ -418,6 +421,17 @@ class CookieVerifier:
                 stored = await self._looked_up_user(record.user_id, marker, deadline)
                 if stored is None:
                     raise SessionRevoked(reason=f"the session's user is absent [{marker}]")
+            # The library's stores have compared these already; a store of the application's own may
+            # not, and `stored` is who the request is signed in as.
+            if not _is_one_id(record.user_id, stored.id):
+                unusable(
+                    "session",
+                    "the store answered a user whose id is not the session's user id",
+                    token,
+                )
+                raise SessionRevoked(
+                    reason=f"the session and its user have two different user ids [{marker}]"
+                )
             check_ban(stored, marker, self._refusal_clock)
             return _session(record, stored, token, user_model, cookie, origin)
         finally:
@@ -527,6 +541,29 @@ class CookieVerifier:
                     " parsed",
                     safe_label(observed),
                 )
+
+
+def _is_one_id(session_user: object, user: object) -> bool:
+    """Whether a session's `user_id` and its user's `id` are the same text, in constant time.
+
+    Annotated `str` on the records, but a store of the application's own may hand over a number or
+    a `uuid.UUID` on either side: those are compared as the text they write themselves as.
+    """
+    try:
+        return hmac.compare_digest(_octets(session_user), _octets(user))
+    finally:
+        # An id of the application's own type can raise when it is written as text.
+        session_user = user = None
+
+
+def _octets(identifier: object) -> bytes:
+    """`surrogatepass`, because the error of a strict encoding holds the id. It gives no two texts
+    the same bytes."""
+    try:
+        text = identifier if isinstance(identifier, str) else str(identifier)
+        return text.encode("utf-8", "surrogatepass")
+    finally:
+        identifier = text = None
 
 
 def _joined_cookie_header(connection: HTTPConnection) -> str:

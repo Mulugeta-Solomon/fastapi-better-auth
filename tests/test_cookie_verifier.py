@@ -34,6 +34,7 @@ from fastapi_better_auth import (
     SessionRevoked,
     SharedSecret,
     SignedDoubleSubmit,
+    StoredSession,
     User,
 )
 from fastapi_better_auth._internal.cookie_verifier import CookieVerifier
@@ -420,11 +421,20 @@ class TestCsrfOrdering:
 
         The matching secret is placed *first*, so a `matched = compare` (last-key-wins) mutation
         rejects a cookie the first key signed, and an early `break` after a match cuts the count to
-        one - each caught by an assertion here that a matching-key-last arrangement would not."""
+        one - each caught by an assertion here that a matching-key-last arrangement would not.
+        Counted when the store is asked: the two user ids are compared after that, by the same
+        function."""
         calls = self.keyring_spy(monkeypatch)
+        when_asked: list[int] = []
+
+        class CountingStore(FakeStore):
+            async def fetch_session_by_token(self, token: str) -> StoredSession | None:
+                when_asked.append(len(calls))
+                return await super().fetch_session_by_token(token)
+
         built = CookieVerifier(
             secrets=[SECRET, OTHER_SECRET],
-            store=seeded_store(),
+            store=CountingStore(sessions=seeded_store().sessions),
             csrf=CsrfDisabled(reason="isolating the keyring"),
             secure_cookies=False,
         )
@@ -432,7 +442,7 @@ class TestCsrfOrdering:
         session = await run(built, http(cookie=f"{COOKIE}={sign(CAPTURED_TOKEN)}"))
 
         assert session is not None, "a cookie the first keyring secret signed was refused"
-        assert len(calls) == 2, "the keyring did not compare once per secret with no early return"
+        assert when_asked == [2], "the keyring did not compare once per secret with no early return"
 
     @pytest.mark.anyio
     async def test_a_cross_origin_request_with_a_valid_double_submit_token_passes(self) -> None:

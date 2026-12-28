@@ -207,6 +207,15 @@ async def cookie_wanting() -> Outcome:
     return Outcome((await ask(required(cookie_verifier(store), wanting()), COOKIE),))
 
 
+async def another_user() -> Outcome:
+    """A store of the application's own that answers a session with somebody else."""
+    user = cookies.stored_user(id="another-user")
+    store = cookies.FakeStore(sessions={TOKEN: cookies.stored_session(TOKEN, user=user)})
+    current = required(cookie_verifier(store))
+    answers = (await ask(current, COOKIE), await ask(current, COOKIE))
+    return Outcome(answers, (len(store.session_calls),))
+
+
 async def bearer_wanting() -> Outcome:
     verifier = JwtVerifier(base_url=ORIGIN, transport=ScriptedTransport(json_reply(KEY_SET)))
     return Outcome((await ask(required(verifier, wanting()), BEARER),))
@@ -348,6 +357,9 @@ ROWS: dict[str, Row] = {
             {TOKEN: stored(), f"revoked-sessions-before-{USER_ROW['id']}": json.dumps("soon")}
         ),
         (401, 401),
+    ),
+    "a user that is not the session's, from a store of the application's": Row(
+        UNUSABLE, another_user, (401, 401)
     ),
     "a model wanting a field, from a cookie": Row(WANTED, cookie_wanting, (401,)),
     "a model wanting a field, from a bearer token": Row(WANTED, bearer_wanting, (401,)),
