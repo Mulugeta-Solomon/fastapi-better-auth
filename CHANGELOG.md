@@ -79,14 +79,13 @@ Nothing yet.
   with the secret, and your server has to set that cookie again in its answer. An application that
   started before stops with a `ConfigurationError` if the secret is not the server's, if
   `cookie_name`, `secure_prefix` or `secure_cookies` do not spell the server's cookie, if the server
-  runs the `customSession` plugin on Better Auth before 1.7.8, if a proxy removes `set-cookie` or
-  sets that cookie on every answer, or if a `Transport` of your own hands over only one of several
-  `Set-Cookie` lines. One that runs neither `auth.startup()` nor `auth.lifespan` starts. With a
-  wrong secret or cookie name, nobody is signed in there, as before; in the other cases, each
-  request with a correctly signed session cookie is a `500`. Startup now also needs the auth
-  server's database: that cookie is the first request that reads it. An answer to the made-up bearer
-  token that is not `200` with `null`, and no temporary status, is refused as well: a `401` or a
-  login page from a proxy, for example.
+  runs the `customSession` plugin on Better Auth before 1.7.8, if a proxy removes `set-cookie`, or
+  if a `Transport` of your own hands over only one of several `Set-Cookie` lines. One that runs
+  neither `auth.startup()` nor `auth.lifespan` starts. With a wrong secret or cookie name, nobody is
+  signed in there, as before; in the other cases, each request with a correctly signed session
+  cookie is a `500`. Startup now also needs the auth server's database: that cookie is the first
+  request that reads it. An answer to the made-up bearer token that is not `200` with `null`, and no
+  temporary status, is refused as well: a `401` or a login page from a proxy, for example.
   [`requireSignature`](docs/better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential)
   says what to check. Without the flag nothing new is refused.
 
