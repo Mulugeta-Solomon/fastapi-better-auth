@@ -7,6 +7,7 @@ when it fails, however long it took, and none of them starts another.
 
 from __future__ import annotations
 
+import traceback
 from collections.abc import Mapping
 from typing import Any
 
@@ -70,6 +71,23 @@ async def test_requests_that_waited_out_a_slow_attempt_are_refused_with_it(label
     slow.server.instead = {}
     clock.advance(1)
     await verifier._ready()  # pyright: ignore[reportPrivateUsage]
+
+
+async def test_the_refusal_is_in_no_local_of_the_frame_that_raised_it() -> None:
+    """It is raised after its handler has ended, from a local. Left there, the error and its own
+    traceback would hold each other until a collection."""
+    slow = Slow(Clock(), StandIn(instead={BARE: TimeoutError()}))
+    with pytest.raises(AuthServiceUnavailable) as caught:
+        await built(slow)._ready()  # pyright: ignore[reportPrivateUsage]
+
+    frames = [
+        frame
+        for frame, _ in traceback.walk_tb(caught.value.__traceback__)
+        if frame.f_code.co_name == "_attempt_probe"
+    ]
+    assert frames, "the refusal did not come from the attempt"
+    held = [name for each in frames for name, at in each.f_locals.items() if at is caught.value]
+    assert held == []
 
 
 class Slow:
