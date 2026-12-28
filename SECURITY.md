@@ -236,7 +236,12 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   user model's own validator raises. Depending on the library, those frames come with the traceback
   that is logged when it raises
   something this library does not expect, with the cancellation when a request is cancelled
-  while it runs, and with its own errors when your code calls a session store directly. The
+  while it runs, and with its own errors when your code calls a session store directly. The same is
+  true of the answer such a library reads back. A request cancelled while the HTTP client waits for
+  the end of the auth server's answer, or closes it, leaves that answer, with the user and the
+  session in it, in the client's own frames. A reply that the Redis client had received when its
+  request was cancelled can stay in that connection's buffer, inside the client, until the
+  connection is opened again; it is not given to another lookup. The
   verified session is not scrubbed anywhere: your routes, rules and membership lookups receive
   it, the frames that pass it to them hold it, and in cookie mode its `raw` mapping carries the
   stored row, token included; its `repr` and `str` show the keys and no value, as do a stored
