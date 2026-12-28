@@ -758,9 +758,10 @@ PROFILE_FLAG = re.compile(r"--profile (\S+)")
 PROFILED_FILES = (TEST, CANARY, ROOT / "CONTRIBUTING.md", ROOT / "harness" / "README.md")
 MYSQL_CALL = re.compile(r"-f harness/mysql/docker-compose\.yml (?!.*(?<!\S)(?:-f|--file)(?!\S))")
 """A command on the MySQL harness's file and no other. That file declares no profile."""
-PROFILED_CALLS = 18
+PROFILED_CALLS = 21
 """test.yml's up, logs and down for the e2e job, for e2e-floors and for mysql, canary.yml's two ups and
-two logs, CONTRIBUTING.md's up, down and override up, and harness/README.md's up and override up:
+two logs, CONTRIBUTING.md's up, down and override up and its up and down for mysql, and
+harness/README.md's up, override up and up for mysql:
 a locator that found fewer is broken."""
 
 
