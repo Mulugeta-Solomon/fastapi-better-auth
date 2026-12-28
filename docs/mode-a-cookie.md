@@ -196,18 +196,21 @@ first request, with a token it makes up:
   A Redis user who may not read one of the two keys is found out here.
 - **A store of your own** gets one `fetch_session_by_token()`. Whatever it answers is fine: a record,
   `None`, or a `SessionError` for a token it does not know. An `AuthServiceUnavailable`, or an error
-  of any other class, is not.
+  of any other class, is not. No request is there yet, so it must not need one, and a pool that your
+  lifespan opens has to be open before `auth.startup()`.
 
 A store that cannot answer stops the application with a `ConfigurationError`, and so does one that
-cannot be reached: without its store this mode serves nobody. The message names the store's class,
+cannot be reached: without its store this mode serves nobody. That stops the whole application, also
+while another verifier of the same `BetterAuth` could serve. The message names the store's class,
 the driver's error class and its SQLSTATE, and nothing of the driver's text. A store that does not
 answer at all stops it after 30 seconds, or after `lookup_timeout` where that is longer;
 `lookup_timeout=None` does not lift this limit. What that means for a synchronous driver is in
 [Session stores](stores.md#reading-the-schema-at-startup).
 
 The lookup is no user's: it counts in no [`auth.outages()`](outages.md) and writes no line about an
-outage. It does not prove the shared secret, the cookie's name, or that the store is the one Better
-Auth writes to. For the secret, compare [the fingerprint](shared-secret.md).
+outage. It does not prove the shared secret, the cookie's name, that the store is the one Better Auth
+writes to, or that a lookup is faster than `lookup_timeout`. For the secret, compare
+[the fingerprint](shared-secret.md).
 
 ## What Mode A refuses, and when
 

@@ -215,10 +215,13 @@ class JwtVerifier:
         `WARNING` a failed fetch always writes, and the next fetch is a token's. A wrong answer is
         no reason to stop either while a key set fetched before is still honoured.
 
-        One call waits for the auth server as long as its transport does, and 30 seconds at most.
+        One call waits for the auth server as long as its transport does, and is cancelled after 30
+        seconds. It spends the window of ten seconds between two fetches, as any fetch does.
 
         Raises:
-            ConfigurationError: A wrong answer. The message names the address and what was wrong.
+            ConfigurationError: A wrong answer. The message names the address and what was wrong. An
+                error of this library's that a transport raises itself leaves as it is; a second
+                call in the ten seconds after it raises this one, with the first one's class.
         """
         starved: MemoryError | None = None
         try:

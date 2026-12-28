@@ -422,7 +422,9 @@ with SQLAlchemy 2.0.24 and 2.1.9). See
   four internal shapes: the `session` and `user` tables' column names, the secondary-storage key
   (the raw session token, with no namespace), the JSON that key holds (`{session, user}`), and,
   from better-auth 1.7.16, the key `revoked-sessions-before-<userId>` (a time in milliseconds,
-  as digits). The first three are asserted against a running better-auth in the conformance lane, in
+  as digits). A server wired through `auth.lifespan` does not start if the store cannot read the
+  tables, or either key; whether what it reads there still means the same is not checked at the
+  start. The first three are asserted against a running better-auth in the conformance lane, in
   both of its topologies. The fourth is asserted, after "revoke all sessions" and after an admin
   ban, wherever the running server has written it: a session key put back there must be refused
   by Better Auth and by this library alike. Which servers can write it was read from each

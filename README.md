@@ -157,7 +157,7 @@ auth = BetterAuth(
 )
 CurrentSession = Annotated[Session[User], Depends(auth.current_session())]
 
-# In production, add lifespan=auth.lifespan so the readiness probe runs before traffic.
+# In production, add lifespan=auth.lifespan: every mode checks what it needs before traffic.
 app = FastAPI()
 
 

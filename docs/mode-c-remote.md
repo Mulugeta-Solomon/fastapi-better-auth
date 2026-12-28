@@ -118,7 +118,8 @@ app = FastAPI(lifespan=auth.lifespan)
 ```
 
 `FastAPI(lifespan=auth.lifespan)` runs `BetterAuth.startup()`, which runs each verifier's `prepare()`
-once — for this one, the probe. It starts with a single bare `get-session` request carrying no cookie,
+once — for this one, the probe; [Mode A](mode-a-cookie.md#start-up) and
+[Mode B](mode-b-jwt.md#start-up) have a check of their own. It starts with a single bare `get-session` request carrying no cookie,
 and asserts the contract Mode C rests on: reachable, `200`, `application/json`, body exactly
 `null`. A `base_path` that points at nothing is a `ConfigurationError` naming the URI it tried, at
 boot, rather than a 401 per request forever. It is also the backstop against a `Transport` that

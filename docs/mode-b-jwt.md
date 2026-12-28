@@ -65,15 +65,20 @@ app = FastAPI(lifespan=auth.lifespan)
 - **An auth server that cannot answer now does not stop it:** no connection, a timeout, a `408`, `425`,
   `429` or any `5xx`, or an answer that is over the size cap or content-encoded, whose status is not
   known. This mode outlives the auth server. The application starts, one `WARNING` names the cause,
-  and tokens are refused until a fetch succeeds. The next fetch starts no sooner than ten seconds
-  after the start of this one.
+  and tokens are refused until a fetch succeeds. A proxy that answers a `404` or a page of its own
+  while the server is down is a wrong answer, and does stop it.
 - **A key set with no keys in it does not stop it either,** and is the same `WARNING`. Better Auth
   answers one when `rotationInterval` is set and every key is past its grace period; it makes the
   next key with the next token it signs.
 
-It is one fetch, with the transport's own timeout, and it never waits longer than 30 seconds. It does
-not prove that a token will verify: `base_url` can be a server's right address and still not its
-`baseURL`.
+It is one fetch, with the transport's own timeout, and it is cancelled after 30 seconds; a `Transport`
+of your own that cannot be cancelled holds the start for longer. The next fetch starts no sooner than
+ten seconds after the start of this one, also when this one succeeded. So a token signed with a key
+that was made after it can be refused for up to ten seconds.
+
+A wrong answer stops the whole application, also while another verifier of the same `BetterAuth` could
+serve. A start that succeeds does not prove that a token will verify: `base_url` can be a server's
+right address and still not its `baseURL`.
 
 ## Call the factory
 

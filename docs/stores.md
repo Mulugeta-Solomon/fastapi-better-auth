@@ -572,6 +572,10 @@ driver's own `connect_timeout`. `connect()` has no limit of its own.
 asynchronous driver and redis-py keep in their pool belong to the loop that opened them. After
 `asyncio.run(auth.startup())` in a script that then runs the server, the first request can be refused.
 
+**With several workers, one that cannot start can make the server stop the others too,** as uvicorn
+does. So a worker that is replaced while the database is away can take healthy ones with it. That
+holds for `auth.startup()` in every mode, and for `connect()` in a lifespan.
+
 ## Integer and uuid ids
 
 Better Auth can let the database generate ids (`advanced.database.generateId: "serial"` or

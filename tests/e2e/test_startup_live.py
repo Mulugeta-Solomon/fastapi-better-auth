@@ -118,9 +118,13 @@ async def redis_user(redis_harness: str) -> AsyncIterator[Any]:
     try:
         yield allowed
     finally:
-        await client.aclose()
-        await owner.execute_command("ACL", "DELUSER", name)
-        await owner.aclose()
+        try:
+            await client.aclose()
+        finally:
+            try:
+                await owner.execute_command("ACL", "DELUSER", name)
+            finally:
+                await owner.aclose()
 
 
 @pytest.mark.anyio
@@ -184,6 +188,7 @@ async def test_the_first_live_token_finds_the_key_set_that_start_up_fetched(
         transport = Counted(inner)
         verifier = JwtVerifier(base_url=harness, transport=transport)
         await BetterAuth(verifiers=[verifier]).startup()
+        assert transport.calls == 1, "start-up fetched it"
         session = await verifier.verify(live_token, User)
 
     assert session.user.id

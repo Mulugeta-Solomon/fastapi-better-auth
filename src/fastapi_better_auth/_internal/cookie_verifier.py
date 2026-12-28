@@ -294,7 +294,8 @@ class CookieVerifier:
         `RedisSessionStore` a second `GET` proves the key of a user's revocation time. A store of
         your own gets the one lookup, and whatever it answers is fine: a record, a miss, or a
         `SessionError` for a token it does not know. The shared secret and the cookie name are not
-        proven, and neither is that a real session is there.
+        proven, and neither is that a real session is there or that a lookup is faster than
+        `lookup_timeout`. It runs outside any request.
 
         Every call makes the lookup again; nothing is remembered, a failure included. It counts in
         no `auth.outages()` and writes no outage line. It is given 30 seconds, or `lookup_timeout`
@@ -303,7 +304,7 @@ class CookieVerifier:
 
         Raises:
             ConfigurationError: What the store raises itself, such as for a missing table, or that
-                the store could not answer, or not in time. The message names the store's class,
+                the store could not answer, or not in time, whatever it answers after that. The message names the store's class,
                 the driver's error class and its SQLSTATE, and nothing of the driver's text.
         """
         starved: MemoryError | None = None

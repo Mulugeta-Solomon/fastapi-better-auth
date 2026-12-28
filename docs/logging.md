@@ -68,7 +68,8 @@ More lines at `WARNING`, and how often some of the lines named above are logged:
   because the first fetch failed or the set is older than `max_stale`, the line says that every
   token is refused until a fetch succeeds. A cancelled fetch logs nothing. The fetch at start-up is
   logged the same way, also when its answer stops the application. A key set with no keys in it gets
-  the line there too. In Mode B and in Mode C, one of this library's other errors raised by a
+  the line there too. One that holds keys, and none this verifier can use, does not: it stops the
+  start, and the error alone says so. In Mode B and in Mode C, one of this library's other errors raised by a
   `Transport` of your own, such as `ConfigurationError`, leaves as it is and gets no such line.
 - **Mode A store lookups that passed `lookup_timeout`.** The kind is `LookupDeadlineExceeded`, with
   no SQLSTATE. It follows the once-per-kind rule above: one line, then nothing until a lookup

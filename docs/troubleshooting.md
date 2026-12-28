@@ -59,6 +59,9 @@ answer it. The `ConfigurationError` names the store's class and the driver's err
   reached, or refused the login.
 - A class of your own: a store you wrote raised it. For a token it does not know, a store answers
   `None`; it is asked for one here, also in a test that runs the lifespan.
+- `RuntimeError`, `AttributeError` or `InterfaceError`, only in a test suite: the application was
+  started a second time, on another event loop. See
+  [Testing](testing.md#when-the-application-has-a-lifespan).
 
 A message about a missing table or column comes from the store itself. See
 [Mode A](mode-a-cookie.md#start-up).
@@ -71,8 +74,9 @@ use. The `ConfigurationError` names the address. "answered 404": the
 redirect or a page that is not JSON: something else answers at that address. "holds no key this
 verifier can use": the server signs with another algorithm than `algorithms=` accepts. Name the
 server's in `algorithms=`, or change the server's `jwks.keyPairConfig`. A server that has just been
-switched may publish the new key only with the next token it signs. An auth server that is down does
-not stop the start. See [Mode B](mode-b-jwt.md#start-up).
+switched may publish the new key only with the next token it signs. An auth server that gives no
+answer, or a `5xx`, does not stop the start; a proxy that answers a `404` or a page of its own in its
+place does. See [Mode B](mode-b-jwt.md#start-up).
 
 ## Mode C: the application does not start
 

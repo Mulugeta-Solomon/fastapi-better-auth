@@ -136,6 +136,18 @@ def client():
         yield http
 ```
 
+## When the application has a lifespan
+
+`with TestClient(app)` runs the lifespan. With `auth.lifespan`, or `auth.startup()` in one of your own,
+the store and the key set are asked for real; an override does not change that, so give the test
+application a stub store and a stub `Transport`. `TestClient(app)` without `with` runs no lifespan.
+
+An application that is started twice, each time on an event loop of its own, can fail at the second
+start: asyncpg and redis-py keep connections that belong to the first loop. Close them in the lifespan,
+after the `yield`: `await engine.dispose()`, `await store.aclose()` for a `RedisSessionStore(url=...)`,
+or `aclose()` on a client of your own. An application per test, or one `TestClient` for all of them,
+works too.
+
 ## Moving the verifier's clock
 
 `CookieVerifier` and `RemoteVerifier` refuse a session whose `expiresAt` has passed themselves; no
