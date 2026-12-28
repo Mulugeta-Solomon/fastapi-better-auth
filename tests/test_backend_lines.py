@@ -113,7 +113,7 @@ def plant(
     base: tuple[str, str] = ("18.7", "8.10"),
     backends: Mapping[str, tuple[str, str]] | None = None,
 ) -> pathlib.Path:
-    """A tree like the repository's: the base file and one override per backend line."""
+    """A tree like the repository's: the base file, one override per backend line, and MySQL's."""
     lines = {"postgres-17-redis-7.4": ("17.12", "7.4"), "newest": ("19.0", "8.12")}
     harness = root / "harness"
     harness.mkdir(parents=True)
@@ -123,6 +123,9 @@ def plant(
         directory = harness / "backends" / name
         directory.mkdir(parents=True)
         (directory / "docker-compose.yml").write_text(override(postgres, redis), encoding="utf-8")
+    (harness / "mysql").mkdir()
+    mysql = f"services:\n  mysql:\n    image: mysql:8.4.13@sha256:{DIGEST}\n"
+    (harness / "mysql" / "docker-compose.yml").write_text(mysql, encoding="utf-8")
     return root
 
 

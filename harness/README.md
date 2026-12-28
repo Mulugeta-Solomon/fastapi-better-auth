@@ -171,6 +171,29 @@ the others; unset, no such plugin is loaded. It returns `user` and `session` as 
 `tests/e2e/test_unknown_session_live.py` reads what `get-session` answers, there and on the other
 servers, to a cookie whose session does not exist.
 
+### MySQL
+
+`mysql/docker-compose.yml` is a harness of its own, with one MySQL server and two Better Auth
+servers built from the same `auth-server/`:
+
+```bash
+docker compose -f harness/mysql/docker-compose.yml up --build -d --wait
+```
+
+| Service | Port | Notes |
+|---|---|---|
+| `mysql` | 13306 | Two databases, `harness` and `harness_serial` (`mysql/databases.sql`) |
+| `auth-mysql` | 3110 | Text ids, `TZ=UTC`, and `mysql2`'s `timezone` left out |
+| `auth-mysql-serial` | 3111 | Serial ids, `TZ=Asia/Tokyo`, and `mysql2`'s `timezone` set to `"Z"` |
+
+The scheme of `DATABASE_URL` picks the driver in `auth-server/src/database.mjs`, and
+`MYSQL_TIMEZONE` sets that `timezone`. The ports move with `HARNESS_MYSQL_PORT`,
+`HARNESS_AUTH_MYSQL_PORT` and `HARNESS_AUTH_MYSQL_SERIAL_PORT`. The e2e fixture is `mysql_server`.
+[CONTRIBUTING.md](../CONTRIBUTING.md#the-tests-on-mysql) has the commands that run the tests.
+
+It is a file of its own and not a profile, because every command on the main file starts every
+profile that file declares.
+
 ## Seeded users
 
 | Email | Password | Role |

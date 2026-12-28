@@ -60,8 +60,9 @@ lowest declared dependency versions, and on the next Python pre-release (advisor
 
 ## The live conformance tests
 
-The tests marked `e2e` run against real Better Auth servers. They are excluded by default
-(`addopts = "-m 'not e2e'"` in `pyproject.toml`), so `uv run pytest -q` never needs Docker.
+The tests marked `e2e` and those marked `mysql` run against real Better Auth servers. Both are
+excluded by default (`addopts = "-m 'not e2e and not mysql'"` in `pyproject.toml`), so
+`uv run pytest -q` never needs Docker.
 
 The servers are defined in `harness/docker-compose.yml`: Better Auth on Node with Postgres, and
 optional profiles for Redis secondary storage, the strict `bearer` posture, a rate-limited
@@ -98,6 +99,24 @@ the tests read the same variables. The tests can also be pointed at other server
 volume created before the serial and uuid databases existed lacks them: take the harness down with
 `down -v` once. Locally, a test whose profile is not running is skipped with a reason; in CI it
 fails. `harness/README.md` describes each server.
+
+### The tests on MySQL
+
+The tests marked `mysql` have a harness of their own, `harness/mysql/docker-compose.yml`, and need
+the drivers in the `mysql` dependency group:
+
+```bash
+uv sync --locked --group mysql
+docker compose -f harness/mysql/docker-compose.yml up --build -d --wait
+uv run --no-sync pytest tests/e2e -m mysql -q
+docker compose -f harness/mysql/docker-compose.yml down -v
+```
+
+The test command is the one CI runs. A later `uv sync --locked` without the group takes the drivers
+out again.
+Its three ports are `HARNESS_MYSQL_PORT`, `HARNESS_AUTH_MYSQL_PORT` and
+`HARNESS_AUTH_MYSQL_SERIAL_PORT`. A live module on MySQL is named `test_mysql_*.py` and has the
+`mysql` marker and not `e2e`; `tests/test_harness_mysql.py` holds that.
 
 ### Writing a live test
 

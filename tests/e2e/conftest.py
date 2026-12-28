@@ -6,7 +6,7 @@ import pathlib
 import secrets
 import subprocess
 import urllib.parse
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -40,6 +40,10 @@ AUTH_PRESERVE_PORT = harness_port("HARNESS_AUTH_PRESERVE_PORT", "3107")
 AUTH_CUSTOM_SESSION_PORT = harness_port("HARNESS_AUTH_CUSTOM_SESSION_PORT", "3108")
 POSTGRES_PORT = harness_port("HARNESS_POSTGRES_PORT", "15432")
 REDIS_PORT = harness_port("HARNESS_REDIS_PORT", "16379")
+# harness/mysql/docker-compose.yml, which the tests marked `mysql` run against.
+MYSQL_PORT = harness_port("HARNESS_MYSQL_PORT", "13306")
+AUTH_MYSQL_PORT = harness_port("HARNESS_AUTH_MYSQL_PORT", "3110")
+AUTH_MYSQL_SERIAL_PORT = harness_port("HARNESS_AUTH_MYSQL_SERIAL_PORT", "3111")
 
 HARNESS_URL = os.environ.get("HARNESS_URL", f"http://localhost:{AUTH_PORT}")
 REDIS_HARNESS_URL = os.environ.get("REDIS_HARNESS_URL", f"http://localhost:{AUTH_REDIS_PORT}")
@@ -233,7 +237,18 @@ def harness_sql(sql: str, *, database: str = DEFAULT_DATABASE) -> None:
         )
 
 
-def _reachable(url: str, *, label: str, profile: str | None = None, note: str = "") -> str:
+BASE_COMPOSE = "harness/docker-compose.yml"
+MYSQL_COMPOSE = "harness/mysql/docker-compose.yml"
+
+
+def _reachable(
+    url: str,
+    *,
+    label: str,
+    profile: str | None = None,
+    note: str = "",
+    compose: str = BASE_COMPOSE,
+) -> str:
     """Skip locally when a harness posture is down; fail in CI, where a silent skip is worse.
 
     The message names the posture and the exception's type, never the URL, which an operator
@@ -248,7 +263,7 @@ def _reachable(url: str, *, label: str, profile: str | None = None, note: str = 
         gap = f"{label} harness not reachable at its /healthz ({type(exc).__name__})"
         environment_gap(
             f"{gap}; {note}" if note else gap,
-            provide=f"start it with docker compose -f harness/docker-compose.yml{flag} up -d --wait",
+            provide=f"start it with docker compose -f {compose}{flag} up -d --wait",
         )
     return url
 
@@ -394,6 +409,37 @@ def id_mode_server(request: pytest.FixtureRequest) -> IdModeServer:
     return IdModeServer(mode, base, store_url)
 
 
+@dataclass(frozen=True)
+class MysqlServer:
+    """One Better Auth server of the MySQL harness: its id mode (`text` or `serial`), its base URL
+    once its /healthz has answered, and the database it migrated."""
+
+    mode: str
+    base: str
+    database: str
+
+
+MYSQL_SERVERS = {
+    "text": (f"http://localhost:{AUTH_MYSQL_PORT}", "harness"),
+    "serial": (f"http://localhost:{AUTH_MYSQL_SERIAL_PORT}", "harness_serial"),
+}
+"""Each server of `harness/mysql/docker-compose.yml`, by id mode: its URL and its database."""
+
+
+def mysql_server_up(mode: str) -> MysqlServer:
+    """The MySQL harness's server in this id mode, once its /healthz has answered."""
+    url, database = MYSQL_SERVERS[mode]
+    base = _reachable(url, label=f"MySQL {mode}-id", compose=MYSQL_COMPOSE)
+    return MysqlServer(mode, base, database)
+
+
+@pytest.fixture(scope="session", params=tuple(MYSQL_SERVERS), ids=tuple(MYSQL_SERVERS))
+def mysql_server(request: pytest.FixtureRequest) -> MysqlServer:
+    """Each server of the MySQL harness in turn, asked once and first, so a test that takes this one
+    opens no database connection while its server is down."""
+    return mysql_server_up(cast("str", request.param))
+
+
 @pytest.fixture(scope="session")
 def secret() -> bytes:
     return HARNESS_SECRET.encode()
@@ -463,7 +509,7 @@ def sign_out(base: str, cookie: str) -> None:
     assert resp.status_code == 200, response_note(resp)
 
 
-def admin_post(base: str, path: str, body: dict[str, str], cookie: str) -> httpx.Response:
+def admin_post(base: str, path: str, body: Mapping[str, object], cookie: str) -> httpx.Response:
     return httpx.post(
         f"{base}/api/auth/admin/{path}",
         json=body,

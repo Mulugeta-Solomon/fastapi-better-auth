@@ -302,6 +302,16 @@ file, its leg or its Dependabot block, and this table is held to the files the s
 The canary runs on the default line, `postgres-18-redis-8.10`. The first canary run on this line
 was 46366887889 of 2026-11-30; canary runs before it used Postgres 17.5 and Redis 7.4.
 
+### MySQL
+
+| Server | Drivers | Compose file | Job | When |
+|---|---|---|---|---|
+| MySQL 8.4 | `asyncmy` for `SqlAlchemySessionStore`, `PyMySQL` for `SyncStoreAdapter` | `harness/mysql/docker-compose.yml` | `e2e (mysql-8.4, advisory)` | every pull request, and every push to `main` |
+
+The job runs the tests marked `mysql`, on the tables Better Auth's own migration makes, with text
+ids and with serial ones. It is advisory: a failure there does not block a merge. The exact server
+is pinned in the compose file, and the exact drivers in `uv.lock`.
+
 ## Python
 
 | Python | Lane |

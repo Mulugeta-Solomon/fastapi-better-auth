@@ -36,6 +36,7 @@ RELEASE = WORKFLOWS / "release.yml"
 CANARY = WORKFLOWS / "canary.yml"
 DEPENDABOT = ROOT / ".github" / "dependabot.yml"
 COMPOSE = ROOT / "harness" / "docker-compose.yml"
+MYSQL_COMPOSE = ROOT / "harness" / "mysql" / "docker-compose.yml"
 DOCKERFILE = ROOT / "harness" / "auth-server" / "Dockerfile"
 E2E_CONFTEST = ROOT / "tests" / "e2e" / "conftest.py"
 
@@ -74,8 +75,8 @@ WHOLE_SUITE_MINUTES = 25
 WHOLE_SUITE = re.compile(r"^        run: uv run (?:--frozen )?pytest (?!.*-m )", re.MULTILINE)
 """A step that runs pytest with no `-m`: the whole unit suite."""
 RUNS_ON = re.compile(r"^    runs-on:", re.MULTILINE)
-MIN_RUNNER_JOBS = 17
-"""test.yml's eight, release.yml's three and canary.yml's six: a locator that found fewer is broken."""
+MIN_RUNNER_JOBS = 18
+"""test.yml's nine, release.yml's three and canary.yml's six: a locator that found fewer is broken."""
 UNLOCKED_SYNC_JOBS = {"floors", "e2e-floors"}
 """`floors` and `e2e-floors` re-lock with `--resolution lowest-direct` on purpose and then sync
 `--frozen`."""
@@ -703,18 +704,18 @@ def test_the_report_job_still_waits_for_every_job_it_reads() -> None:
 # --- harness and Dependabot -------------------------------------------------------------------
 
 
-def compose_services() -> dict[str, str]:
+def compose_services(path: pathlib.Path = COMPOSE) -> dict[str, str]:
     """Each compose service's text, keyed by its name."""
-    body = COMPOSE.read_text(encoding="utf-8").split("\nservices:\n", 1)[1]
+    body = path.read_text(encoding="utf-8").split("\nservices:\n", 1)[1]
     names = JOB.findall(body)
     assert names, "no services found in the compose file"
     return dict(zip(names, JOB.split(body)[2::2], strict=True))
 
 
-def published_ports() -> dict[str, tuple[str, int, int]]:
+def published_ports(path: pathlib.Path = COMPOSE) -> dict[str, tuple[str, int, int]]:
     """service -> (host-port variable, its default, container port), from each port mapping."""
     found: dict[str, tuple[str, int, int]] = {}
-    for service, text in compose_services().items():
+    for service, text in compose_services(path).items():
         for mapping in re.findall(r'^\s+- "([^"]+)"$', text, re.MULTILINE):
             match = PORT_MAPPING.fullmatch(mapping)
             assert match, f"{service}: {mapping} is not 127.0.0.1:${{HARNESS_*_PORT:-n}}:n"
@@ -756,9 +757,12 @@ COMPOSE_MENTION = re.compile(r"^(?!\s*#).*\bdocker[ -]compose\s", re.MULTILINE)
 or wrapped in `sh -c` is a call the locator above would not see."""
 PROFILE_FLAG = re.compile(r"--profile (\S+)")
 PROFILED_FILES = (TEST, CANARY, ROOT / "CONTRIBUTING.md", ROOT / "harness" / "README.md")
-PROFILED_CALLS = 15
-"""test.yml's up, logs and down for the e2e job and again for e2e-floors, canary.yml's two ups and
-two logs, CONTRIBUTING.md's up, down and override up, and harness/README.md's up and override up:
+MYSQL_CALL = re.compile(r"-f harness/mysql/docker-compose\.yml (?!.*(?<!\S)(?:-f|--file)(?!\S))")
+"""A command on the MySQL harness's file and no other. That file declares no profile."""
+PROFILED_CALLS = 21
+"""test.yml's up, logs and down for the e2e job, for e2e-floors and for mysql, canary.yml's two ups and
+two logs, CONTRIBUTING.md's up, down and override up and its up and down for mysql, and
+harness/README.md's up, override up and up for mysql:
 a locator that found fewer is broken."""
 
 
@@ -772,6 +776,31 @@ def declared_profiles() -> set[str]:
     return set(found)
 
 
+def profile_problem(args: str, profiles: set[str]) -> str | None:
+    """What a compose command's profiles get wrong: all of the base file's, or none for MySQL's."""
+    wanted = set[str]() if MYSQL_CALL.match(args) else profiles
+    found = set(PROFILE_FLAG.findall(args))
+    return None if found == wanted else f"{args}: starts {sorted(found)}, not {sorted(wanted)}"
+
+
+@pytest.mark.parametrize(
+    ("args", "wrong"),
+    [
+        ("--profile redis --profile strict up -d", False),
+        ("--profile redis up -d", True),
+        ("up -d", True),
+        ("-f harness/mysql/docker-compose.yml up -d", False),
+        ("-f harness/mysql/docker-compose.yml --profile redis up -d", True),
+        ("-f harness/docker-compose.yml -f harness/mysql/docker-compose.yml up -d", True),
+        ("-f harness/mysql/docker-compose.yml -f harness/docker-compose.yml up -d", True),
+    ],
+)
+def test_a_planted_command_with_the_wrong_profiles_is_named(args: str, wrong: bool) -> None:
+    """Only a command on the MySQL file alone may name no profile: beside the base file it would
+    start that file's servers without their postures."""
+    assert (profile_problem(args, {"redis", "strict"}) is not None) is wrong
+
+
 def test_every_harness_command_starts_every_profile_the_compose_file_declares() -> None:
     """A posture no command starts is a server no lane tests: its live tests skip locally and fail
     in CI, or, in a doc, a reader runs a harness that is missing one."""
@@ -783,8 +812,9 @@ def test_every_harness_command_starts_every_profile_the_compose_file_declares() 
     assert profiles, "no profile found in the compose file; this would check nothing"
     assert len(calls) == PROFILED_CALLS, calls
     assert mentions == PROFILED_CALLS, "a compose command that does not start its line"
-    for name, args in calls:
-        assert set(PROFILE_FLAG.findall(args)) == profiles, (name, args)
+    wrong = [(name, found) for name, args in calls if (found := profile_problem(args, profiles))]
+    assert wrong == []
+    assert not PROFILES_KEY.search(MYSQL_COMPOSE.read_text(encoding="utf-8"))
 
 
 def test_the_e2e_defaults_follow_the_compose_defaults() -> None:
@@ -854,6 +884,7 @@ def test_the_canary_version_override_is_retried_but_still_fails_loudly() -> None
         ("npm", "/harness/auth-server"),
         ("docker", "/harness/auth-server"),
         ("docker-compose", "/harness"),
+        ("docker-compose", "/harness/mysql"),
     ],
 )
 def test_dependabot_watches_every_pinned_surface(ecosystem: str, directory: str) -> None:
