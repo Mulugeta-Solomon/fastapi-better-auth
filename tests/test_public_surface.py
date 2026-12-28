@@ -12,6 +12,7 @@ import contextlib
 import dataclasses
 import enum
 import functools
+import json
 import os
 import pathlib
 import subprocess
@@ -294,6 +295,16 @@ def test_a_default_with_no_stable_text_is_refused_rather_than_written() -> None:
         script.read_names({"Thing": holds_an_object}, root=__name__)
 
 
+def test_a_decorator_that_shows_the_parameters_of_the_function_beneath_is_refused() -> None:
+    def beneath(value: str, *, field: str = "url") -> None: ...
+
+    @functools.wraps(beneath)
+    def outer(value: str) -> None: ...
+
+    with pytest.raises(TypeError, match="wrapped by a decorator"):
+        script.read_names({"Thing": outer}, root=__name__)
+
+
 def test_an_annotation_that_is_not_source_text_is_refused() -> None:
     def evaluated(value) -> None: ...  # type: ignore[no-untyped-def]
 
@@ -326,7 +337,11 @@ def test_a_long_list_is_cut_and_a_change_of_layout_alone_is_said() -> None:
     committed = script.SURFACE_FILE.read_bytes()
 
     assert "only the file's layout" in script.failure(committed + b"\n", built)
-    assert "... and 9 more" in script.failure(b'{"names": {}, "package": {}}', built)
+
+    empty: dict[str, dict[str, object]] = {"names": {}, "package": {}}
+    beyond = len(script.differences(empty, built)) - script.MAX_LINES
+    assert beyond > 0
+    assert f"... and {beyond} more" in script.failure(json.dumps(empty).encode(), built)
 
 
 def test_the_command_writes_the_file_it_is_compared_with(

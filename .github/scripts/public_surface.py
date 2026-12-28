@@ -11,6 +11,9 @@ So an annotation is the source text (`from __future__ import annotations` keeps 
 and anything evaluated is refused), a default is written only for the types `text_of` knows (no
 `repr` of an object, which could hold an address, a path or a secret), and nothing a dependency
 puts on a class is read.
+
+What a name in an annotation stands for (`UserId`, `UpstreamDatetime`) is not recorded, nor what a
+model or a dataclass is set to do, such as `extra` or `frozen`: other tests hold those.
 """
 
 from __future__ import annotations
@@ -121,8 +124,14 @@ def form_of(function: Callable[..., object]) -> str:
 
 
 def function_entry(function: Callable[..., object], *, skip_first: bool) -> Surface:
+    form = form_of(function)
+    if hasattr(function, "__wrapped__") and not form.endswith("context manager"):
+        raise TypeError(
+            f"{function.__name__} is wrapped by a decorator, so its signature is that of the"
+            " function beneath and may not be what it accepts: write the parameters out"
+        )
     entry: Surface = {
-        "form": form_of(function),
+        "form": form,
         "parameters": parameters_of(function, skip_first=skip_first),
     }
     returns = inspect.signature(function).return_annotation
