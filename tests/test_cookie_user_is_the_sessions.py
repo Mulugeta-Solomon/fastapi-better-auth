@@ -2,7 +2,8 @@
 
 The library's stores compare the two ids themselves. A store of the application's own may not, and
 the user it hands over is the one the request is signed in as. So the verifier compares the
-session's `user_id` with the user's `id`, for every store, wherever the user came from.
+session's `user_id` with the user's `id`, for every store, wherever the user came from, and with the
+`id` in the user's payload, which is what the application's user model is made of.
 
 Both are compared as text, because such a store may hand over a number or a uuid on either side.
 """
@@ -13,18 +14,24 @@ import enum
 import hmac
 import logging
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
+from pydantic import field_validator
 
-from fastapi_better_auth import SessionExpired, SessionRevoked, StoredUser
+from fastapi_better_auth import (
+    InvalidCredential,
+    SessionExpired,
+    SessionRevoked,
+    StoredUser,
+    User,
+)
 from fastapi_better_auth._internal.reasons import fingerprint
 from tests.cookies import (
     CAPTURED_TOKEN,
     COOKIE,
     FAR_PAST,
-    USER_PAYLOAD,
     http,
     run,
     sign,
@@ -81,8 +88,29 @@ def said(records: list[logging.LogRecord]) -> list[str]:
     return [record.getMessage() for record in records if record.name == LIBRARY_LOGGER]
 
 
-async def asked(store: OneSession) -> Any:
-    return await run(verifier(store=store), http(cookie=f"{COOKIE}={sign(CAPTURED_TOKEN)}"))  # type: ignore[arg-type]
+class AnyId(User):
+    """A model that takes any id as it is, and needs none."""
+
+    id: Any = None
+
+
+async def asked(store: OneSession, model: type[User] = AnyId) -> Any:
+    connection = http(cookie=f"{COOKIE}={sign(CAPTURED_TOKEN)}")
+    return await run(verifier(store=store), connection, model)  # type: ignore[arg-type]
+
+
+def in_the_record(session_user: Any, identifier: Any, **fields: Any) -> StoredUser:
+    """A user with this id on the record, and none in the payload."""
+    return stored_user(id=identifier, payload={"email": "a@example.com"}, **fields)
+
+
+def in_the_payload(session_user: Any, identifier: Any, **fields: Any) -> StoredUser:
+    """The session's own id on the record, and this one in the payload."""
+    return stored_user(id=session_user, payload={"id": identifier}, **fields)
+
+
+Place = Callable[..., StoredUser]
+PLACED = pytest.mark.parametrize("place", [in_the_record, in_the_payload])
 
 
 EMBEDDED = pytest.mark.parametrize("embed", [True, False], ids=["embedded", "by id"])
@@ -90,10 +118,11 @@ EMBEDDED = pytest.mark.parametrize("embed", [True, False], ids=["embedded", "by 
 
 @pytest.mark.anyio
 @EMBEDDED
+@PLACED
 async def test_another_user_is_refused_with_one_warning(
-    embed: bool, records: list[logging.LogRecord]
+    place: Place, embed: bool, records: list[logging.LogRecord]
 ) -> None:
-    store = OneSession(OWN, stored_user(id=OTHER), embed=embed)
+    store = OneSession(OWN, place(OWN, OTHER), embed=embed)
 
     with pytest.raises(SessionRevoked) as caught:
         await asked(store)
@@ -107,10 +136,11 @@ async def test_another_user_is_refused_with_one_warning(
 
 @pytest.mark.anyio
 @EMBEDDED
+@PLACED
 async def test_it_is_said_before_the_other_user_s_ban_is_read(
-    embed: bool, records: list[logging.LogRecord]
+    place: Place, embed: bool, records: list[logging.LogRecord]
 ) -> None:
-    store = OneSession(OWN, stored_user(id=OTHER, banned=True), embed=embed)
+    store = OneSession(OWN, place(OWN, OTHER, banned=True), embed=embed)
 
     with pytest.raises(SessionRevoked) as caught:
         await asked(store)
@@ -144,14 +174,15 @@ BOTH_WAYS = {
 @pytest.mark.anyio
 @pytest.mark.parametrize("swapped", [False, True], ids=["this way", "the other way"])
 @pytest.mark.parametrize("pair", BOTH_WAYS.values(), ids=list(BOTH_WAYS))
+@PLACED
 async def test_one_id_in_two_types_is_one_user(
-    pair: tuple[Any, Any], swapped: bool, records: list[logging.LogRecord]
+    place: Place, pair: tuple[Any, Any], swapped: bool, records: list[logging.LogRecord]
 ) -> None:
     session_user, user = reversed(pair) if swapped else pair
 
-    session = await asked(OneSession(session_user, stored_user(id=user), embed=True))
+    session = await asked(OneSession(session_user, place(session_user, user), embed=True))
 
-    assert session.user.id == USER_PAYLOAD["id"]
+    assert session.user.id is (user if place is in_the_payload else None)
     assert said(records) == []
 
 
@@ -159,10 +190,44 @@ async def test_one_id_in_two_types_is_one_user(
 @pytest.mark.parametrize(
     ("session_user", "user"), [(OWN, OWN), (str(ONE), ONE), ("7", 7)], ids=["text", "uuid", "int"]
 )
-async def test_a_user_found_by_id_may_have_it_in_another_type(session_user: str, user: Any) -> None:
-    session = await asked(OneSession(session_user, stored_user(id=user), embed=False))
+@PLACED
+async def test_a_user_found_by_id_may_have_it_in_another_type(
+    place: Place, session_user: str, user: Any
+) -> None:
+    session = await asked(OneSession(session_user, place(session_user, user), embed=False))
 
-    assert session.user.id == USER_PAYLOAD["id"]
+    assert session.user.id is (user if place is in_the_payload else None)
+
+
+@pytest.mark.anyio
+@EMBEDDED
+@pytest.mark.parametrize("payload", [{}, {"id": None}], ids=["no id", "a null"])
+async def test_a_payload_without_an_id_is_the_user_model_s_to_judge(
+    payload: dict[str, Any], embed: bool, records: list[logging.LogRecord]
+) -> None:
+    store = OneSession(OWN, stored_user(id=OWN, payload=payload), embed=embed)
+
+    assert (await asked(store)).user.id is None
+    with pytest.raises(InvalidCredential) as caught:
+        await asked(store, User)
+
+    assert "payload rejected" in str(caught.value.reason)
+    assert [each for each in said(records) if "unusable" in each] == []
+
+
+@pytest.mark.anyio
+async def test_the_payload_s_own_value_is_compared_and_not_the_model_s() -> None:
+    """An application's model may make another id of it."""
+
+    class Prefixed(User):
+        @field_validator("id")
+        @classmethod
+        def _prefixed(cls, value: str) -> str:
+            return f"tenant-1:{value}"
+
+    session = await asked(OneSession(OWN, in_the_payload(OWN, OWN), embed=True), Prefixed)
+
+    assert session.user.id == f"tenant-1:{OWN}"
 
 
 TWO = {
@@ -173,7 +238,6 @@ TWO = {
     "a uuid and its text in upper case": (ONE, str(ONE).upper()),
     "a uuid and its text without hyphens": (ONE, ONE.hex),
     "a number and a float": (7, 7.0),
-    "nothing and text": (None, OWN),
     "two texts that utf-8 cannot write": (HIGH, LOW),
     "one that utf-8 cannot write and what stands for it": (HIGH, "?"),
 }
@@ -182,20 +246,31 @@ TWO = {
 @pytest.mark.anyio
 @pytest.mark.parametrize("swapped", [False, True], ids=["this way", "the other way"])
 @pytest.mark.parametrize("pair", TWO.values(), ids=list(TWO))
+@PLACED
 async def test_nothing_is_folded_trimmed_or_converted(
-    pair: tuple[Any, Any], swapped: bool, records: list[logging.LogRecord]
+    place: Place, pair: tuple[Any, Any], swapped: bool, records: list[logging.LogRecord]
 ) -> None:
     session_user, user = reversed(pair) if swapped else pair
 
     with pytest.raises(SessionRevoked) as caught:
-        await asked(OneSession(session_user, stored_user(id=user), embed=True))
+        await asked(OneSession(session_user, place(session_user, user), embed=True))
 
     assert caught.value.reason == REASON
     assert said(records) == [LINE]
 
 
 @pytest.mark.anyio
-async def test_the_two_are_compared_in_constant_time(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("session_user", "user"), [(None, OWN), (OWN, None)])
+async def test_a_record_with_no_id_is_nobody_s(session_user: Any, user: Any) -> None:
+    with pytest.raises(SessionRevoked):
+        await asked(OneSession(session_user, in_the_record(session_user, user), embed=True))
+
+
+@pytest.mark.anyio
+@PLACED
+async def test_the_two_are_compared_in_constant_time(
+    place: Place, monkeypatch: pytest.MonkeyPatch
+) -> None:
     compared: list[tuple[Any, Any]] = []
     real = hmac.compare_digest
 
@@ -206,7 +281,7 @@ async def test_the_two_are_compared_in_constant_time(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(hmac, "compare_digest", spy)
 
     with pytest.raises(SessionRevoked):
-        await asked(OneSession(OWN, stored_user(id=OTHER), embed=True))
+        await asked(OneSession(OWN, place(OWN, OTHER), embed=True))
 
     assert (OWN.encode(), OTHER.encode()) in compared
 
@@ -232,11 +307,17 @@ def held_by_the_library(error: BaseException, ignore: list[object]) -> list[str]
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("on_the_session", [True, False], ids=["the session's", "the user's"])
-async def test_an_id_that_has_no_text_is_the_application_s_error(on_the_session: bool) -> None:
+@pytest.mark.parametrize(
+    "store",
+    [
+        OneSession(NoText(), in_the_record(None, OWN), embed=True),
+        OneSession(OWN, in_the_record(OWN, NoText()), embed=True),
+        OneSession(OWN, in_the_payload(OWN, NoText()), embed=True),
+    ],
+    ids=["the session's", "the user's", "the payload's"],
+)
+async def test_an_id_that_has_no_text_is_the_application_s_error(store: OneSession) -> None:
     """It leaves as it is, as an error of the user model does: the dispatcher logs it and refuses."""
-    pair: tuple[Any, Any] = (NoText(), OWN) if on_the_session else (OWN, NoText())
-    store = OneSession(pair[0], stored_user(id=pair[1]), embed=True)
 
     with pytest.raises(LookupError, match="no text for this id") as caught:
         await asked(store)
@@ -247,10 +328,11 @@ async def test_an_id_that_has_no_text_is_the_application_s_error(on_the_session:
 
 @pytest.mark.anyio
 @EMBEDDED
+@PLACED
 async def test_an_interrupted_line_leaves_no_id_and_no_token_in_a_library_frame(
-    embed: bool,
+    place: Place, embed: bool
 ) -> None:
-    store = OneSession(OWN, stored_user(id=OTHER), embed=embed)
+    store = OneSession(OWN, place(OWN, OTHER), embed=embed)
 
     with interrupted_log(), pytest.raises(KeyboardInterrupt) as caught:
         await asked(store)

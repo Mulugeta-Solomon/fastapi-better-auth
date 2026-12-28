@@ -78,6 +78,7 @@ from tests.user_half import (
     library_holders,
     needled_user,
     outside_holders,
+    user_payload,
 )
 
 PYDANTIC_VALIDATING = "main.py:model_validate.obj"
@@ -159,6 +160,16 @@ COOKIE_ROWS: dict[str, Row] = {
     ),
     "a user that is not the session's": Row(
         lambda: embedded(needled_user(id="another-user")), SessionRevoked, "two different user ids"
+    ),
+    "by id, a payload that is not the session's user's": Row(
+        lambda: ByIdStore(needled_user(payload=user_payload(id="another-user"))),
+        SessionRevoked,
+        "two different user ids",
+    ),
+    "a payload that is not the session's user's": Row(
+        lambda: embedded(needled_user(payload=user_payload(id="another-user"))),
+        SessionRevoked,
+        "two different user ids",
     ),
     "by id, a user the model cannot parse": Row(
         lambda: ByIdStore(needled_user()), InvalidCredential, "payload rejected", Unparsable

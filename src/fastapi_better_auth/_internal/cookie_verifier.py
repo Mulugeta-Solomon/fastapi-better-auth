@@ -423,7 +423,7 @@ class CookieVerifier:
                     raise SessionRevoked(reason=f"the session's user is absent [{marker}]")
             # The library's stores have compared these already; a store of the application's own may
             # not, and `stored` is who the request is signed in as.
-            if not _is_one_id(record.user_id, stored.id):
+            if not _is_the_user(record.user_id, stored):
                 unusable(
                     "session",
                     "the store answered a user whose id is not the session's user id",
@@ -543,8 +543,26 @@ class CookieVerifier:
                 )
 
 
+def _is_the_user(session_user: object, user: StoredUser) -> bool:
+    """Whether a session's `user_id` names `user`, by its `id` and by the `id` in its payload.
+
+    The payload is what the user model is made of. Its own value is compared, because an
+    application's model may make another id of it, and a payload with none, or a null, is the
+    model's to judge.
+    """
+    own: object = None
+    try:
+        if not _is_one_id(session_user, user.id):
+            return False
+        own = user.payload.get("id")
+        return own is None or _is_one_id(session_user, own)
+    finally:
+        del user
+        session_user = own = None
+
+
 def _is_one_id(session_user: object, user: object) -> bool:
-    """Whether a session's `user_id` and its user's `id` are the same text, in constant time.
+    """Whether two ids are the same text, compared in constant time.
 
     Annotated `str` on the records, but a store of the application's own may hand over a number or
     a `uuid.UUID` on either side: those are compared as the text they write themselves as.

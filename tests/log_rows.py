@@ -207,9 +207,9 @@ async def cookie_wanting() -> Outcome:
     return Outcome((await ask(required(cookie_verifier(store), wanting()), COOKIE),))
 
 
-async def another_user() -> Outcome:
+async def another_user(**user_fields: Any) -> Outcome:
     """A store of the application's own that answers a session with somebody else."""
-    user = cookies.stored_user(id="another-user")
+    user = cookies.stored_user(**user_fields)
     store = cookies.FakeStore(sessions={TOKEN: cookies.stored_session(TOKEN, user=user)})
     current = required(cookie_verifier(store))
     answers = (await ask(current, COOKIE), await ask(current, COOKIE))
@@ -365,7 +365,10 @@ ROWS: dict[str, Row] = {
         (401, 401),
     ),
     "a user that is not the session's, from a store of the application's": Row(
-        UNUSABLE, another_user, (401, 401)
+        UNUSABLE, lambda: another_user(id="another-user"), (401, 401)
+    ),
+    "a payload that is not the session's user's, from a store of the application's": Row(
+        UNUSABLE, lambda: another_user(payload={"id": "another-user"}), (401, 401)
     ),
     "a model wanting a field, from a cookie": Row(WANTED, cookie_wanting, (401,)),
     "a model wanting a field, from a bearer token": Row(WANTED, bearer_wanting, (401,)),
