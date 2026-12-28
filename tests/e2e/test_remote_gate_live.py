@@ -64,7 +64,7 @@ pytestmark = [pytest.mark.e2e, pytest.mark.anyio]
 CSRF_REASON = "the probe carries no request at all; the rung is unit-tested"
 UPSTREAM_FIX = "bearer({ requireSignature: true })"
 UNCONTROLLED = "without a control"
-UNPROVEN = "did not clear a cookie signed with secret="
+UNPROVEN = "did not set it again"
 ANOTHER_SECRET = "a-secret-no-harness-server-was-given"
 CONTROLS = importlib.util.find_spec("fastapi_better_auth._internal.set_cookie") is not None
 """Whether the build under test controls the gate with `secret=` and says when nothing did."""

@@ -39,6 +39,7 @@ NAMED: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
     "no space after the comma": ("a=1,b=2", ("a", "b")),
     "padding around the name": ("a=1 ,\t b =2", ("a", "b")),
+    "a carriage return before the name": ("a=1,\r b=2", ("a", "b")),
     "a value with equals signs": ("a=x==; Path=/, b=y=z", ("a", "b")),
     "an empty value": ("a=, b=", ("a", "b")),
     "a comma in a value": (f"a=1,{VALUE}; Path=/, b=2", ("a", "b")),

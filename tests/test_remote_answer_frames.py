@@ -512,6 +512,14 @@ ANSWERS: dict[str, Answer] = {
         probed=False,
         bearer_rung=True,
     ),
+    "the bearer rung answered a 200 carrying the answer": Answer(
+        _whole(),
+        ConfigurationError,
+        "200 with a body that is not JSON null",
+        "remote_probe.py:_refuse_unjudged",
+        probed=False,
+        bearer_rung=True,
+    ),
     "an interrupt at the bearer rung's transient warning": Answer(
         _whole(status=503),
         KeyboardInterrupt,

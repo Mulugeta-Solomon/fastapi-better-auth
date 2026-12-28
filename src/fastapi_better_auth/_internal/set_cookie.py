@@ -5,8 +5,10 @@ may carry a comma of their own, so the header cannot be split into its cookies. 
 names: a cookie's name stands at the start or after a comma, with nothing but its `=` behind it,
 and the rest of a date meets a `;`, another comma or the end first.
 
-That misses no name, and it can read one that is none, out of a value such as `a=1,x=2`. The probe
-compares one answer with another, so such a name can only make it refuse a server.
+That misses no name, and it can read one that is none, out of a value such as `a=1,x=2`. In the
+answer to the made-up bearer token such a name can only make the probe refuse a server. In the other
+two it matters if it is spelled as the server's own cookie: in the bare answer it hides that cookie
+from the comparison, and in the answer to the signed cookie it is taken for that cookie.
 
 For the same reason a name can be a piece of a value, and a value is a credential. So no name leaves
 this module: a caller is handed digests, which it can compare and can print without harm.

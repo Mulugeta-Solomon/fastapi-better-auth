@@ -79,7 +79,7 @@ from .errors import AuthServiceUnavailable, BetterAuthError, ConfigurationError,
 from .once import Once, OnceByKey
 from .reasons import safe_label, status_label, status_number
 from .remote_outage import UpstreamOutage
-from .remote_response import JSON_MEDIA_TYPES
+from .remote_response import JSON_MEDIA_TYPES, is_cacheable_null
 from .set_cookie import UNREADABLE, cookie_mark, set_cookie_marks
 from .shared_secret import SharedSecret
 from .signing import signed_cookie_value
@@ -201,6 +201,8 @@ class _Reading:
     """What the rungs after the bare request keep of an answer."""
 
     status: int | None
+    null: bool
+    """Whether it is `200` with a JSON `null`, the answer to a request that has no session."""
     marks: frozenset[bytes]
     """The cookies it set, by `set_cookie_marks`."""
 
@@ -208,7 +210,9 @@ class _Reading:
 def _read(response: TransportResponse) -> _Reading:
     try:
         return _Reading(
-            status_number(response.status_code), set_cookie_marks(response.headers.get(SET_COOKIE))
+            status_number(response.status_code),
+            is_cacheable_null(response),
+            set_cookie_marks(response.headers.get(SET_COOKIE)),
         )
     finally:
         del response  # D-094: what upstream answered can name a session token.
@@ -341,12 +345,13 @@ async def _prove_the_control(
     outage: Once | None,
     unreachable: UpstreamOutage | None,
 ) -> None:
-    """Prove that this probe would have seen a permissive server clear its cookie.
+    """Prove that a cookie which Better Auth sets in answer to a cookie would have been seen here.
 
-    The bearer rung passes a server that set no new cookie, and so does whatever keeps that cookie
-    from arriving. A signed cookie of a session that does not exist is cleared in either posture, so
-    it has to come back cleared here too, by the name it was sent under. Any one secret will do: the
-    others may be on their way in or out of a rotation.
+    The bearer rung passes a server that set no new cookie, and a server whose cookie does not arrive
+    looks the same. Better Auth clears a signed cookie of a session that does not exist in either
+    posture, so the name it was sent under has to be set again by the answer. The name is all that is
+    read, not that its value is empty. Any one secret will do: the others may be on their way in or
+    out of a rotation.
 
     What it sends is signed with the real secret, so it is held to the rules of a real cookie: only
     the header dict has it, which is emptied in `_probe_get` and again here.
@@ -384,12 +389,14 @@ def _say_that_nothing_controlled_it(uri: str) -> None:
 def _refuse_unjudged(answer: _Reading, uri: str, outage: Once | None, *, sent: str) -> None:
     """Refuse an answer to `sent` from which nothing can be concluded.
 
-    Only `200` is what Better Auth itself answers. A cookie with no name to read cannot be told from
-    one the bare answer set too.
+    `get-session` answers `200` with `null` to a token or a cookie of no session. Anything else came
+    from elsewhere: a proxy, or a plugin of Better Auth that reads the same header, as the API-key
+    plugin can. It says nothing about the bearer plugin. A cookie with no name to read cannot be told
+    from one the bare answer set too.
     """
     _refuse_transient(answer.status, uri, outage)
-    if answer.status != 200 or UNREADABLE in answer.marks:
-        raise ConfigurationError(_unknown_posture_message(answer.status, uri, sent))
+    if not answer.null or UNREADABLE in answer.marks:
+        raise ConfigurationError(_unknown_posture_message(answer, uri, sent))
 
 
 def _unsigned_bearer_message(uri: str) -> str:
@@ -405,23 +412,31 @@ def _unsigned_bearer_message(uri: str) -> str:
 
 def _unproven_message(uri: str, cookie_name: str) -> str:
     return (
-        f"get-session at {uri} did not clear a cookie signed with secret= for a session that does"
-        " not exist, so RemoteVerifier(refuse_unsigned_bearer=True) cannot see whether an unsigned"
-        " bearer token is accepted. Check that secret= is the server's own secret; that the server"
-        f" names its session cookie {cookie_name!r} (cookie_name=, secure_prefix=,"
-        " secure_cookies=); that Better Auth is 1.7.8 or later if it runs the customSession plugin;"
-        " and that no proxy removes set-cookie. Or drop the flag to go back to the advisory check."
+        f"get-session at {uri} was sent a cookie signed with secret= for a session that does not"
+        " exist and did not set it again, so RemoteVerifier(refuse_unsigned_bearer=True) cannot see"
+        " whether an unsigned bearer token is accepted. Check that secret= is the server's own"
+        f" secret; that the server names its session cookie {cookie_name!r} (cookie_name=,"
+        " secure_prefix=, secure_cookies=); that Better Auth is 1.7.8 or later if it runs the"
+        " customSession plugin; that no proxy removes set-cookie; and that a Transport of your own"
+        " hands over every set-cookie line, joined with commas. Or drop the flag to go back to the"
+        " advisory check."
     )
 
 
-def _unknown_posture_message(status: int | None, uri: str, sent: str) -> str:
-    said = " and a set-cookie with no name" if status == 200 else ""
+def _unknown_posture_message(answer: _Reading, uri: str, sent: str) -> str:
+    if answer.null:
+        said = " with a set-cookie that names no cookie"
+    elif answer.status == 200:
+        said = " with a body that is not JSON null"
+    else:
+        said = ""
     return (
-        f"get-session answered {status_label(status)}{said} at {uri} to {sent}, which"
+        f"get-session answered {status_label(answer.status)}{said} at {uri} to {sent}, which"
         " does not show whether an unsigned bearer token is accepted, and"
         " RemoteVerifier(refuse_unsigned_bearer=True) passes no server it could not judge. The bare"
-        " request was answered 200 with null, so look for what answers in front of Better Auth when"
-        " a request carries a credential, or drop the flag to go back to the advisory check."
+        " request was answered 200 with null, so look for what treats a request with a credential"
+        " differently: something in front of Better Auth, or a plugin of its own that reads the same"
+        " header, as the API-key plugin can. Or drop the flag to go back to the advisory check."
     )
 
 

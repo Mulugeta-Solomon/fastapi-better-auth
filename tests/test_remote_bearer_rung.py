@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import anyio
@@ -28,8 +28,11 @@ from fastapi_better_auth import (
     AuthServiceUnavailable,
     ConfigurationError,
     CsrfDisabled,
+    InvalidCredential,
     RemoteVerifier,
+    SessionRevoked,
     SharedSecret,
+    User,
 )
 from fastapi_better_auth._internal import remote_probe
 from fastapi_better_auth._internal.once import Once, OnceByKey
@@ -50,10 +53,14 @@ from tests.remote_fixtures import (
     SECRET,
     SECRET_VALUE,
     SECURE_NAME,
+    TOKEN,
     URI,
+    document,
+    request,
+    sign,
 )
 from tests.remote_outage import LINE, Deployment, lines
-from tests.transports import Reply
+from tests.transports import Reply, json_reply
 
 pytestmark = pytest.mark.anyio
 
@@ -69,7 +76,7 @@ OUTAGE = "is to be tried again"
 RAISES: Mapping[str, tuple[type[Exception], str]] = {
     ACCEPTED: (ConfigurationError, "accepted a manufactured bearer token"),
     NO_ANSWER: (ConfigurationError, "does not show whether an unsigned bearer token is accepted"),
-    UNPROVEN: (ConfigurationError, "did not clear a cookie signed with"),
+    UNPROVEN: (ConfigurationError, "did not set it again"),
     OUTAGE: (AuthServiceUnavailable, "readiness probe"),
 }
 
@@ -92,8 +99,23 @@ UNCONTROLLED = (
 )
 """The one line of a pass that nothing controls."""
 
-COOKIE_LESS_ERRORS = (301, 400, 401, 403, 404, 405, 418)
+NO_ANSWERS = (201, 204, 206, 301, 400, 401, 403, 404, 405, 418)
 TRANSIENT = (408, 425, 429, 500, 502, 503)
+
+NOT_NULL: Mapping[str, Reply] = {
+    "a page": Reply(b"<html>sign in</html>", content_type="text/html"),
+    "an error in JSON": json_reply({"error": "unauthorized"}),
+    "an empty body": Reply(b""),
+    "a session document": json_reply(document()),
+    "null that is not served as JSON": Reply(b"null", content_type="text/html"),
+    "null with no content type": Reply(b"null", content_type=None),
+}
+"""A `200` that is not what `get-session` answers where there is no session."""
+
+
+def with_a_new_cookie(reply: Reply) -> Reply:
+    return replace(reply, headers=(*reply.headers, ("set-cookie", f"{COOKIE_NAME}=; Max-Age=0")))
+
 
 CASES: dict[str, Case] = {
     "a strict server": Case({}, PASSES, PASSES),
@@ -123,11 +145,21 @@ CASES: dict[str, Case] = {
     "a cookie with no name on every answer": Case({"adds": ("=1",)}, PASSES, NO_ANSWER),
     **{
         f"a {status} to the token": Case({"instead": {BEARER: status}}, PASSES, NO_ANSWER)
-        for status in COOKIE_LESS_ERRORS
+        for status in NO_ANSWERS
     },
     **{
         f"a {status} to the token": Case({"instead": {BEARER: status}}, PASSES, OUTAGE)
         for status in TRANSIENT
+    },
+    **{
+        f"{label} to the token": Case({"instead": {BEARER: reply}}, PASSES, NO_ANSWER)
+        for label, reply in NOT_NULL.items()
+    },
+    **{
+        f"{label} to the token, with a new cookie": Case(
+            {"instead": {BEARER: with_a_new_cookie(reply)}}, ADVISES, ACCEPTED
+        )
+        for label, reply in NOT_NULL.items()
     },
     "a 401 to the token behind a proxy that sets a cookie": Case(
         {"instead": {BEARER: 401}, "adds": (STICKY,)}, PASSES, NO_ANSWER
@@ -222,7 +254,7 @@ async def test_with_the_flag_only_a_judged_answer_passes(
     assert server.asked == [BARE, BEARER]
 
 
-@pytest.mark.parametrize("status", COOKIE_LESS_ERRORS)
+@pytest.mark.parametrize("status", NO_ANSWERS)
 async def test_the_refusal_of_an_answer_that_shows_nothing_says_what_it_was(status: int) -> None:
     async with reached_by(WAYS[0], StandIn(instead={BEARER: status})) as transport:
         with pytest.raises(ConfigurationError) as caught:
@@ -231,7 +263,32 @@ async def test_the_refusal_of_an_answer_that_shows_nothing_says_what_it_was(stat
     message = str(caught.value)
     assert message.startswith(f"get-session answered {status} at {URI} to a manufactured bearer")
     assert "in front of Better Auth" in message
+    assert "a plugin of its own" in message
     assert "refuse_unsigned_bearer" in message
+
+
+@pytest.mark.parametrize(
+    ("reply", "said"),
+    [
+        (NOT_NULL["a page"], "200 with a body that is not JSON null"),
+        (NOT_NULL["a session document"], "200 with a body that is not JSON null"),
+        (
+            Reply(b"null", headers=(("set-cookie", "=1"),)),
+            "200 with a set-cookie that names no cookie",
+        ),
+    ],
+    ids=["a page", "a session document", "a cookie with no name"],
+)
+async def test_the_refusal_of_a_200_says_what_was_wrong_with_it(reply: Reply, said: str) -> None:
+    server = StandIn(instead={COOKIE: reply})
+    async with reached_by(WAYS[0], server) as transport:
+        with pytest.raises(ConfigurationError) as caught:
+            await built(transport, refuse_unsigned_bearer=True, secret=SECRET).probe()
+
+    message = str(caught.value)
+    named = TOKEN in message or "sign in" in message
+    assert message.startswith(f"get-session answered {said} at {URI} to a signed cookie")
+    assert not named, "nothing of the body"
 
 
 async def test_a_refusal_names_no_cookie_that_an_answer_set() -> None:
@@ -305,11 +362,21 @@ CONTROLLED: dict[str, Controlled] = {
     ),
     **{
         f"a {status} to the signed cookie": Controlled({"instead": {COOKIE: status}}, NO_ANSWER)
-        for status in COOKIE_LESS_ERRORS
+        for status in NO_ANSWERS
     },
     **{
         f"a {status} to the signed cookie": Controlled({"instead": {COOKIE: status}}, OUTAGE)
         for status in TRANSIENT
+    },
+    **{
+        f"{label} to the signed cookie": Controlled({"instead": {COOKIE: reply}}, NO_ANSWER)
+        for label, reply in NOT_NULL.items()
+    },
+    **{
+        f"{label} to the signed cookie, which it sets again": Controlled(
+            {"instead": {COOKIE: with_a_new_cookie(reply)}}, NO_ANSWER
+        )
+        for label, reply in NOT_NULL.items()
     },
     "a 401 that clears the signed cookie": Controlled(
         {"instead": {COOKIE: Reply(b"", status=401, headers=(("set-cookie", CLEARED),))}}, NO_ANSWER
@@ -336,6 +403,44 @@ async def test_with_the_secret_a_pass_is_controlled(
 
     assert tuple(server.asked) == case.asked
     assert lines(records) == [], "a pass that was controlled says nothing, and a refusal raises"
+
+
+@pytest.mark.parametrize("entry", ["prepare", "a request"])
+@pytest.mark.parametrize("label", list(CONTROLLED))
+async def test_start_up_and_the_first_request_are_controlled_too(label: str, entry: str) -> None:
+    """They reach the probe by another way than `probe()`, with the same secrets and name."""
+    case = CONTROLLED[label]
+    server = StandIn(**case.server)
+    forwarded = (COOKIE,) if case.does == PASSES and entry == "a request" else ()
+
+    async with reached_by(WAYS[0], server) as transport:
+        verifier = built(transport, refuse_unsigned_bearer=True, **case.options)
+        did = await entered(entry, verifier)
+
+    assert did == case.does
+    assert tuple(server.asked) == (*case.asked, *forwarded)
+
+
+async def entered(entry: str, verifier: RemoteVerifier) -> str:
+    """What the probe did beneath `prepare()` or a request, as one of the words above."""
+    try:
+        if entry == "prepare":
+            await verifier.prepare()
+        else:
+            name = verifier.credential_source.removeprefix("cookie:")
+            # One its own signature check lets by, or the request never reaches the probe.
+            value = sign(TOKEN, verifier.secrets[0].get_secret_value())
+            credential = verifier.extract(request(cookies=(f"{name}={value}",)))
+            assert credential is not None
+            with pytest.raises((InvalidCredential, SessionRevoked)):
+                await verifier.verify(credential, User)
+    except (AuthServiceUnavailable, ConfigurationError) as refusal:
+        said = refusal.reason if isinstance(refusal, AuthServiceUnavailable) else str(refusal)
+        if entry == "prepare" and "during startup" in said:
+            return OUTAGE
+        [word] = [word for word, (_, phrase) in RAISES.items() if phrase in said]
+        return word
+    return PASSES
 
 
 @pytest.mark.parametrize("label", list(CONTROLLED))
@@ -376,6 +481,7 @@ async def test_the_refusal_names_what_to_check_and_no_value() -> None:
     for named in ("secret=", repr(COOKIE_NAME), "secure_cookies", "customSession", "1.7.8"):
         assert named in message, named
     assert "removes set-cookie" in message
+    assert "Transport of your own" in message
     assert URI in message
     [cookie] = server.cookies
     token = cookie.partition("=")[2].partition(".")[0]
@@ -402,7 +508,7 @@ async def test_a_refusal_of_the_control_is_remembered_and_an_outage_of_it_is_not
     async with reached_by(WAYS[0], hidden) as transport:
         refusing = built(transport, refuse_unsigned_bearer=True, secret=SECRET)
         for _ in range(2):
-            with pytest.raises(ConfigurationError, match="did not clear"):
+            with pytest.raises(ConfigurationError, match="did not set it again"):
                 await refusing.prepare()
     async with reached_by(WAYS[0], down) as transport:
         waiting = built(transport, refuse_unsigned_bearer=True, secret=SECRET, clock=Ticking())
