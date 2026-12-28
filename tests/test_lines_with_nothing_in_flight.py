@@ -104,7 +104,12 @@ async def test_an_interrupted_line_leaves_the_store_s_error_in_no_frame(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "value", ["not json", b"\xff", "[" * 40_000], ids=["text", "bytes", "deep"]
+    "value",
+    [
+        pytest.param("not json", id="text"),
+        pytest.param(b"\xff", id="bytes"),
+        pytest.param("[" * 40_000, id="deep", marks=pytest.mark.reaches_recursion_limit),
+    ],
 )
 async def test_the_redis_store_s_line_about_a_value_that_is_not_json(
     value: str | bytes, records: list[logging.LogRecord]
