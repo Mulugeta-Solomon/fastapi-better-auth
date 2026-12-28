@@ -84,7 +84,8 @@ class _BestEffort:
     def beside(self, error: BaseException | None) -> _Beside:
         """The guard for a line about `error`. Raised by a handler, `error` is dropped as any other
         and gets back the traceback and the links it has now: those the line was written with, and
-        none of the frames the raise added."""
+        none of the frames the raise added. That includes a link that another handler cut on purpose
+        before the one that raised: what a handler does to `error` stays only if none raises it."""
         return _Beside(error)
 
 

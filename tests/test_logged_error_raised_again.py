@@ -229,12 +229,38 @@ class Refuses(RuntimeError):
     def __setattr__(self, name: str, value: object) -> None:
         raise TypeError(name)
 
+    def __getattribute__(self, name: str) -> object:
+        if name in SLOTS:
+            raise TypeError(name)
+        return super().__getattribute__(name)
+
+
+def slots_past_its_class(error: BaseException) -> list[object]:
+    return [BaseException.__dict__[name].__get__(error) for name in SLOTS]
+
 
 def test_the_error_s_own_class_is_not_asked() -> None:
     about = with_a_cause(Refuses("the application's"))
+    with pytest.raises(TypeError):
+        slots(about)
+    had = slots_past_its_class(about)
+    assert isinstance(had[1], OSError)
+
+    with best_effort.beside(about):
+        raise about
+
+    now = slots_past_its_class(about)
+    assert all(each is then for each, then in zip(now, had, strict=True))
+
+
+def test_a_link_another_handler_cut_comes_back_with_the_rest() -> None:
+    """The error gets back what it had when the line was written, and not what a handler made of it
+    before a later one raised."""
+    about = with_a_cause(RuntimeError("the application's"))
     had = slots(about)
 
     with best_effort.beside(about):
+        about.__cause__ = None
         raise about
 
     assert all(now is then for now, then in zip(slots(about), had, strict=True))
