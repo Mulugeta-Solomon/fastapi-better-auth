@@ -51,6 +51,10 @@ request picks the verifier whose credential it actually carries, and two credent
 are a `400` — with one exception: **A and C read the same cookie name, so composing those two is
 refused at construction.** It is a choice between modes, not a stack.
 
+Build one `BetterAuth` for each event loop. An ordinary server runs one loop in each process, so one
+object is right there. If several loops share one object, a request can wait longer than it should,
+or be refused.
+
 ## Do I need to run a Node service?
 
 Better Auth itself always runs in a Node/TypeScript process — sign-up, sign-in, OAuth, 2FA, and

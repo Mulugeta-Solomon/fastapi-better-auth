@@ -30,10 +30,10 @@ this one unless its scope allows it, and two hosts under a platform domain such 
 
 The CSRF policy refused it. Its `Origin` is not in `allowed_origins`, or the browser marked it
 `Sec-Fetch-Site: cross-site`. Add every front end's origin, and this API's own origin if its pages
-post back to it. A request with no `Origin` is refused too, unless it is a `GET`, `HEAD` or
-`OPTIONS`: with `curl`, send one of your allowed origins, as in
-`-H 'Origin: https://app.example.com'`. See [CSRF](csrf.md). A front end on another site cannot
-write through a cookie mode at all, whatever is in `allowed_origins`; see
+post back to it. A request with no `Origin` is refused too, unless it is a plain `GET`, `HEAD` or
+`OPTIONS` (a WebSocket handshake is checked too): with `curl`, send one of your allowed origins,
+as in `-H 'Origin: https://app.example.com'`. See [CSRF](csrf.md). A front end on another site
+cannot write through a cookie mode at all, whatever is in `allowed_origins`; see
 [Deploying across two origins](cross-origin.md).
 
 ## A request is `400` with `{"detail": "Ambiguous request"}`

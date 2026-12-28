@@ -131,7 +131,9 @@ each version are on the
   credential, such as a bearer token, no longer a `400`. On its own it is a request without a
   session cookie: `401` where a session is required, anonymous where it is optional, and
   `RemoteVerifier` sends nothing to the auth server.
-- On MySQL, or with a PostgreSQL `timestamp` column, run Better Auth with `TZ=UTC`. See Fixed, below.
+- On MySQL, or with a PostgreSQL `timestamp` column, run Better Auth with `TZ=UTC`. If it ran in
+  another zone, also end the existing sessions and set any running ban again: what is already stored
+  stays wrong. See [Stored times](docs/stores.md#stored-times).
 
 ### Added
 
