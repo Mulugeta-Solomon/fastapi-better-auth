@@ -7,6 +7,7 @@ of our supported surface untested.
 
 from __future__ import annotations
 
+import gc
 import importlib.util
 import os
 from collections.abc import Generator
@@ -77,6 +78,13 @@ def pytest_configure(config: pytest.Config) -> None:
         f"{REACHES_RECURSION_LIMIT}: the test drives the interpreter to its recursion limit;"
         " automatic garbage collection is paused for it (tests/recursion_limit.py)",
     )
+
+
+def pytest_collection_finish() -> None:
+    # A test's `gc.collect()`, and hundreds call it, reads everything pytest made while collecting.
+    # Frozen once, after a full collection, those objects are not read again.
+    gc.collect()
+    gc.freeze()
 
 
 @pytest.fixture(autouse=True)
