@@ -82,7 +82,8 @@ def pytest_configure(config: pytest.Config) -> None:
 
 def pytest_collection_finish() -> None:
     # A test's `gc.collect()`, and hundreds call it, reads everything pytest made while collecting.
-    # Frozen once, after a full collection, those objects are not read again.
+    # Frozen once, after a full collection, those objects are not read again. `gc.get_referrers`
+    # does not name them any more either.
     gc.collect()
     gc.freeze()
 
