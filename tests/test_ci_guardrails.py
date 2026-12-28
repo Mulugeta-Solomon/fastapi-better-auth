@@ -60,9 +60,11 @@ HOST_PORT_VARIABLES = {
     "auth-cookies": "HARNESS_AUTH_COOKIES_PORT",
     "auth-serial": "HARNESS_AUTH_SERIAL_PORT",
     "auth-uuid": "HARNESS_AUTH_UUID_PORT",
+    "auth-preserve": "HARNESS_AUTH_PRESERVE_PORT",
 }
-AUTH_SERVERS = 7
-"""auth, auth-redis, auth-strict, auth-throttled, auth-cookies, auth-serial and auth-uuid."""
+AUTH_SERVERS = 8
+"""auth, auth-redis, auth-strict, auth-throttled, auth-cookies, auth-serial, auth-uuid and
+auth-preserve."""
 JOB_TIMEOUT = re.compile(r"^    timeout-minutes: (?P<minutes>\d+)\s*$", re.MULTILINE)
 """A job-level bound: four spaces deep, beside `runs-on:`, not a step's own six-space one."""
 MAX_JOB_MINUTES = 60
