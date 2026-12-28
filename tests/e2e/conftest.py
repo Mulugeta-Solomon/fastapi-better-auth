@@ -36,6 +36,7 @@ AUTH_THROTTLED_PORT = harness_port("HARNESS_AUTH_THROTTLED_PORT", "3103")
 AUTH_COOKIES_PORT = harness_port("HARNESS_AUTH_COOKIES_PORT", "3104")
 AUTH_SERIAL_PORT = harness_port("HARNESS_AUTH_SERIAL_PORT", "3105")
 AUTH_UUID_PORT = harness_port("HARNESS_AUTH_UUID_PORT", "3106")
+AUTH_PRESERVE_PORT = harness_port("HARNESS_AUTH_PRESERVE_PORT", "3107")
 POSTGRES_PORT = harness_port("HARNESS_POSTGRES_PORT", "15432")
 REDIS_PORT = harness_port("HARNESS_REDIS_PORT", "16379")
 
@@ -48,6 +49,9 @@ THROTTLED_HARNESS_URL = os.environ.get(
 COOKIES_HARNESS_URL = os.environ.get("COOKIES_HARNESS_URL", f"http://localhost:{AUTH_COOKIES_PORT}")
 SERIAL_HARNESS_URL = os.environ.get("SERIAL_HARNESS_URL", f"http://localhost:{AUTH_SERIAL_PORT}")
 UUID_HARNESS_URL = os.environ.get("UUID_HARNESS_URL", f"http://localhost:{AUTH_UUID_PORT}")
+PRESERVE_HARNESS_URL = os.environ.get(
+    "PRESERVE_HARNESS_URL", f"http://localhost:{AUTH_PRESERVE_PORT}"
+)
 HARNESS_SECRET = os.environ.get("HARNESS_SECRET", "harness-secret-do-not-use-in-production")
 SEED_EMAIL = os.environ.get("SEED_EMAIL", "seed@example.com")
 SEED_PASSWORD = os.environ.get("SEED_PASSWORD", "seed-password-123")
@@ -264,6 +268,15 @@ def harness() -> str:
 def redis_harness() -> str:
     """The secondary-storage topology: `docker compose --profile redis up -d --wait`."""
     return _reachable(REDIS_HARNESS_URL, label="redis-profile", profile="redis")
+
+
+@pytest.fixture(scope="session")
+def preserve_harness() -> str:
+    """The Redis topology that keeps ended sessions' rows: `docker compose --profile redis up`.
+
+    `secondaryStorage`, `storeSessionInDatabase: true` and `preserveSessionInDatabase: true`.
+    """
+    return _reachable(PRESERVE_HARNESS_URL, label="preserve-session", profile="redis")
 
 
 @pytest.fixture(scope="session")

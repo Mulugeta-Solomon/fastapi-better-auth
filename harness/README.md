@@ -59,6 +59,7 @@ schema](../docs/better-auth-server.md#who-owns-the-database-schema) for the rule
 |---|---|---|
 | `auth` | 3100 | Sessions in Postgres (default topology) |
 | `auth-redis` | 3101 | `--profile redis`: sessions in Redis secondary storage — the Postgres session table may stay empty |
+| `auth-preserve` | 3107 | `--profile redis`: `auth-redis` with `storeSessionInDatabase` and `preserveSessionInDatabase` on, so the database keeps the row of a session that ended |
 | `auth-strict` | 3102 | `--profile strict`: `bearer({ requireSignature: true })` |
 | `auth-throttled` | 3103 | `--profile throttled`: a real rate limit on `/get-session` (3 per 10 s) |
 | `auth-cookies` | 3104 | `--profile postures`: production cookie settings, so the session cookie is `__Secure-harness.session_token` with `Domain=harness.test` |
@@ -71,12 +72,13 @@ Every port is published on `127.0.0.1` only: the harness ships a fixed database 
 secret, so it must not be reachable from another machine.
 Each host port can be moved with `HARNESS_POSTGRES_PORT`, `HARNESS_REDIS_PORT`, `HARNESS_AUTH_PORT`,
 `HARNESS_AUTH_REDIS_PORT`, `HARNESS_AUTH_STRICT_PORT`, `HARNESS_AUTH_THROTTLED_PORT`,
-`HARNESS_AUTH_COOKIES_PORT`, `HARNESS_AUTH_SERIAL_PORT` or `HARNESS_AUTH_UUID_PORT`; the e2e
+`HARNESS_AUTH_COOKIES_PORT`, `HARNESS_AUTH_SERIAL_PORT`, `HARNESS_AUTH_UUID_PORT` or
+`HARNESS_AUTH_PRESERVE_PORT`; the e2e
 fixtures read the same variables. The defaults sit below 32768, outside Linux's ephemeral range and
 Windows' Hyper-V-reserved dynamic range, where another process can already hold a port.
 
-Every auth container runs `auth migrate` on start. The five text-id servers share the `harness`
-database, so the four optional ones wait for `auth` to be healthy rather than racing it. The two
+Every auth container runs `auth migrate` on start. The six text-id servers share the `harness`
+database, so the five optional ones wait for `auth` to be healthy rather than racing it. The two
 id-mode servers each migrate a database of their own, so they wait only for Postgres.
 
 ### The three postures
@@ -151,6 +153,14 @@ verification path, so a single-use value is not read and deleted as two operatio
 missing method (`dist/api/rate-limiter/index.mjs:198-199`). `EXPIRE … NX` is what makes the
 documented semantics exactly true: the TTL is applied when the counter is created and never
 extended by a later increment, so the window is fixed from first creation.
+
+### Kept session rows
+
+`auth-preserve` sets `STORE_SESSION_IN_DATABASE=1` and `PRESERVE_SESSION_IN_DATABASE=1` on top of
+secondary storage, one upstream `session` option each and no `session` key when neither is set.
+`tests/e2e/test_kept_sessions_live.py` holds what
+[the stores page](../docs/stores.md) says about such rows to it. What the page says differs by
+version, so every auth server answers `GET /version` with the `better-auth` version it imports.
 
 ## Seeded users
 

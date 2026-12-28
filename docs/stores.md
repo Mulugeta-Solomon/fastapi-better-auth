@@ -181,8 +181,9 @@ admin plugin, remove the column, or give the store a view without it.
 
 - **A column renamed with Better Auth's `fields` option.** The store looks for no other names than
   those above, and in a table with Better Auth's own names a snake-case one is such another name. A
-  renamed `expiresAt` or `userId` stops the store, and so does a renamed `banned` beside
-  `banExpires` or `banReason`. **If `banned`, `banExpires` and `banReason` are all renamed, the store
+  renamed `expiresAt` or `userId` stops the store, unless the table has a column of your own under
+  one of the two names: the store then reads yours. A renamed `banned` beside `banExpires` or
+  `banReason` stops it as well. **If `banned`, `banExpires` and `banReason` are all renamed, the store
   takes the table for one without the admin plugin: it sees no ban, refuses nobody for one, and logs
   nothing.** If only
   `banExpires` is renamed, a ban that has ended is still refused.
