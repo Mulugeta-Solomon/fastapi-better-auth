@@ -40,8 +40,7 @@ each version are on the
   on one with `ban_expires` or `ban_reason` and no `banned`, unless `emailVerified`, `createdAt` or
   `updatedAt` shows that the table has Better Auth's own names: a snake-case column is yours there.
   Better Auth's admin plugin declares them together with `banned`, so `banned` may have another name
-  there, and the store would not see a ban. Give the store
-  a view that names it `banned`; see
+  there, and the store would not see a ban. Give the store a view that names it `banned`; see
   [Which schemas the SQL stores read](docs/stores.md#which-schemas-the-sql-stores-read).
 - **A `user` table with snake-case names, beside a `session` table with Better Auth's own, is read as
   Better Auth's.** Your user model gets `emailVerified`, `createdAt` and `updatedAt` where it got
@@ -55,9 +54,10 @@ each version are on the
 - **From a SQL store, an `emailVerified` that is no boolean reaches your user model as it is stored,**
   on every database. A boolean is `true` or `false`, `0` or `1`, or a single byte 0 or 1. The library's
   `User` still reads a word or a number that pydantic takes for a boolean, such as `'false'`, and it
-  refuses anything else, such as the time of the verification: that request is a `401`. If your column
-  holds such a value, declare `email_verified` in your user model as what it is, or give the store a
-  view that has a boolean there.
+  refuses anything else, such as the time of the verification: that request is a `401`. This refusal
+  writes no line in the log: only its `reason` names the field. If your column holds such a value,
+  declare `email_verified` in your user model as what it is, or give the store a view that has a
+  boolean there.
 - **The `reason` of a failed fetch names the HTTP client's own error,** such as `[ConnectError]`,
   where it said `[TransportFailure]` for every one of them. This is the `reason` of an
   `AuthServiceUnavailable` from `RemoteVerifier` or `JwtVerifier` with `HttpxTransport` or
@@ -65,6 +65,25 @@ each version are on the
   raises at startup. If you search your logs for `[TransportFailure]`, search for the class names
   instead. A timeout reads as before, and so does an error from a `Transport` of your own, unless its
   class name is no plain label (ASCII letters, digits and `_`, at most 64): it reads `[<redacted>]`.
+
+### Security
+
+- **`SqlAlchemySessionStore` and `SyncStoreAdapter` could hand on `emailVerified` as true when the
+  database says false.** On SQLite, MySQL and SQL Server they answered `True` for every value the
+  database layer did not know, such as a MySQL `BIT(1)` that holds 0, or the text `'false'` on SQLite.
+  You are affected if your `emailVerified` column holds such values and your application decides
+  something on `session.user.email_verified`. Better Auth's own migration makes neither column. The
+  stores now read a `BIT(1)` as the boolean it is and hand on any other value as it is stored; see the
+  upgrade note above. Upgrade, and look again at what was allowed to users whose column does not say
+  true.
+- **`SqlAlchemySessionStore` and `SyncStoreAdapter` could answer a session with another user.** They
+  left it to the database to find the user of a session. Where its collation ignores case or accents,
+  as MySQL's default does, or spaces at the end, a session whose own user no longer exists could be
+  answered with a user whose `id` differs only in that, such as `ann` for `Ann`. You are affected on
+  such a database if sessions can outlive their user and two of your ids can differ only in that. The
+  stores now compare the session's `userId` with the `id` of the user they read, both as text, and
+  answer a miss with a `WARNING` when the two differ. Upgrade, and delete the sessions whose user is
+  gone.
 
 ### Added
 
@@ -117,11 +136,6 @@ each version are on the
 - **`Session.impersonated_by` was `None` when the stored `impersonatedBy` was a number.**
   `RedisSessionStore` and `RemoteVerifier` now read an integer as its decimal text, as the SQL
   stores do for an integer column. `Session.raw` still holds the number.
-- **The SQL stores read `emailVerified` as the database holds it,** and make a boolean only of a value
-  that is one.
-- **The SQL stores compare the session's `userId` with the `id` of the user the database joined to
-  it.** The two have to be the same text, or the same number or uuid where the columns hold those. The
-  comparison no longer rests on the database's collation.
 - **A token or a user id that UTF-8 cannot write is a miss in every store,** and nothing is sent to the
   database or to Redis. `fetch_session_by_token()` and `fetch_user_by_id()` raised a
   `UnicodeEncodeError` for a `str` with an unpaired surrogate. No cookie can carry one; an id that

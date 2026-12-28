@@ -155,7 +155,8 @@ stored. The library's `User` reads the words and numbers that pydantic takes for
 
 **The session's `userId` and the user's `id` must be the same.** The database finds the user, and its
 collation can match another spelling, such as `Ann` for `ann`. The store compares the two after the
-read. If they differ, the lookup is a miss and a `WARNING` is logged.
+read. If they differ, the lookup is a miss and a `WARNING` is logged. Give both columns the same type:
+an upper-case uuid kept as text, beside a real uuid column, is refused.
 
 ### Which schemas the SQL stores read
 
@@ -213,8 +214,7 @@ admin plugin, remove the column, or give the store a view without it.
   one of the two names: the store then reads yours. A renamed `banned` beside `banExpires` or
   `banReason` stops it as well. **If `banned`, `banExpires` and `banReason` are all renamed, the store
   takes the table for one without the admin plugin: it sees no ban, refuses nobody for one, and logs
-  nothing.** If only
-  `banExpires` is renamed, a ban that has ended is still refused.
+  nothing.** If only `banExpires` is renamed, a ban that has ended is still refused.
 - **SQLite dates in seconds.** Better Auth's Drizzle generator declared dates
   `{ mode: "timestamp" }`, which is seconds, before 1.3.24. Such a session is a miss (a `401`), and
   a `WARNING` on every lookup names the column and says that it "is a number, but not whole

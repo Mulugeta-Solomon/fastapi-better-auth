@@ -24,6 +24,7 @@ from fastapi_better_auth._internal.stores.sqlalchemy_core import (
 from fastapi_better_auth._internal.stores.upstream import as_db_flag, as_flag, as_verified
 from tests.cookies import COOKIE, http, run, sign
 from tests.deadlines import LONG, verifier
+from tests.log_hygiene import LIBRARY_LOGGER, capturing
 from tests.stores import FLAVOURS, SESSION_ROW, TOKEN, USER_ID, USER_ROW, StoreFixture
 
 OFF = b"\x00"
@@ -107,10 +108,14 @@ async def test_the_user_model_reads_a_word_as_that_word(
 
 @pytest.mark.anyio
 async def test_the_user_model_refuses_what_it_cannot_read(build: StoreFixture) -> None:
+    """Nothing is logged: the `reason` of the refusal is what names the field."""
     store, _ = build(**holding(emailVerified="maybe"))
 
-    with pytest.raises(InvalidCredential):
+    with capturing() as records, pytest.raises(InvalidCredential) as caught:
         await signed_in(store)
+
+    assert "emailVerified: [bool_parsing]" in caught.value.reason
+    assert [record for record in records if record.name == LIBRARY_LOGGER] == []
 
 
 @pytest.mark.anyio
