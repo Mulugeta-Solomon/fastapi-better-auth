@@ -31,7 +31,7 @@ from fastapi_better_auth import (
 )
 from tests.fakes import client, session_app
 from tests.log_hygiene import capturing
-from tests.remote_fixtures import COOKIE_NAME, COOKIE_VALUE, FAR_PAST, document
+from tests.remote_fixtures import COOKIE_NAME, COOKIE_VALUE, FAR_PAST, SECRET, document
 from tests.remote_outage import (
     BROKEN,
     KINDS,
@@ -403,7 +403,7 @@ async def test_the_bearer_rung_that_refuses_is_one_line_over_a_long_outage(
     """The bare half of the probe passes each time. The probe did not, so nothing completed."""
     upstream = Upstream()
     upstream.bearer = TimeoutError()
-    deployment = Deployment(upstream, refuse_unsigned_bearer=True)
+    deployment = Deployment(upstream, refuse_unsigned_bearer=True, secret=SECRET)
 
     for _ in range(20):
         await deployment.refused()

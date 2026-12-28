@@ -25,8 +25,8 @@ is the credential's carrier, so both are ignored, as in `tests/refusal_frames.py
 Covered elsewhere, not here: an injected monotonic clock that raises in `observe`, `latched` or
 the negative cache (`tests/test_monotonic_clock_frames.py`), and a `now=` that answers the wrong
 type (`tests/test_refusal_clock_contained.py`). The probe's bearer rung has a row for each branch:
-its `set-cookie` refused under `refuse_unsigned_bearer`, its advisory warning without it, and its
-cookie-free transient refusal, whose answer is the one that cannot carry the header.
+its new cookie refused under `refuse_unsigned_bearer`, its advisory warning without it, and, with
+no new cookie, the refusal of a transient status and of one that shows neither posture.
 
 Rows are parametrized by label and build their answer inside the test, and the helpers return
 names, never values, so a failure here cannot print the credential.
@@ -164,7 +164,8 @@ class Answer:
     its reason (or its text), and `site` a library frame the first exception was raised through.
     `logged` is the type logged with a traceback, if any. `names` are the needles the answer's body
     carries; `cannot_name` says why an answer's body carries none. Every reply the row scripts also
-    carries `remote_fixtures.SET_COOKIE`; `no_set_cookie` says why the row's own answer cannot.
+    carries `remote_fixtures.SET_COOKIE`. `new_cookie` puts a second one beside it on the answer under
+    test, whose name the bare answer did not set: that is what the bearer rung reads as acceptance.
     `bearer_rung` makes the probe's bare GET answer `200 + null`, so the answer under test is the
     bearer rung's, refused under `refuse_unsigned_bearer`; `advisory` leaves that flag off.
     `interrupted` interrupts the row's line while it is written, and the interrupt is what leaves.
@@ -178,7 +179,7 @@ class Answer:
     site: str
     names: tuple[str, ...] = ("token",)
     cannot_name: str = ""
-    no_set_cookie: str = ""
+    new_cookie: bool = False
     logged: type[BaseException] | None = None
     probed: bool = True
     secret: bool = False
@@ -191,16 +192,23 @@ class Answer:
     outside: tuple[str, ...] = ()
 
     def own(self) -> Reply:
-        """The answer under test, with the `set-cookie` unless the row says why it cannot."""
-        reply = self.reply()
-        return reply if self.no_set_cookie else cookied(reply)
+        """The answer under test, with the `set-cookie` every reply here has."""
+        return cookied(
+            self.reply(), remote_fixtures.SET_COOKIE, *([NEW] if self.new_cookie else [])
+        )
 
     def answers(self) -> tuple[Reply, ...]:
         return (cookied(json_reply(None)), self.own()) if self.bearer_rung else (self.own(),)
 
 
-def cookied(reply: Reply) -> Reply:
-    return replace(reply, headers=(*reply.headers, *remote_fixtures.SET_COOKIE_HEADER))
+NEW = f"{remote_fixtures.TOKEN}={remote_fixtures.COOKIE_VALUE}; Path=/"
+"""A cookie whose name is the token itself, so that a frame which keeps a name is found as well."""
+
+
+def cookied(reply: Reply, *cookies: str) -> Reply:
+    """`reply` with the cookies in one `set-cookie`, joined as a transport joins repeated ones."""
+    joined = ", ".join(cookies or (remote_fixtures.SET_COOKIE,))
+    return replace(reply, headers=(*reply.headers, ("set-cookie", joined)))
 
 
 def sets_the_cookie(reply: Reply) -> bool:
@@ -214,6 +222,7 @@ PYDANTIC_VALIDATING = "main.py:model_validate.obj"
 raises: a third party's frame, outside what this library can scrub."""
 
 NO_USER = {
+    "the bearer rung answered null and a set-cookie, refused": "the body is null",
     "a JSON string that is the token": "the body is a bare string, with no user in it",
     "200 + null, signature not verified": "the body is the literal null and nothing else",
     "200 + null, signature verified": "the body is the literal null and nothing else",
@@ -228,10 +237,6 @@ DOCUMENT_FROM = "remote_response.py:session_document_from"
 UNREADABLE = "answered a document this bridge cannot read"
 NOT_AN_OBJECT = "it is not a JSON object"
 PROBE_CONTRACT = "remote_probe.py:_assert_null_contract"
-NO_BEARER_COOKIE = (
-    "a set-cookie on the bearer rung's answer is the permissive posture's evidence, judged before"
-    " its status (remote_probe.py:_advise), so this cookie-free branch cannot carry one"
-)
 
 ANSWERS: dict[str, Answer] = {
     # `_status_failure`, one row per branch.
@@ -491,14 +496,28 @@ ANSWERS: dict[str, Answer] = {
         probed=False,
         interrupted=True,
     ),
-    # The probe's bearer rung. A `set-cookie` on its answer decides its branch, so its two
-    # cookie-free rows are the ones whose answer cannot carry one; the bare GET before still does.
+    # The probe's bearer rung. A cookie the bare answer did not set decides its branch.
     "the bearer rung answered a 503 carrying the answer": Answer(
         _whole(status=503),
         AuthServiceUnavailable,
         "readiness probe answered 503",
         "remote_probe.py:_advise",
-        no_set_cookie=NO_BEARER_COOKIE,
+        probed=False,
+        bearer_rung=True,
+    ),
+    "the bearer rung answered a 401 carrying the answer": Answer(
+        _whole(status=401),
+        ConfigurationError,
+        "does not show whether an unsigned bearer token is accepted",
+        "remote_probe.py:_refuse_unjudged",
+        probed=False,
+        bearer_rung=True,
+    ),
+    "the bearer rung answered a 200 carrying the answer": Answer(
+        _whole(),
+        ConfigurationError,
+        "200 with something other than null as application/json",
+        "remote_probe.py:_refuse_unjudged",
         probed=False,
         bearer_rung=True,
     ),
@@ -507,18 +526,29 @@ ANSWERS: dict[str, Answer] = {
         KeyboardInterrupt,
         "",
         "remote_probe.py:_advise",
-        no_set_cookie=NO_BEARER_COOKIE,
         probed=False,
         interrupted=True,
         bearer_rung=True,
     ),
-    "the bearer rung answered a set-cookie, refused": Answer(
+    "the bearer rung answered the answer and a set-cookie": Answer(
         _whole(),
+        ConfigurationError,
+        "200 with something other than null as application/json",
+        "remote_probe.py:_advise",
+        probed=False,
+        bearer_rung=True,
+        new_cookie=True,
+    ),
+    "the bearer rung answered null and a set-cookie, refused": Answer(
+        lambda: json_reply(None),
         ConfigurationError,
         "accepted a manufactured bearer token",
         "remote_probe.py:_advise",
         probed=False,
         bearer_rung=True,
+        names=(),
+        cannot_name="the body is null",
+        new_cookie=True,
     ),
     "an interrupt at the bearer rung's advisory warning": Answer(
         _whole(),
@@ -529,6 +559,7 @@ ANSWERS: dict[str, Answer] = {
         interrupted=True,
         bearer_rung=True,
         advisory=True,
+        new_cookie=True,
     ),
 }
 
@@ -550,6 +581,7 @@ def built(row: Answer, upstream: remote_fixtures.RecordingTransport) -> RemoteVe
         options["now"] = row.now()
     if row.bearer_rung and not row.advisory:
         options["refuse_unsigned_bearer"] = True
+        options["secret"] = remote_fixtures.SECRET
     if row.max_bytes is not None:
         options["max_bytes"] = row.max_bytes
     if row.probed:
@@ -607,8 +639,8 @@ def first_raised(row: Answer, exc: BaseException, logged: list[BaseException]) -
 
 def test_every_answer_names_a_token_or_says_why_it_cannot() -> None:
     """The existing rows' blind spot, closed: an answer that names no token gives a walk nothing
-    to find, so each one names what it can, and one that cannot says why. The same for the
-    `set-cookie`: every reply a row scripts carries one, but an answer that says why it cannot."""
+    to find, so each one names what it can, and one that cannot says why. Every reply a row
+    scripts carries a `set-cookie` as well."""
     silent = [label for label, row in ANSWERS.items() if not row.names and not row.cannot_name]
     both = [label for label, row in ANSWERS.items() if row.names and row.cannot_name]
     missing = [
@@ -626,18 +658,14 @@ def test_every_answer_names_a_token_or_says_why_it_cannot() -> None:
     unset = [
         label
         for label, row in ANSWERS.items()
-        if sum(map(sets_the_cookie, row.answers())) != len(row.answers()) - bool(row.no_set_cookie)
-    ]
-    set_anyway = [
-        label for label, row in ANSWERS.items() if row.no_set_cookie and sets_the_cookie(row.own())
+        if not all(sets_the_cookie(each) for each in row.answers())
     ]
 
     assert silent == [], "an answer names no token and does not say why"
     assert both == [], "an answer both names a token and says it cannot"
     assert missing == [], "an answer does not carry the token it claims to"
     assert named_anyway == [], "an answer said to name nothing names a needle"
-    assert unset == [], "a reply carries no set-cookie naming the cookie and does not say why"
-    assert set_anyway == [], "an answer said to carry no set-cookie carries one"
+    assert unset == [], "a reply carries no set-cookie naming the cookie"
 
 
 @pytest.mark.anyio

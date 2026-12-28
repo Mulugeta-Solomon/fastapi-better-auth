@@ -32,13 +32,14 @@ MAX_RETRY_AFTER = 300
 """Five minutes. The header is fixed, not tied to recovery, so a longer one keeps clients away
 long after the dependency is back. Thirty times the longest retry spacing the library uses."""
 DEFAULT_RETRY_AFTER = 10
-"""The library's longest default retry spacing. Two of its own latches hold until 10 s after a try
-started. In Mode B a key-set fetch that succeeded or failed holds off the next
+"""The library's longest default retry spacing. Two of its own latches hold for 10 s. In Mode B a
+key-set fetch that succeeded or failed holds off the next until 10 s after it started
 (`REFETCH_INTERVAL`), so a kid no honoured key set carries gets the same refusal until then. In
-Mode C a readiness probe that failed holds off the next (`PROBE_RETRY_INTERVAL`). A try whose own
-request was cancelled holds off nothing. A retry inside those windows meets the same latch.
-Elsewhere a retry can succeed sooner: Mode A asks the store again on every request (its lookup
-deadline is 5 s), and Mode C with a confirmed probe asks upstream again on the next request."""
+Mode C a readiness probe that failed holds off the next until 10 s after it ended
+(`PROBE_RETRY_INTERVAL`). A try whose own request was cancelled holds off nothing. A retry inside
+those windows meets the same latch. Elsewhere a retry can succeed sooner: Mode A asks the store again
+on every request (its lookup deadline is 5 s), and Mode C with a confirmed probe asks upstream again
+on the next request."""
 
 MISSING_REASON = "an AuthServiceUnavailable subclass carried no reason"
 

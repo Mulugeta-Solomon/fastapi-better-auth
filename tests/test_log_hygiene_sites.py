@@ -622,7 +622,7 @@ def test_the_advisory_require_signature_warning_carries_no_credential(
 
     anyio.run(drive)
 
-    # Selected by template: `remote_probe` emits two lines now (see `manifest_site`).
+    # Selected by template: `remote_probe` emits more than one line (see `manifest_site`).
     assert_template_fired(records, manifest_site("get-session accepted a manufactured bearer"))
     assert "CLEARED-SENTINEL" not in rendered(records), "the set-cookie value reached the line"
 

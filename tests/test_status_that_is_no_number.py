@@ -25,7 +25,7 @@ from tests import remote_fixtures, test_jwks_outage_line
 from tests.jwks_fixtures import wind_jwks_clock
 from tests.jwt_fixtures import KEY_SET
 from tests.log_hygiene import capturing, rendered, src_files
-from tests.remote_fixtures import URI
+from tests.remote_fixtures import SECRET, URI
 from tests.remote_outage import LINE, NULL, SESSION, Deployment, Upstream, lines
 from tests.tokens import Clock
 from tests.transports import Reply, ScriptedTransport, json_reply
@@ -212,8 +212,12 @@ CONTRACT = (
     " body for Mode C to read it."
 )
 POSTURE = (
-    f"get-session answered <redacted> at {URI} to a manufactured bearer token; an answer whose"
-    " status is no number does not show whether an unsigned bearer is accepted."
+    f"get-session answered <redacted> at {URI} to a manufactured bearer token, which does not show"
+    " whether an unsigned bearer token is accepted, so RemoteVerifier(refuse_unsigned_bearer=True)"
+    " refuses the server. The bare request was answered 200 with null, so look for what treats a"
+    " request with a credential differently: something in front of Better Auth, or a plugin of its own"
+    " that reads the same header, as the API-key plugin can. Or drop the flag to go back to the"
+    " advisory check."
 )
 
 
@@ -253,7 +257,9 @@ async def test_the_bearer_rung_answered_without_a_number_does_not_pass(
     upstream = Upstream()
     upstream.bearer = answering(NULL, NO_NUMBER[label]())
 
-    assert await failed_probes(upstream, refuse_unsigned_bearer=True) == [POSTURE] * 3
+    assert (
+        await failed_probes(upstream, refuse_unsigned_bearer=True, secret=SECRET) == [POSTURE] * 3
+    )
     assert upstream.calls == 0
     assert lines(records) == []
 
@@ -374,8 +380,8 @@ RAW_STATUS_READS: Mapping[str, str] = {
 NUMBERED_STATUS_READS: Mapping[str, int] = {
     "jwks.py:_check_answer": 1,
     "remote_backoff.py:observe": 1,
-    "remote_probe.py:_advise": 1,
     "remote_probe.py:_assert_null_contract": 1,
+    "remote_probe.py:_read": 1,
     "remote_probe.py:run_probe": 1,
     "remote_response.py:_status_failure": 1,
     "remote_response.py:is_cacheable_null": 1,
