@@ -8,13 +8,15 @@ classes below go through that same reader, so each kind of change is proven to b
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import enum
+import functools
 import os
 import pathlib
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import AsyncGenerator, Mapping
 from typing import ClassVar, Protocol, TypeVar
 
 import pytest
@@ -177,7 +179,7 @@ def test_an_attribute_that_only_the_constructor_sets_is_held() -> None:
 
 
 def test_a_property_a_cached_property_and_a_dataclass_field_are_held() -> None:
-    @dataclasses.dataclass(frozen=True, slots=True)
+    @dataclasses.dataclass(frozen=True)
     class Before:
         token: str = dataclasses.field(repr=False)
         user: str | None = None
@@ -185,14 +187,31 @@ def test_a_property_a_cached_property_and_a_dataclass_field_are_held() -> None:
         @property
         def size(self) -> int: ...
 
-    @dataclasses.dataclass(frozen=True, slots=True)
+        @functools.cached_property
+        def engine(self) -> str: ...
+
+    @dataclasses.dataclass(frozen=True)
     class After:
         token: str = dataclasses.field(repr=False)
 
     assert differences(Before, After) == [
         "removed: Thing > constructor > parameter user",
+        "removed: Thing > engine",
         "removed: Thing > size",
         "removed: Thing > user",
+    ]
+
+
+def test_a_context_manager_that_loses_its_decorator_is_shown() -> None:
+    @contextlib.asynccontextmanager
+    async def before() -> AsyncGenerator[None]:
+        yield
+
+    async def after() -> AsyncGenerator[None]:
+        yield
+
+    assert differences(before, after) == [
+        "changed: Thing > form: 'async context manager' -> 'async generator'"
     ]
 
 
@@ -271,6 +290,14 @@ def test_the_failure_says_what_to_do() -> None:
     assert "uv run python .github/scripts/public_surface.py" in said
     assert "CHANGELOG.md" in said
     assert "Upgrade notes" in said
+
+
+def test_a_long_list_is_cut_and_a_change_of_layout_alone_is_said() -> None:
+    built = script.package_surface()
+    committed = script.SURFACE_FILE.read_bytes()
+
+    assert "only the file's layout" in script.failure(committed + b"\n", built)
+    assert "... and 9 more" in script.failure(b'{"names": {}, "package": {}}', built)
 
 
 def test_the_command_writes_the_file_it_is_compared_with(
