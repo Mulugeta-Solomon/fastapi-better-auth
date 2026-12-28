@@ -11,10 +11,6 @@ each version are on the
 
 ## [Unreleased]
 
-Nothing yet.
-
-## [0.11.0] - 2026-12-28
-
 ### Upgrade notes
 
 - **`auth.lifespan` and `auth.startup()` now ask the session store and the key set, and stop an
@@ -42,6 +38,22 @@ Nothing yet.
 - **`CookieVerifier` and `JwtVerifier` have a `prepare()`,** so `isinstance(verifier,
   PreparedVerifier)` is true for them, and for a subclass of yours, which then takes part in the
   start.
+- **The checks of a SQL store's schema now come with `auth.lifespan` too,** those that 0.11.0 brought
+  included. Until now they came only at `await store.connect()`, or with the first request that needed
+  the store.
+
+### Added
+
+- **`auth.lifespan` finds a session store that cannot answer, and an address without a key set, before
+  the first user does.** `CookieVerifier.prepare()` looks a made-up session up in its store, and
+  `JwtVerifier.prepare()` fetches the key set, which the first token then finds. The error names the
+  store's class with the driver's error class and SQLSTATE, or the key set's address and what was
+  wrong there. See [Mode A](docs/mode-a-cookie.md#start-up) and [Mode B](docs/mode-b-jwt.md#start-up).
+
+## [0.11.0] - 2026-12-28
+
+### Upgrade notes
+
 - **Do not use a SQL store while Better Auth's `preserveSessionInDatabase` is on.** Together with
   `secondaryStorage` and `storeSessionInDatabase`, that option keeps the database row of a session
   that was signed out or revoked. Before Better Auth 1.7.0, `SqlAlchemySessionStore` and
@@ -63,8 +75,8 @@ Nothing yet.
   `banExpires`,** such as `expiresAt` beside `expires_at`: it cannot tell which one Better Auth
   writes. Remove the one that Better Auth does not write, or give it another name. That includes a
   generated `"expiresAt"` column that only copies `expires_at` for this library: the store reads
-  `expires_at` itself. This refusal, and the one in the next note, comes with `auth.lifespan`, or at
-  `await store.connect()`. Without either the application starts, and every request that needs the store is a `500`.
+  `expires_at` itself. This refusal, and the one in the next note, comes at `await store.connect()`.
+  Without that call the application starts, and every request that needs the store is a `500`.
 - **A SQL store does not start on a `user` table with `banExpires` or `banReason` and no `banned`,** nor
   on one with `ban_expires` or `ban_reason` and no `banned`, unless `emailVerified`, `createdAt` or
   `updatedAt` shows that the table has Better Auth's own names: a snake-case column is yours there.
@@ -145,11 +157,6 @@ Nothing yet.
 
 ### Added
 
-- **`auth.lifespan` finds a session store that cannot answer, and an address without a key set, before
-  the first user does.** `CookieVerifier.prepare()` looks a made-up session up in its store, and
-  `JwtVerifier.prepare()` fetches the key set, which the first token then finds. The error names the
-  store's class with the driver's error class and SQLSTATE, or the key set's address and what was
-  wrong there. See [Mode A](docs/mode-a-cookie.md#start-up) and [Mode B](docs/mode-b-jwt.md#start-up).
 - **The SQL stores read the tables that Better Auth generates for Drizzle and Prisma,** without a
   setting: snake-case column names, and on SQLite dates in whole milliseconds. Two columns for
   `impersonatedBy` or `emailVerified` in one table are a `WARNING`. See
