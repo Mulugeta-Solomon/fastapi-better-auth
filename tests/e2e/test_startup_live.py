@@ -28,7 +28,7 @@ from fastapi_better_auth import (
 )
 from tests.skips import build_predates, unimportable
 
-from .conftest import HARNESS_SECRET, REDIS_URL, SESSION_COOKIE
+from .conftest import HARNESS_SECRET, POSTGRES_URL, REDIS_URL, SESSION_COOKIE
 from .response_note import response_note
 from .roles import READ_BOTH, READ_SESSION_ONLY, engine_as, login_granted
 
@@ -51,6 +51,7 @@ if not hasattr(CookieVerifier, "prepare"):
     build_predates("this build of fastapi-better-auth-bridge proves no store at start-up")
 
 import redis.asyncio as aioredis
+from sqlalchemy.ext.asyncio import create_async_engine
 
 pytestmark = pytest.mark.e2e
 
@@ -101,6 +102,21 @@ async def test_a_role_without_the_grant_on_user_is_stopped_where_connect_passes(
     assert "in its SqlAlchemySessionStore during startup" in message
     assert "SQLSTATE 42501" in message
     assert not named, "the role's name or password is in the error"
+
+
+@pytest.mark.anyio
+async def test_a_statement_timeout_on_an_engine_in_autocommit_is_stopped(harness: str) -> None:
+    """Built so, the engine's options do not say it: only the read of the schema finds it out."""
+    engine = create_async_engine(POSTGRES_URL, isolation_level="AUTOCOMMIT")
+    try:
+        store = SqlAlchemySessionStore(engine=engine, statement_timeout=3)
+        message = await stopped(mode_a(store))
+    finally:
+        await engine.dispose()
+
+    assert (
+        "statement_timeout cannot bound this engine's statements: it runs in AUTOCOMMIT" in message
+    )
 
 
 @pytest.fixture

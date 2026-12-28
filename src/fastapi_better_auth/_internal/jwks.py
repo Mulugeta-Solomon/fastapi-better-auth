@@ -156,9 +156,10 @@ class JwksClient:
         self._fetched_at: float | None = None
         self._attempted_at: float | None = None
         self._cause: str | None = None
-        # What was wrong with the last answer, when it was one no later fetch is likely to mend, or
-        # which error left the last fetch as itself.
+        # What was wrong with the last answer, when it was one no later fetch is likely to mend.
         self._fault: str | None = None
+        # The class of an error that left the last fetch as itself. Nothing was logged of it.
+        self._raised: str | None = None
         self._missing: dict[str, float] = {}
 
     @property
@@ -220,13 +221,18 @@ class JwksClient:
         so none is remembered.
 
         Returns:
-            What the auth server's answer lacks, or which error of ours the last fetch raised, for
-            an operator, while no key is on hand that a token could be verified with. `None`
-            otherwise, also when the server cannot answer now or answers a set of no keys: `_report`
-            has then said so. Upstream answers that set when every key is past its grace period,
-            until it signs the next token.
+            What the auth server's answer lacks, for an operator, while no key is on hand that a
+            token could be verified with. `None` otherwise, also when the server cannot answer now
+            or answers a set of no keys: `_report` has then said so. Upstream answers that set when
+            every key is past its grace period, until it signs the next token.
+
+        Raises:
+            ConfigurationError: One of ours that the transport raises, as it is; so does any other
+                error `_refresh` lets through. Inside the window of such a fetch, one that names
+                its class: nothing else would say why there is no key.
         """
         fault: str | None = None
+        raised: str | None = None
         with anyio.move_on_after(START_UP_LIMIT) as scope:
             async with self._lock:
                 # A set no token can be verified with is not kept for `cache_ttl` here either.
@@ -235,10 +241,17 @@ class JwksClient:
                         await self._refresh()
                     if self._is_fresh() and not self._keys and self._fault is None:
                         self._report("it holds no key", serving=False)
-                fault = None if self._honoured() else self._fault
+                if not self._honoured():
+                    fault, raised = self._fault, self._raised
         if scope.cancelled_caught:
             # Given back by `_refresh`, as any cancelled fetch: the first token may fetch at once.
             self._report(TimeoutError.__name__, serving=bool(self._honoured()))
+        if raised is not None:
+            raise ConfigurationError(
+                f"JwtVerifier has no key set: the last fetch of {self._uri} raised {raised}, and"
+                f" the next may start {self._refetch_interval:g} seconds after it. Put right what"
+                " that error named."
+            )
         return fault
 
     async def _stale_hit(self, kid: str, held: Jwk) -> Jwk | None:
@@ -302,7 +315,7 @@ class JwksClient:
         # limited (D-084/D-196). Only the cancellation exception rolls back - never a refusal.
         previous = self._attempted_at
         self._attempted_at = self._now()
-        self._cause = self._fault = None
+        self._cause = self._fault = self._raised = None
         cancelled = anyio.get_cancelled_exc_class()
         failure: AuthServiceUnavailable | None = None
         try:
@@ -314,12 +327,7 @@ class JwksClient:
                 self._attempted_at = previous
                 raise
             except Exception as own:
-                # Leaves as itself and writes no line, so a start-up that asks again inside the
-                # window has nothing but this to go by.
-                self._fault = (
-                    f"fetching {self._uri} raised {failure_name(own)}, and it is not fetched again"
-                    f" within {self._refetch_interval:g} seconds"
-                )
+                self._raised = failure_name(own)  # for a start-up inside the window (`prove`)
                 raise
             else:
                 self._keys = keys

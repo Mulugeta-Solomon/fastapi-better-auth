@@ -290,9 +290,9 @@ async def test_an_error_of_ours_that_a_transport_raises_goes_through_and_is_said
     assert caught.value is fault
     again = await refused(verifier)
 
-    assert type(fault).__name__ in again
-    assert ADDRESS in again
-    assert "within 10 seconds" in again
+    assert f"the last fetch of {ADDRESS} raised {type(fault).__name__}" in again
+    assert "10 seconds after it" in again
+    assert "base_url" not in again, "advice about an answer: there was none"
     assert "certificate" not in again
     assert "planted" not in again
     assert transport.calls == 1
