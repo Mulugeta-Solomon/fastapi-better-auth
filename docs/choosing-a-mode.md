@@ -15,7 +15,7 @@ Each mode has its own page: [Mode A](mode-a-cookie.md), [Mode B](mode-b-jwt.md) 
 
 | | **A — cookie + shared store** | **B — JWT / JWKS** | **C — remote get-session** |
 |---|---|---|---|
-| **Revocation lag** | instant | ≤ token lifetime (15 min upstream default) | instant |
+| **Revocation lag** | instant | ≤ token lifetime (15 min upstream default; longer with Better Auth's `cookieCache`) | instant |
 | **Credential** | the signed session cookie | `Authorization: Bearer <JWT>` | the signed session cookie |
 | **Cost per request** | one session-store read | none — verified offline | one HTTPS call upstream, unless the local pre-filter or the negative cache answers first |
 | **What it couples to** | the shared secret, the same session store, and Better Auth's internal formats (cookie HMAC + store layout) | reachability of `/api/auth/jwks`, and nothing else | network reach to your Better Auth server, its `200`-with-`null` contract, and its `{session, user}` body shape — plus the signed-cookie envelope *only* if you configure a secret |
@@ -43,13 +43,17 @@ admin route, which deletes the user's sessions. A session key that the delete mi
 Better Auth and Mode A's Redis store refuse a session created before it. On an earlier Better Auth
 nothing refuses such a session, so run 1.7.16 or later with `secondaryStorage`.
 
+A refusal of your own inside Better Auth, in the `customSession` plugin or in a hook on
+`/get-session`, is seen by Mode C only. Modes A and B never ask that route.
+
 **Picking one.** If FastAPI can share the database or Redis your Node service writes sessions to,
 Mode A is the cheapest instant revocation. If it can only reach that service over the network, that
 is Mode C. If it has to verify with no dependency on the auth server being reachable at all, that
-is Mode B, and the price is a revocation lag equal to the token lifetime. Modes compose — each
-request picks the verifier whose credential it actually carries, and two credentials on one request
-are a `400` — with one exception: **A and C read the same cookie name, so composing those two is
-refused at construction.** It is a choice between modes, not a stack.
+is Mode B, and the price is a revocation lag equal to the token lifetime (longer with Better Auth's
+`cookieCache`). Modes compose — each request picks the verifier whose credential it actually
+carries, and two credentials on one request are a `400` — with one exception: **A and C read the
+same cookie name, so composing those two is refused at construction.** It is a choice between modes,
+not a stack.
 
 Build one `BetterAuth` for each event loop. An ordinary server runs one loop in each process, so one
 object is right there. If several loops share one object, a request can wait longer than it should,

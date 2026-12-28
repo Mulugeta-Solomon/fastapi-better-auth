@@ -117,6 +117,17 @@ each version are on the
 - [Stores](docs/stores.md) said that Better Auth puts no prefix in front of its Redis keys. Its own
   package, `@better-auth/redis-storage`, uses `better-auth:` unless told otherwise, and
   `RedisSessionStore(key_prefix="better-auth:")` reads those keys.
+- [Mode B](docs/mode-b-jwt.md) now says how much longer a JWT can outlive its session when Better
+  Auth's `cookieCache` is on, which Better Auth version to run, and what a cancelled request does to
+  the wait between two fetches of the key set.
+- [Stores](docs/stores.md) now says what a switch of `secondaryStorage` needs, which store to use with
+  `storeSessionInDatabase`, and that Better Auth before 1.7.8 stores a Drizzle `mode: "string"` date
+  in local time.
+- [Choosing a mode](docs/choosing-a-mode.md) now says which modes see a refusal of your own inside
+  Better Auth, and the [security policy](SECURITY.md) what the HTTP and Redis clients can still hold
+  after a cancelled request.
+- [Logging](docs/logging.md), [Troubleshooting](docs/troubleshooting.md) and
+  [Mode C](docs/mode-c-remote.md) now say exactly when the library tries again after a failed attempt.
 
 ## [0.10.0] - 2026-12-24
 
