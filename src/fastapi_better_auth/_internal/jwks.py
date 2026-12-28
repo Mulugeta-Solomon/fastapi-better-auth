@@ -156,7 +156,8 @@ class JwksClient:
         self._fetched_at: float | None = None
         self._attempted_at: float | None = None
         self._cause: str | None = None
-        # What was wrong with the last answer, when it was one no later fetch is likely to mend.
+        # What was wrong with the last answer, when it was one no later fetch is likely to mend, or
+        # which error left the last fetch as itself.
         self._fault: str | None = None
         self._missing: dict[str, float] = {}
 
@@ -219,8 +220,8 @@ class JwksClient:
         so none is remembered.
 
         Returns:
-            What the auth server's answer lacks, for an operator, while no key is on hand that a
-            token could be verified with. `None` otherwise, also when the server cannot answer now
+            What the auth server's answer lacks, or which error of ours the last fetch raised, for
+            an operator, while no key is on hand that a token could be verified with. `None` otherwise, also when the server cannot answer now
             or answers a set of no keys: `_report` has then said so. Upstream answers that set when
             every key is past its grace period, until it signs the next token.
         """
@@ -310,6 +311,14 @@ class JwksClient:
                 failure = refusal
             except cancelled:
                 self._attempted_at = previous
+                raise
+            except Exception as own:
+                # Leaves as itself and writes no line, so a start-up that asks again inside the
+                # window has nothing but this to go by.
+                self._fault = (
+                    f"fetching {self._uri} raised {failure_name(own)}, and it is not fetched again"
+                    f" within {self._refetch_interval:g} seconds"
+                )
                 raise
             else:
                 self._keys = keys

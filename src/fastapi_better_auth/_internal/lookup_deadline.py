@@ -59,3 +59,18 @@ def lookup_deadline(lookup_timeout: float | None) -> float:
     if lookup_timeout is None:
         return math.inf
     return anyio.current_time() + lookup_timeout
+
+
+def past(deadline: float) -> bool:
+    """Whether a store call that has just ended did so after its deadline.
+
+    The cancel scope alone cannot say: a store that cannot be interrupted - a worker thread with
+    no `abandon_on_cancel`, a coroutine that swallows the cancellation - ends after the deadline
+    with an answer or an error of its own rather than the cancellation. Whatever it ended with,
+    it overran, and an overrun is never honoured: not as a session, not as a `SessionError` the
+    store raised itself (a late `SessionRevoked` would be a verdict on a credential that may be
+    valid), and not as a store error of some other kind. A deployment fault (`BetterAuthError`)
+    is not an answer and propagates whenever it arrives. With no deadline it never reads the
+    clock. The start-up lookup (`store_proof`) goes by it too.
+    """
+    return deadline != math.inf and anyio.current_time() >= deadline

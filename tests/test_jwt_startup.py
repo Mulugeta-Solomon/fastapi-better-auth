@@ -306,6 +306,22 @@ async def test_an_error_of_ours_that_a_transport_raises_goes_through_and_is_said
     assert lines(records) == []
 
 
+async def test_a_memory_failure_while_the_answer_is_read_is_said_again_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def starved(document: bytes) -> object:
+        raise MemoryError
+
+    monkeypatch.setattr(jwks.json, "loads", starved)
+    verifier, transport = deployment(GOOD)
+
+    with pytest.raises(MemoryError):
+        await verifier.prepare()
+
+    assert "raised MemoryError" in await refused(verifier)
+    assert transport.calls == 1
+
+
 async def test_the_error_a_first_token_met_is_said_by_a_start_that_follows_it() -> None:
     verifier, transport = deployment(ConfigurationError("planted"))
 

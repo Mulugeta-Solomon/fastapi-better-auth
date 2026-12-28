@@ -251,7 +251,8 @@ async def test_a_memory_failure_leaves_as_itself_and_not_as_advice_about_the_sto
         await verifier(FakeStore(session_error=failure)).prepare()
 
     assert caught.value is failure
-    assert [function_of(f) for f in traceback_frames(failure) if is_library(f)] == ["prepare"]
+    left_by = [function_of(each) for each in traceback_frames(failure) if is_library(each)]
+    assert left_by == ["cookie_verifier.py:prepare"]
 
 
 async def test_a_failed_start_counts_in_no_outage_and_leaves_the_line_to_the_first_request(

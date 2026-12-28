@@ -7,7 +7,7 @@ the plain lookup.
 
 What comes back is not judged: a record, a miss, or a `SessionError` by which a store of one's own
 refuses a token it does not know. Only a store that cannot answer is a fault, and one that does not
-answer within `START_UP_LIMIT` cannot.
+answer within `START_UP_LIMIT` cannot: what it ends with after that is no answer (`past`).
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 import anyio
 
 from .errors import AuthServiceUnavailable, BetterAuthError, ConfigurationError, SessionError
-from .lookup_deadline import LookupDeadlineExceeded
+from .lookup_deadline import LookupDeadlineExceeded, past
 from .reasons import class_name, fingerprint, safe_label
 from .start_up import START_UP_LIMIT
 from .stores.outage import MADE_UP_LOOKUP, FailureKind, MadeUpLookup, failure_kind
@@ -51,6 +51,7 @@ async def prove(store: SessionStore, lookup_timeout: float | None) -> None:
     Raises:
         ConfigurationError: What the store raised itself, as it is, or one that names the store's
             class and the failure as the outage line would. Nothing else of the failure is kept.
+        MemoryError: As it is. It says nothing about the store.
     """
     limit = START_UP_LIMIT if lookup_timeout is None else max(START_UP_LIMIT, lookup_timeout)
     token = made_up()
@@ -58,22 +59,25 @@ async def prove(store: SessionStore, lookup_timeout: float | None) -> None:
     noting = MADE_UP_LOOKUP.set(asked)
     doing = LOOKING_UP
     kind: FailureKind | None = None
+    deadline = anyio.current_time() + limit
     try:
-        with anyio.move_on_after(limit) as scope:
+        with anyio.CancelScope(deadline=deadline):
             try:
                 await store.fetch_session_by_token(token)
-                doing = READING_A_WATERMARK
-                await read_a_watermark(store, made_up())
-                return
+                if not past(deadline):
+                    doing = READING_A_WATERMARK
+                    await read_a_watermark(store, made_up())
             except AuthServiceUnavailable as exc:
                 kind = asked.kind or failure_kind(exc)
             except SessionError:
-                return  # how a store of one's own may answer a token it does not know
-            except BetterAuthError:
+                pass  # how a store of one's own may answer a token it does not know
+            except (BetterAuthError, MemoryError):
                 raise
             except Exception as exc:  # noqa: BLE001 - its class and SQLSTATE are all that is kept
                 kind = failure_kind(exc)
-        if kind is None or scope.cancel_called:
+            if kind is None and not past(deadline):
+                return
+        if kind is None or past(deadline):
             failure = f"{LookupDeadlineExceeded.__name__}: no answer within {limit:g} seconds"
         else:
             failure = _named(kind)

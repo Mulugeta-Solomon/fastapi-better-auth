@@ -200,12 +200,15 @@ async def read_a_watermark(store: object, user_id: str) -> None:
     once it has found a session, so a user who may not read it is found out by the first signed-in
     user. The answer is not judged.
 
-    Nothing for a store whose lookup is not this module's: it may read no such key at all.
+    Nothing for a store whose lookup is not this module's: it may read no such key at all. The
+    store itself is asked for its lookup, not its class: a test puts a stub on either.
     """
-    lookup = getattr(type(store), "fetch_session_by_token", None)
-    if lookup is not RedisSessionStore.fetch_session_by_token:
+    lookup: object = getattr(store, "fetch_session_by_token", None)
+    if getattr(lookup, "__func__", None) is not OUR_LOOKUP:
         return
-    kept = vars(store)  # as `statement_bound`: the client and the prefix are no public names
+    # As `statement_bound`: the client and the prefix are no public names. Of the store the lookup
+    # belongs to, which a store that lends it is not.
+    kept = vars(getattr(lookup, "__self__", None))
     client: _Client = kept["_client"]
     await client.get(watermark_key(kept["_prefix"], user_id))
 
@@ -476,3 +479,7 @@ class RedisSessionStore:
             document = {}
             record = None
             token = key = ""
+
+
+OUR_LOOKUP = RedisSessionStore.fetch_session_by_token
+"""The lookup as this module wrote it, whatever is put on the class later (`read_a_watermark`)."""
