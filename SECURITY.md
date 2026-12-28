@@ -133,15 +133,16 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   that is an upstream choice.
 - **A wrong shared secret that is well *shaped* stays invisible until a request fails.**
   `SharedSecret` refuses what it can see is unusable — empty, whitespace-edged, a known placeholder,
-  under 32 characters, a short repetition — but nothing on this side can know whether a validly
-  shaped value is the one your Better Auth server actually signs with. A mismatch is a constant-time
-  comparison miss on every request, answered as the same uniform 401 a forgery gets and, by default,
-  not logged at all. Close it at boot: log `secret.fingerprint` from your `lifespan`, and print the
-  identical construction from the Node side's own startup —
-  `"tok_fp=" + createHash("sha256").update(secret, "utf8").digest("hex").slice(0, 8)`. Two different
-  strings in two boot logs is the whole check, and the fingerprint — eight hex characters of a
-  SHA-256 — is the only form of the secret that may be written down anywhere.
-  [docs/shared-secret.md](docs/shared-secret.md) carries the two-sided recipe.
+  under 32 characters, a short repetition — but it cannot tell whether a validly shaped value is the
+  one your Better Auth server actually signs with. Only Mode C can ask the server: with
+  `refuse_unsigned_bearer=True` its startup probe refuses a server that recognises none of the
+  configured secrets. Everywhere else a mismatch is a constant-time comparison miss on every request,
+  answered as the same uniform 401 a forgery gets and, by default, not logged at all. Close it at
+  boot: log `secret.fingerprint` from your `lifespan`, and print the identical construction from the
+  Node side's own startup — `"tok_fp=" + createHash("sha256").update(secret,
+  "utf8").digest("hex").slice(0, 8)`. Two different strings in two boot logs is the whole check, and
+  the fingerprint — eight hex characters of a SHA-256 — is the only form of the secret that may be
+  written down anywhere. [docs/shared-secret.md](docs/shared-secret.md) carries the two-sided recipe.
 - **Bans are enforced locally and fail closed.** A stored `banned` value that is not `true`,
   `false` or absent is treated as banned; a store that hands the verifier a malformed record is a
   refusal, never an exception.
@@ -285,18 +286,19 @@ carry into production without noticing.
   posture sets one that the bare request did not, the strict posture does not — and logs a single
   warning naming the fix. By default that is all it does: it never refuses, never reads a cookie's
   value, and never replays a real credential; a verifier that refused to start over a server-side
-  option *by default* would be this library overruling an operator, and a runtime probe that replayed a live token to test the
-  posture would be this library forging a request on a user's behalf. A deployment that wants the
+  option *by default* would be this library overruling an operator, and a runtime probe that
+  replayed a live token to test the posture would be this library forging a request on a user's
+  behalf. A deployment that wants the
   refusal can ask for it: `RemoteVerifier(refuse_unsigned_bearer=True)` turns that same check into a
   rung of the boot probe, so `prepare()` raises `ConfigurationError` naming
   `bearer({ requireSignature: true })` and the application does not start — still reading only the
   cookies' names, never a value, and never replaying a real credential. **Configure `secret=` beside
   it.** The probe then also sends a cookie it signs itself, for a session that does not exist, and
-  refuses a server that does not visibly clear it, because there it could not have seen a permissive
-  posture either. Without `secret=` the flag cannot prove that a server is strict: a proxy that removes
+  refuses a server that does not set that cookie again in its answer, because there it could not have
+  seen a permissive posture either. Without `secret=` the flag cannot prove that a server is strict: a proxy that removes
   `set-cookie`, or the `customSession` plugin of Better Auth before 1.7.8, hides what it looks for.
-  The server then passes and a `WARNING` says so. With or without `secret=`, a proxy that drops the
-  `Authorization` header between this API and the server hides the posture.
+  The server then passes and a `WARNING` says so. The limit: anything on the way that treats a request
+  with `Authorization` differently from one with a cookie hides the posture, with `secret=` or without.
   [Configuring the Better Auth server](docs/better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential)
   says what each refusal means.
 - **Mode C's verification traffic shares one upstream rate-limit bucket.** Better Auth keys its

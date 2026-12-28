@@ -69,7 +69,7 @@ UPSTREAM_FIX = "bearer({ requireSignature: true })"
 PASSES = "passes"
 ADVISES = "passes, with the advice in the log"
 ACCEPTED = "refuses a server that accepts the token"
-UNPROVEN = "refuses a server whose cleared cookie it cannot see"
+UNPROVEN = "refuses a server that does not set the signed cookie again"
 NO_ANSWER = "refuses an answer that shows nothing"
 OUTAGE = "is to be tried again"
 

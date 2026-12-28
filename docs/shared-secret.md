@@ -7,7 +7,9 @@ prove at startup that both servers use the same value.
 
 `SharedSecret` holds the value your Better Auth server signs cookies with: its `secret` option, or
 the `BETTER_AUTH_SECRET` it reads from the environment. Mode A requires it. Mode C uses it, when
-you configure it, to refuse forged cookies locally. Mode B does not use it.
+you configure it, to refuse forged cookies locally and, with `refuse_unsigned_bearer=True`, to
+[check the server at startup](better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential).
+Mode B does not use it.
 
 ```text
 SharedSecret(os.environ["BETTER_AUTH_SECRET"])

@@ -11,9 +11,9 @@ way is whether the answer to one manufactured random token sets a cookie that th
 not — its name, never its value, never a real credential — which
 `test_conformance.py::TestBearerPosture` pins on the wire independently of this library.
 
-With `secret=` the pass is controlled by a signed cookie of no session, which has to come back
-cleared; `test_unknown_session_live.py` pins that on the wire. `:3108` runs `customSession` over the
-permissive default. It passes on the cleared cookie from one version on and not before, so the
+With `secret=` the pass is controlled by a signed cookie of no session, which the answer has to set
+again; `test_unknown_session_live.py` pins that on the wire. `:3108` runs `customSession` over the
+permissive default. It passes on the cookie set again from one version on and not before, so the
 control refuses it on the versions where the bearer rung alone has nothing to see.
 
 Its own module, not a leg of `test_remote_live.py`: `refuse_unsigned_bearer` is a post-0.3.0

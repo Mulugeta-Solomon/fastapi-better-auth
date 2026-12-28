@@ -57,22 +57,26 @@ each version are on the
   instead. A timeout reads as before, and so does an error from a `Transport` of your own, unless its
   class name is no plain label (ASCII letters, digits and `_`, at most 64): it reads `[<redacted>]`.
 - **`RemoteVerifier(refuse_unsigned_bearer=True)` refuses more servers at startup.** With `secret=`
-  or `secrets=`, the probe now has to see your server clear a cookie signed with it. An application
-  that started before stops with a `ConfigurationError` if the secret is not the server's, if
-  `cookie_name`, `secure_prefix` or `secure_cookies` do not spell the server's cookie, if the server
-  runs the `customSession` plugin on Better Auth before 1.7.8, or if a proxy removes `set-cookie`.
-  With or without a secret, an answer to the made-up bearer token that is not `200` and not a
-  temporary status, such as a `401` or `403` from a proxy, is refused as well.
+  or `secrets=`, the probe now sends a cookie signed with it, and your server has to set that cookie
+  again in its answer. An application that started before stops with a `ConfigurationError` if the
+  secret is not the server's, if `cookie_name`, `secure_prefix` or `secure_cookies` do not spell the
+  server's cookie, if the server runs the `customSession` plugin on Better Auth before 1.7.8, if a
+  proxy removes `set-cookie`, or if a `Transport` of your own hands over only one of several
+  `Set-Cookie` lines. Startup now also needs the auth server's database: that cookie is the first
+  request that reads it. With or without a secret, an answer to the made-up bearer token that is not
+  `200` with `null`, and no temporary status, is refused as well: a `401` or a login page from a proxy,
+  for example.
   [`requireSignature`](docs/better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential)
   says what to check. Without the flag nothing new is refused.
 
 ### Security
 
-- **`refuse_unsigned_bearer=True` passes only what it can judge.** With `secret=`, a third request
-  proves that the check would have seen a server that accepts an unsigned bearer token; if it would
-  not have, the server is refused. Without `secret=` that cannot be proven: the server still passes,
-  and one `WARNING` for each address says that nothing controlled the check. If you use the flag, set
-  `secret=` too.
+- **With `secret=`, `refuse_unsigned_bearer=True` refuses a server whose cookies do not arrive.** A
+  third request, with a cookie signed with the secret, checks that a cookie the server sets arrives;
+  if it does not, the server is refused. Without `secret=` that is not checked: the server passes, and
+  one `WARNING` for each address says that nothing controlled the check. If you use the flag, set
+  `secret=` too. The limit: anything on the way that treats a request with `Authorization` differently
+  from one with a cookie hides the posture, with `secret=` or without.
 
 ### Added
 
@@ -130,6 +134,9 @@ each version are on the
   Behind such a proxy, `RemoteVerifier` logged the `requireSignature` warning about a server that had
   it set, and `refuse_unsigned_bearer=True` refused that server. The probe now compares the names of
   the cookies with those of its bare request.
+- **The ten seconds between two readiness probes count from the end of a failed one.** They counted
+  from its start, so with a slow auth server each request that had waited for a probe could send the
+  next. Those requests are now refused together with the one that probed.
 
 ### Documentation
 

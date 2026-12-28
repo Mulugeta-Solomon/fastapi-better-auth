@@ -49,9 +49,10 @@ instead of Better Auth: a proxy, or another server on that address. The default 
 loopback `base_url` directly, so there a proxy can answer only through a client you passed in: see
 [Proxies and the environment](http-clients.md#proxies-and-the-environment). Under
 `refuse_unsigned_bearer=True`, three more messages: "accepted a manufactured bearer token" means the
-server's `bearer` plugin is at `requireSignature: false`; "did not clear a cookie signed with
-secret=" means the probe could not prove the opposite; "does not show whether an unsigned bearer token
-is accepted" means something else answered a request that carried a credential.
+server's `bearer` plugin is at `requireSignature: false`; "was sent a cookie signed with secret= ...
+and did not set it again" means the probe could not prove the opposite; "does not show whether an
+unsigned bearer token is accepted" means the answer to a request with a credential was not the `200`
+with `null` that Better Auth gives where there is no session.
 [`requireSignature`](better-auth-server.md#requiresignature-a-raw-session-token-is-a-bearer-credential)
 lists what to check. An unreachable server, or a `408`, `425`, `429` or `5xx` answer, also
 stops startup but is not remembered: start again once the server answers. See

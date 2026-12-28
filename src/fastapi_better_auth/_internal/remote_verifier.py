@@ -225,9 +225,9 @@ class RemoteVerifier:
             failure: `prepare()` raises `ConfigurationError` naming
             `bearer({ requireSignature: true })`, and a lazily-probed verifier raises on every
             request. With a `secret` or `secrets` as well, the probe signs a cookie of a session that
-            does not exist and refuses a server that does not visibly clear it, because there it
-            could not have seen a permissive posture; without one, a server that passes is logged as
-            not controlled. It reads the names of the cookies that come back, never a value, and
+            does not exist and refuses a server that does not set it again, because there it could
+            not have seen a permissive posture; without one, a server that passes is logged as not
+            controlled. It reads the names of the cookies that come back, never a value, and
             never replays a real credential.
         clock: A monotonic clock, injected so the cache TTL, the backoff latch, the probe-retry
             window and the minute between two log lines about one cause are testable without
@@ -423,7 +423,7 @@ class RemoteVerifier:
         retained cookie. A second request checks whether the bearer plugin is in the permissive
         `requireSignature: false` posture: with `refuse_unsigned_bearer=False` it logs one warning
         and never refuses, with `True` it refuses, and then a third request with a cookie signed by
-        the configured secret, if there is one, proves that the second could have shown it.
+        the configured secret, if there is one, checks that a cookie the server sets arrives here.
 
         This is the raw one-shot probe. `prepare()` is the memoized, fail-closed version an
         operator wires into startup.

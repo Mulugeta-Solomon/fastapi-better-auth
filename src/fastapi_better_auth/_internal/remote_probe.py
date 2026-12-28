@@ -31,17 +31,18 @@ That rung has two settings, and `refuse_unsigned_bearer` picks between them. **O
 it is advisory: one `logger.warning` per process, NEVER a refusal, and its own transport failure is
 swallowed - the posture is the operator's to set. **On** it is a rung like the four above: an
 accepted token is a `ConfigurationError` naming the one-line upstream fix, an answer that shows
-neither posture is one too, and its own reachability failure surfaces as `AuthServiceUnavailable`
+neither posture (anything but `200` with `null`) is one too, and its own reachability failure surfaces as `AuthServiceUnavailable`
 the way rung 1's does, so a transient outage is retried rather than remembered as a verdict. Neither
 setting replays a real credential or acts as a kill switch at request time.
 
 **No new cookie is evidence only where one would have been seen.** A proxy can remove `set-cookie`,
 and the `customSession` plugin of Better Auth before 1.7.8 does not pass on what goes with a `null`.
 So on, and with a secret, a third request carries a cookie this library signs for a made-up token.
-Better Auth clears that in either posture, and if the cleared name does not arrive the server is
-refused: its posture cannot be proven. Without a secret there is no such control, and the pass is
-logged as one that nothing controlled. The control does not cover the way of an `Authorization`
-header: a proxy that drops it on the way hides the posture from this probe.
+Better Auth clears that in either posture, and if the answer does not set that name again the server
+is refused: its posture cannot be proven. The answer has to be `200` with `null` too. Without a secret
+there is no such control, and the pass is logged as one that nothing controlled. The limit: anything
+on the way that treats a request with `Authorization` differently from one with a cookie hides the
+posture, with `secret=` or without.
 
 The probe raises `ConfigurationError` for a contract failure (permanent: a redirect, a `4xx` other
 than the three below, a non-JSON or non-null body, a dead jar) and `AuthServiceUnavailable` for a
@@ -148,8 +149,8 @@ async def run_probe(
             from a bare request (the dead-jar detector), or an answer whose status is no `int`,
             which only a `Transport` of your own can give; and, under `refuse_unsigned_bearer`, an
             upstream that accepts an unsigned bearer, or whose answer to one shows neither posture
-            (any status but `200` and the transient ones), or whose cleared cookie the control does
-            not see. Permanent facts about the deployment.
+            (anything but `200` with `null` and the transient statuses), or that does not set the
+            control's signed cookie again. Permanent facts about the deployment.
         AuthServiceUnavailable: A reachability failure - a timeout, a refused connection, an
             oversized or content-encoded answer, or a transient status (`408`, `425`, `429`, any
             `5xx`). Transient.
