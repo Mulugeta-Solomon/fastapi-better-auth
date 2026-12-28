@@ -72,12 +72,15 @@ each version are on the
 
 ### Security
 
-- **With `secret=`, `refuse_unsigned_bearer=True` refuses a server whose cookies do not arrive.** A
-  third request, with a cookie signed with the secret, checks that a cookie the server sets arrives;
-  if it does not, the server is refused. Without `secret=` that is not checked: the server passes, and
-  one `WARNING` for each address says that nothing controlled the check. If you use the flag, set
-  `secret=` too. The limit: anything on the way that treats a request with `Authorization` differently
-  from one with a cookie hides the posture, with `secret=` or without.
+- **`RemoteVerifier(refuse_unsigned_bearer=True)` could pass a server that accepts an unsigned bearer
+  token.** The probe knows such a server by a cookie in its answer. Where that cookie does not arrive,
+  behind a proxy that removes `set-cookie` or with the `customSession` plugin of Better Auth before
+  1.7.8, the server passed. You are affected if you rely on the flag in such a deployment. With
+  `secret=` or `secrets=`, the probe now sends a third request, with a cookie signed with the secret,
+  and refuses a server that does not set that cookie again. Without one that is not checked: the
+  server passes, and one `WARNING` for each address says that nothing controlled the check. Upgrade,
+  and set `secret=` if you use the flag. The limit: anything on the way that treats a request with
+  `Authorization` differently from one with a cookie hides the posture, with `secret=` or without.
 
 ### Added
 
@@ -130,7 +133,6 @@ each version are on the
 - **`Session.impersonated_by` was `None` when the stored `impersonatedBy` was a number.**
   `RedisSessionStore` and `RemoteVerifier` now read an integer as its decimal text, as the SQL
   stores do for an integer column. `Session.raw` still holds the number.
-
 - **A cookie that a proxy sets on every answer is no longer taken for an accepted bearer token.**
   Behind such a proxy, `RemoteVerifier` logged the `requireSignature` warning about a server that had
   it set, and `refuse_unsigned_bearer=True` refused that server. The probe now compares the names of
