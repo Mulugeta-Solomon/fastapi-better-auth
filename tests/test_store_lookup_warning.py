@@ -29,7 +29,7 @@ from fastapi_better_auth._internal.stores.outage import (
     OutageLatch,
     report_once,
 )
-from tests.log_hygiene import LIBRARY_LOGGER, broken_log_filter, capturing
+from tests.log_hygiene import LIBRARY_LOGGER, broken_log_filter, capturing, errors_in_flight
 from tests.stores import (
     FLAVOURS,
     TOKEN,
@@ -222,6 +222,26 @@ async def test_a_report_that_raises_never_changes_the_refusal(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("lookup", ["fetch_session_by_token", "fetch_user_by_id"])
+async def test_the_line_is_written_with_no_error_in_flight(
+    build: StoreFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    warnings: list[logging.LogRecord],
+    lookup: str,
+) -> None:
+    """A log handler that reads `sys.exc_info()` by itself finds nothing there."""
+    store, fault = await broken(build, monkeypatch)
+    fault.error = DeniedError
+
+    with errors_in_flight() as seen, pytest.raises(AuthServiceUnavailable) as caught:
+        await getattr(store, lookup)(TOKEN)
+
+    assert len(outage_lines(warnings)) == 1
+    assert seen == [None]
+    assert (caught.value.__cause__, caught.value.__context__) == (None, None)
+
+
+@pytest.mark.anyio
 async def test_an_error_a_filter_keeps_holds_nothing_of_the_lookup(
     build: StoreFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -244,8 +264,8 @@ async def test_an_error_a_filter_keeps_holds_nothing_of_the_lookup(
 
 
 def test_the_store_s_error_keeps_what_it_had_when_the_report_s_error_is_dropped() -> None:
-    """`report_once` is called while the store's error is handled, so what the filter raised
-    links to it: only the filter's error is cut loose."""
+    """Called while the store's error is handled, which no caller in `src/` does, what the filter
+    raised links to it: only the filter's error is cut loose."""
     cause = ValueError("the store error's cause")
     keeping = RaisesTheSameError()
 

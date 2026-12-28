@@ -64,9 +64,10 @@ class Admission(enum.Enum):
 def report_once(latch: OutageLatch, error: BaseException, marker: str) -> None:
     """Tell the operator about `error` if `latch` has not already; never raise.
 
-    Both callers hand over the exception they are about to turn into the uniform refusal, and
-    call this from inside their `except` - so anything raised here would replace that refusal and
-    chain to an error that can carry the token. Nothing is: reporting may not change the answer.
+    Both callers hand over the exception they are about to turn into the uniform refusal, and call
+    this once they have left the `except` that caught it, so that a log handler finds no error in
+    flight that can carry the token. Anything raised here would replace that refusal. Nothing is:
+    reporting may not change the answer.
     """
     try:
         kind = failure_kind(error)

@@ -127,6 +127,9 @@ notes". The full release notes for each version are on the
 - **The `WARNING` that names Better Auth's columns a table does not have comes once per store object,**
   also while the store refuses the other table with a `ConfigurationError` and reads the schema again
   on every lookup. It comes again only when other columns are missing.
+- **A line about a session store is written after its error has been handled,** so a log handler of
+  yours that reads `sys.exc_info()` by itself finds no error there. What the lines say, and how often
+  they come, has not changed.
 
 ### Documentation
 

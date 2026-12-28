@@ -412,11 +412,17 @@ class RedisSessionStore:
             if size > self._max_bytes:
                 unusable(SESSION_KEY, f"it is over the {self._max_bytes}-byte cap", key)
                 return None
+            parsed: object = None
             try:
-                parsed: object = json.loads(value)
+                parsed = json.loads(value)
             except (json.JSONDecodeError, UnicodeDecodeError, ValueError, RecursionError):
                 # A few kilobytes of nesting exhausts json's recursive scanner well under the byte
                 # cap; a stack limit reached is a value this reader cannot read (D-183).
+                unparseable = True
+            else:
+                unparseable = False
+            if unparseable:
+                # Said outside the handler: json's error holds the whole value, on `.doc`.
                 unusable(SESSION_KEY, "it is not JSON", key)
                 return None
             if not isinstance(parsed, dict):

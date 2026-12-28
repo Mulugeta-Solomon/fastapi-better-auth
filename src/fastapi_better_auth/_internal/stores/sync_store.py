@@ -182,6 +182,7 @@ class SyncStoreAdapter(CoreStore):
 
     def _queried(self, statement: Select[Any], params: Mapping[str, Any]) -> Rows:
         marker: str | None = None
+        failed: Exception | None = None
         try:
             try:
                 with self._engine.connect() as connection:
@@ -199,10 +200,12 @@ class SyncStoreAdapter(CoreStore):
                 if marker is None:
                     marker = self._sql.lookup_marker(params)
                     params = {}  # as above: reporting runs the application's log handlers
-                failure = self._unavailable(exc, marker)
-            raise failure from None
+                failed = exc
+            # Reported and raised outside the `except`, as `SqlAlchemySessionStore._select`.
+            raise self._unavailable(failed, marker) from None
         finally:
             params = {}  # as `_select`
+            failed = None
 
     def _bounded(self, connection: Connection, *, confirm: bool = False) -> None:
         """Set the adapter's bound on the transaction just opened, when it has one; else send

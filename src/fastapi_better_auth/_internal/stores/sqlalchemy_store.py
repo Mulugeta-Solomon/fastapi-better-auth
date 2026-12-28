@@ -455,16 +455,19 @@ class SqlAlchemySessionStore(CoreStore):
     async def _select(self, statement: Select[Any], params: Mapping[str, Any]) -> Rows:
         # Only the database call is handed off. Its error is translated here, in the caller's
         # task, so an abandoned call that fails late has nobody to report to and trips no latch.
+        failed: Exception | None = None
         try:
             try:
                 return await self._handoff.run(partial(self._queried, statement, dict(params)))
             except self._sql.SQLAlchemyError as exc:
-                failure = self._unavailable(exc, self._sql.lookup_marker(params))
-            # Raised outside the `except` so no `__context__` links back to the DBAPIError whose
-            # str() embeds the token; `from None` clears `__cause__` as well (A1).
-            raise failure from None
+                failed = exc
+            # Reported and raised outside the `except`, so that no log handler finds the DBAPIError
+            # in flight and no `__context__` links back to it: its str() embeds the token. `from
+            # None` clears `__cause__` as well (A1).
+            raise self._unavailable(failed, self._sql.lookup_marker(params)) from None
         finally:
             params = {}  # as `fetch_session_by_token`; rebound, never cleared in place
+            failed = None
 
     async def _queried(self, statement: Select[Any], params: dict[str, Any]) -> Rows:
         try:
