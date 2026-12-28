@@ -48,26 +48,24 @@ that are yours to scrub.
 rather than executed on this page:
 
 ```text
+import contextlib
 import os
+from collections.abc import AsyncGenerator
+from typing import Annotated
 
+from fastapi import Depends, FastAPI
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from fastapi_better_auth import (
-    BetterAuth, CookieVerifier, OriginCheck, SharedSecret, SqlAlchemySessionStore,
+    BetterAuth, CookieVerifier, OriginCheck, Session, SharedSecret, SqlAlchemySessionStore, User,
 )
 
-engine = create_async_engine(os.environ["DATABASE_URL"])   # the database Better Auth writes sessions to
+# The database Better Auth writes sessions to. The URL names an async driver, which you install:
+#   postgresql+asyncpg://user:password@host/dbname      pip install asyncpg
+#   sqlite+aiosqlite:////absolute/path/to/database.db   pip install aiosqlite
+#   (on Windows: sqlite+aiosqlite:///C:/path/to/database.db)
+engine = create_async_engine(os.environ["DATABASE_URL"])
 store = SqlAlchemySessionStore(engine=engine)
-
-auth = BetterAuth(
-    verifiers=[
-        CookieVerifier(
-            secret=SharedSecret(os.environ["BETTER_AUTH_SECRET"]),
-            store=store,
-            csrf=OriginCheck(allowed_origins=["https://app.example.com"]),
-        )
-    ]
-)
 
 # Where other services also own the `user` table, name the extra columns that may travel:
 #   store = SqlAlchemySessionStore(engine=engine, user_columns=["tenantId"])
@@ -75,9 +73,39 @@ auth = BetterAuth(
 # On Postgres, let the server end any statement of the store that runs past 3 seconds:
 #   store = SqlAlchemySessionStore(engine=engine, statement_timeout=3)
 
-# Redis secondary-storage instead of SQL:
+# Redis secondary-storage instead of SQL. Leave out the engine, and in the lifespan call
+# `await store.aclose()` after the yield, in place of connect() and dispose():
 #   from fastapi_better_auth import RedisSessionStore
 #   store = RedisSessionStore(url=os.environ["REDIS_URL"])   # a miss is a 401, never a DB fall-back
+
+auth = BetterAuth(
+    verifiers=[
+        CookieVerifier(
+            secret=SharedSecret(os.environ["BETTER_AUTH_SECRET"]),
+            store=store,
+            csrf=OriginCheck(allowed_origins=["https://app.example.com"]),
+            # For local development over http:// only: secure_cookies=False. Never in production.
+        )
+    ]
+)
+CurrentSession = Annotated[Session[User], Depends(auth.current_session())]
+
+
+@contextlib.asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    try:
+        await store.connect()  # a schema the store cannot read stops the start-up
+        yield
+    finally:
+        await engine.dispose()
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.get("/me")
+async def me(session: CurrentSession) -> dict[str, str]:
+    return {"id": session.user.id}
 ```
 
 `SqlAlchemySessionStore` reads the `session` and `user` tables directly; `RedisSessionStore` reads
@@ -347,6 +375,10 @@ What happens to the call that was running depends on the store:
   own deadline. If the server has stopped answering altogether, the store stops waiting for it
   after 5 seconds and frees the connection's place in the pool. When the server answers again, it
   holds no connection of the store beyond the pool's.
+
+  On MySQL, the async drivers `asyncmy` and `aiomysql` only close the connection. The server may run
+  the statement on, so more statements can wait there than the pool has connections. Set MySQL's
+  `max_execution_time` for this application's connections.
 - **`SyncStoreAdapter`** cannot interrupt a worker thread. The statement runs on, and its thread and
   its connection stay taken until the database answers, the driver gives up, or the server ends
   the statement. The adapter never runs more threads than `max_concurrency`. Further lookups wait

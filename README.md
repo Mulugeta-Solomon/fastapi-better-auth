@@ -120,6 +120,7 @@ auth = BetterAuth(
             secret=SharedSecret("replace-this-with-your-own-32-plus-character-secret"),
             store=DictSessionStore(),
             csrf=OriginCheck(allowed_origins=["https://app.example.com"]),
+            # For local development over http:// only: secure_cookies=False. Never in production.
         )
     ]
 )
@@ -150,6 +151,7 @@ auth = BetterAuth(
             # Optional but recommended: only correctly signed cookies are forwarded.
             # In production: SharedSecret(os.environ["BETTER_AUTH_SECRET"]).
             secret=SharedSecret("replace-this-with-your-own-32-plus-character-secret"),
+            # For local development over http:// only: secure_cookies=False. Never in production.
         )
     ]
 )

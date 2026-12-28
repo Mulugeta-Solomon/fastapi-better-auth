@@ -136,6 +136,13 @@ not print one.
   "Upgrade notes".
 - **A change in behaviour updates its `docs/` page in the same pull request.** The docs describe
   the `main` branch.
+- **A change to the public surface updates `tests/public_surface.json`.** The file records, for
+  every name in `__all__`, its parameters, defaults, annotations, methods, attributes, model
+  fields and error responses, and `tests/test_public_surface.py` fails when the package differs
+  from it, naming each difference. If the change is meant, rewrite the file with
+  `uv run python .github/scripts/public_surface.py`, commit it with the change and add the
+  changelog line; a removed or renamed name or parameter, or a changed default, goes under
+  "Upgrade notes".
 - **`main` is protected.** Every change arrives through a pull request, and nobody can push to
   `main` directly. A pull request is merged with a merge commit (squash and rebase are switched
   off), and only when the required checks pass: every unit lane on a released Python version,
