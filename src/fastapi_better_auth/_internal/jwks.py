@@ -81,8 +81,10 @@ class JwksClient:
     a `kid` it chose. Every rule here follows from that: the URL is pinned to the operator's
     origin and never rebuilt from anything on a request, the body is capped and must be JSON
     or it is refused unread, concurrent misses collapse into one fetch, a `kid` that a fetch
-    did not contain is remembered so it cannot cost a second one, and no more than one fetch
-    happens per refetch window however many new `kid`s arrive.
+    did not contain is remembered as unknown until the next fetch may start, and a fetch that
+    succeeds or fails holds off the next until `refetch_interval` seconds after it started,
+    however many new `kid`s arrive. A fetch whose own caller was cancelled does not count: the
+    next caller may start another at once.
 
     Availability is bought exactly once, and for a bounded time: when a refetch fails, keys
     already fetched keep verifying tokens they signed for at most `max_stale` seconds past the
@@ -109,7 +111,8 @@ class JwksClient:
             refetches fail; at exactly that age it still is, a moment later it is not. At
             least `cache_ttl`, finite, and never `None`: there is no way to switch the bound off.
         negative_ttl: Seconds an unknown `kid` is remembered for.
-        refetch_interval: The floor between two upstream fetches.
+        refetch_interval: Seconds from the start of a fetch that succeeded or failed until the
+            next may start.
         max_bytes: The body cap handed to the transport.
         max_keys: The most keys a key set may carry.
         clock: A monotonic clock, replaceable so that cache policy can be tested without
@@ -250,7 +253,8 @@ class JwksClient:
         return keys
 
     def _may_fetch(self) -> bool:
-        """One fetch per window, whoever asks. A generated `kid` is not a fetch trigger."""
+        """Whether the window of the last fetch that was not cancelled has passed, whoever asks. A
+        generated `kid` is not a fetch trigger."""
         if self._attempted_at is None:
             return True
         return self._now() - self._attempted_at >= self._refetch_interval

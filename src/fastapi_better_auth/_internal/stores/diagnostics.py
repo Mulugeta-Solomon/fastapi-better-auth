@@ -68,9 +68,10 @@ def lookup_kinds_suppressed(limit: int) -> None:
 def drifted(table: str, missing: tuple[str, ...]) -> None:
     """Columns better-auth's own schema has that this database does not.
 
-    Loud on purpose, and once per store rather than once per request: it means the upstream
-    schema has moved, or a migration did not finish, and the fields those columns feed will be
-    absent from every record this store answers with until it does.
+    Loud on purpose, and once per store for the same table and columns (`CoreStore._drift_once`)
+    rather than once per request: it means the upstream schema has moved, or a migration did not
+    finish, and the fields those columns feed will be absent from every record this store answers
+    with until it does.
     """
     named = ", ".join(safe_label(column) for column in missing[:MAX_REPORTED_COLUMNS])
     with best_effort:

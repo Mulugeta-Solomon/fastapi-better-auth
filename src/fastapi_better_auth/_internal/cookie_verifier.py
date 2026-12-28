@@ -427,6 +427,7 @@ class CookieVerifier:
 
     async def _looked_up(self, token: str, marker: str, deadline: float) -> StoredSession | None:
         found: StoredSession | None = None
+        failed: Exception | None = None
         late = False
         try:
             # A scope of our own rather than `fail_after`: only *its* deadline is caught, so a
@@ -445,7 +446,7 @@ class CookieVerifier:
                 except Exception as exc:  # noqa: BLE001 - a raw store failure: the uniform refusal
                     late = _past(deadline)
                     if not late:
-                        report_once(self._session_outage, exc, marker)
+                        failed = exc
                 else:
                     late = _past(deadline)
                     if not late:
@@ -453,12 +454,15 @@ class CookieVerifier:
                         return found
             if late or scope.cancelled_caught:
                 raise self._overrun(self._session_outage, marker, marker) from None
-            # Raised outside the handler, so no __context__ links to the store's exception (it can
-            # embed the token), and `from None` clears __cause__ (WP10 A1).
+            # Said and raised outside the handler: a log handler finds no exception in flight, no
+            # __context__ links to the store's (it can embed the token), and `from None` clears
+            # __cause__ (WP10 A1).
+            if failed is not None:
+                report_once(self._session_outage, failed, marker)
             raise _store_unavailable(marker) from None
         finally:
             token = ""
-            found = None
+            found = failed = None
 
     async def _looked_up_user(
         self, user_id: str, marker: str, deadline: float
@@ -467,6 +471,7 @@ class CookieVerifier:
         # refused while this frame holds it, so `found` is dropped as `_looked_up` drops its
         # record, and `user_id` with it.
         subject = fingerprint(user_id)
+        failed: Exception | None = None
         late = False
         found: StoredUser | None = None
         try:
@@ -482,7 +487,7 @@ class CookieVerifier:
                 except Exception as exc:  # noqa: BLE001 - as _looked_up
                     late = _past(deadline)
                     if not late:
-                        report_once(self._user_outage, exc, subject)
+                        failed = exc
                 else:
                     late = _past(deadline)
                     if not late:
@@ -490,10 +495,12 @@ class CookieVerifier:
                         return found
             if late or scope.cancelled_caught:
                 raise self._overrun(self._user_outage, subject, marker) from None
+            if failed is not None:  # as `_looked_up`
+                report_once(self._user_outage, failed, subject)
             raise _store_unavailable(marker) from None
         finally:
             user_id = ""
-            found = None
+            found = failed = None
 
     def _overrun(self, latch: OutageLatch, subject: str, marker: str) -> AuthServiceUnavailable:
         """The refusal for a lookup that ran past this request's deadline, reported once.

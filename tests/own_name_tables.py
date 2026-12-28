@@ -3,7 +3,8 @@
 `vectors/own_name_tables.json` holds the plan and the answers for every table here, recorded once
 from the code as it was before a store read snake-case names: which column each name is read from
 and with which type, what kind each id is, which names an allow-list may give, what a request is
-answered and what its payloads hold. `test_own_name_tables.py` holds the store to it. Such a table
+answered and what its payloads hold. One type in it is newer: `emailVerified` is read with none, as
+the driver answers it. `test_own_name_tables.py` holds the store to all of it. Such a table
 can have snake-case columns of the application's own beside Better Auth's, whatever they are called
 and hold.
 

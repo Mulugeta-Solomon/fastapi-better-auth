@@ -38,6 +38,9 @@ FROM_THE_PLUGIN = frozenset({"impersonatedBy", "banReason", "banExpires"})
 """The admin plugin's fields. They do not say how a table is named: without the plugin a
 `ban_expires` is the application's own, whatever it holds."""
 
+BESIDE_BANNED = ("banExpires", "banReason")
+"""The fields the admin plugin declares together with `banned`."""
+
 DECISIVE = frozenset({"expiresAt", "userId", "banExpires"})
 """The fields a verdict rests on. Nothing in a table says which of two columns for one of them
 Better Auth writes. Read from the wrong one, a session Better Auth ended early still runs, a session
@@ -53,10 +56,10 @@ TWO_COLUMNS = (
     " write, or give it another name."
 )
 UNSEEN_BAN = (
-    "table {table} has {ends} and no column named banned. Better Auth's admin plugin declares the"
+    "table {table} has {sign} and no column named banned. Better Auth's admin plugin declares the"
     " two together, so banned may have another name there, and this store would not see a ban. Give"
     ' the store a SQL view that names that column banned: see "Which schemas the SQL stores read" in'
-    " docs/stores.md. If Better Auth does not use the admin plugin, remove {ends}, or give the store a"
+    " docs/stores.md. If Better Auth does not use the admin plugin, remove {sign}, or give the store a"
     " view without it."
 )
 MIXED = (
@@ -129,7 +132,15 @@ def names_in(table: str, columns: tuple[str, ...], fields: tuple[str, ...]) -> T
 
 
 def refuse_an_unseen_ban(table: str, names: TableNames) -> None:
-    """A `user` table with the end of a ban and no `banned`: a `ConfigurationError`."""
-    if "banExpires" in names.columns and "banned" not in names.columns:
-        ends = names.in_table("banExpires")
-        raise ConfigurationError(UNSEEN_BAN.format(table=table, ends=ends))
+    """A `user` table with the end of a ban or its reason and no `banned`: a `ConfigurationError`.
+
+    Beside Better Auth's own names a snake-case one is the application's. Without them both spellings
+    are such a sign, also in a table that shows neither way of naming, such as a narrow view.
+    """
+    if "banned" in names.columns:
+        return
+    for name in BESIDE_BANNED:
+        for spelled in (name, SNAKE_CASE[name]) if names.own is None else (name,):
+            if spelled in names.columns:
+                sign = names.in_table(spelled)
+                raise ConfigurationError(UNSEEN_BAN.format(table=table, sign=sign))
