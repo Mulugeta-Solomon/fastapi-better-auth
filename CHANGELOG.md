@@ -11,6 +11,10 @@ each version are on the
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.11.0] - 2026-12-28
+
 ### Upgrade notes
 
 - **Do not use a SQL store while Better Auth's `preserveSessionInDatabase` is on.** Together with
@@ -1077,7 +1081,8 @@ it.
 
 Name reservation on PyPI. Not usable.
 
-[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.10.0...main
+[Unreleased]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/compare/v0.11.0...main
+[0.11.0]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.11.0
 [0.10.0]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.10.0
 [0.9.5]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.5
 [0.9.4]: https://github.com/Mulugeta-Solomon/fastapi-better-auth/releases/tag/v0.9.4
