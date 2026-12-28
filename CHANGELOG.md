@@ -122,6 +122,9 @@ notes". The full release notes for each version are on the
   database or to Redis. `fetch_session_by_token()` and `fetch_user_by_id()` raised a
   `UnicodeEncodeError` for a `str` with an unpaired surrogate. No cookie can carry one; an id that
   your own route hands to the store can.
+- **The `WARNING` that names Better Auth's columns a table does not have comes once per store object,**
+  also while the store refuses the other table with a `ConfigurationError` and reads the schema again
+  on every lookup. It comes again only when other columns are missing.
 
 ### Documentation
 

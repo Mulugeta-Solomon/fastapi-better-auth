@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 from ..errors import ConfigurationError
 from ..frameless import frameless
 from ..newest_first import NewestFirstLock
-from ..once import Once
+from ..once import Once, OnceByKey
 from .outage import OutageLatch, report_once
 from .records import StoredSession, StoredUser
 from .statement_timeout import MILLISECONDS_PER_SECOND, validated_statement_timeout
@@ -84,6 +84,7 @@ class CoreStore(ABC):
         self._plan: Plan | None = None
         self._outage = OutageLatch()
         self._ahead_once = Once()
+        self._drift_once = OnceByKey()
 
     # Not a `property`, here or for `engine`: a subclass that already assigns the name must
     # still be built, and a `property` without a setter would refuse it.
@@ -218,6 +219,7 @@ class CoreStore(ABC):
                     dialect=discovered.dialect,
                     session_allowed=session_allowed,
                     user_allowed=user_allowed,
+                    drift_once=self._drift_once,
                 )
             return self._plan
 

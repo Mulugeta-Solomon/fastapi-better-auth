@@ -59,7 +59,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.types import TypeEngine
 
 from ..errors import AuthServiceUnavailable, ConfigurationError
-from ..once import Once
+from ..once import Once, OnceByKey
 from ..reasons import fingerprint
 from .diagnostics import created_ahead, drifted, spelled_twice, unusable
 from .records import StoredSession, StoredUser
@@ -400,6 +400,7 @@ def plan_for(
     dialect: str | None = None,
     session_allowed: tuple[str, ...] | None = None,
     user_allowed: tuple[str, ...] | None = None,
+    drift_once: OnceByKey | None = None,
 ) -> Plan:
     """Decide what to select, refusing a schema no lookup could work against.
 
@@ -422,7 +423,9 @@ def plan_for(
     `present` and `types` have the tables' own names. `sql_names` finds how each table is named and
     which of its columns are Better Auth's, and refuses a table with two columns for one a verdict
     rests on. The plan then knows them by Better Auth's names alone. What it only reports is written
-    once both tables are accepted: a refused table is read again on every lookup.
+    once both tables are accepted: a refused table is read again on every lookup. The line about
+    missing optional columns is written before that, so `drift_once`, the store's own latch, lets it
+    out once for each table and its missing columns.
 
     `types` is what reflection said about each column's type, read for the id columns alone;
     without it (or for a column it does not name) an id is text, the default Better Auth id.
@@ -437,10 +440,17 @@ def plan_for(
         SESSION_OPTIONAL,
         SESSION_ADMIN,
         allowed=session_allowed,
+        drift_once=drift_once,
     )
     user_names = _names(user_table, present, USER_COLUMNS)
     user_columns = _accepted(
-        user_table, user_names, USER_REQUIRED, USER_OPTIONAL, USER_ADMIN, allowed=user_allowed
+        user_table,
+        user_names,
+        USER_REQUIRED,
+        USER_OPTIONAL,
+        USER_ADMIN,
+        allowed=user_allowed,
+        drift_once=drift_once,
     )
     for table, names in ((session_table, session_names), (user_table, user_names)):
         for own, snake in names.twice.items():
@@ -491,6 +501,7 @@ def _accepted(
     admin: tuple[str, ...],
     *,
     allowed: tuple[str, ...] | None = None,
+    drift_once: OnceByKey | None = None,
 ) -> tuple[str, ...]:
     columns = names.columns
     missing = names.missing(required)
@@ -504,7 +515,7 @@ def _accepted(
         if unknown:
             raise ConfigurationError(UNKNOWN_COLUMN.format(table=table, columns=", ".join(unknown)))
     drift = tuple(name for name in optional if name not in columns)
-    if drift:
+    if drift and (drift_once is None or drift_once.fire((table, drift))):
         drifted(table, drift)
     known = required + tuple(name for name in optional + admin if name in columns)
     return known + _extras(columns, known, allowed)
