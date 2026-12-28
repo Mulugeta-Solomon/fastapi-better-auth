@@ -601,7 +601,7 @@ def test_a_gh_that_cannot_start_is_three_failed_attempts(
         '{"total_count": 1.0, "workflow_runs": []}',
         '{"total_count": 1, "workflow_runs": {}}',
         '{"total_count": 1, "workflow_runs": [7]}',
-        "[" * 100000,
+        pytest.param("[" * 100000, marks=pytest.mark.reaches_recursion_limit),
     ],
     ids=[
         "text",

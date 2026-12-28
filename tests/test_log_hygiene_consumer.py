@@ -17,6 +17,7 @@ import logging
 import pathlib
 import time
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from sqlalchemy import Engine
@@ -56,7 +57,14 @@ from tests.log_hygiene import (
     rendered,
 )
 from tests.stores import async_engine, build_schema, sync_engine
-from tests.tokens import claims, ed25519_signer, forged, tampered, unsigned
+from tests.tokens import (
+    OUTLASTS_A_RUN,
+    claims,
+    ed25519_signer,
+    forged,
+    tampered,
+    unsigned,
+)
 from tests.transports import Reply, ScriptedTransport, json_reply
 
 
@@ -130,21 +138,43 @@ def _long_lifetime() -> str:
     return SIGNER.sign(claims(issuer=ORIGIN, issued_at=issued, lifetime=90_000))
 
 
-def _refused_tokens() -> tuple[tuple[str, str, bool], ...]:
-    """Every shape `JwtVerifier.verify` refuses, and whether its reason carries a fingerprint."""
+def _lasting(**overrides: Any) -> dict[str, Any]:
+    """The claims of a token signed at import, so that no row can turn into an expired one."""
+    return claims(issuer=ORIGIN, lifetime=OUTLASTS_A_RUN, **overrides)
+
+
+def _refused_tokens() -> tuple[tuple[str, str, bool, str], ...]:
+    """Every shape `JwtVerifier.verify` refuses, whether its reason carries a fingerprint, and the
+    part of the reason that shows it was refused for what the row is there for."""
     issued = int(time.time())
+    bad_signature = "token rejected [InvalidSignatureError]"
     return (
-        ("wrong-key", WRONG_KEY.sign(claims(issuer=ORIGIN)), True),
-        ("tampered", tampered(SIGNER.sign(claims(issuer=ORIGIN))), True),
-        ("expired", SIGNER.sign(claims(issuer=ORIGIN, issued_at=issued - 4000)), True),
-        ("unknown-kid", ed25519_signer("not-published").sign(claims(issuer=ORIGIN)), True),
-        ("alg-none", unsigned(claims(issuer=ORIGIN)), True),
-        ("over-cap", SIGNER.sign(claims(issuer=ORIGIN)) + "x" * 9000, True),
-        ("no-dots", "Zt7Qv1oXbK4mPr9wCyHnLdEuAsJf2Ng6-not-a-token", True),
-        ("long-lifetime", _long_lifetime(), True),
-        ("no-subject", SIGNER.sign(claims(issuer=ORIGIN, sub="")), True),
-        ("no-kid", forged({"alg": "EdDSA"}, claims(issuer=ORIGIN)), True),
-        ("unusable-id", SIGNER.sign(claims(issuer=ORIGIN, id="   ")), False),
+        ("wrong-key", WRONG_KEY.sign(_lasting()), True, bad_signature),
+        ("tampered", tampered(SIGNER.sign(_lasting())), True, bad_signature),
+        (
+            "expired",
+            SIGNER.sign(claims(issuer=ORIGIN, issued_at=issued - 4000)),
+            True,
+            "token expired",
+        ),
+        (
+            "unknown-kid",
+            ed25519_signer("not-published").sign(_lasting()),
+            True,
+            "no published key for kid=not-published",
+        ),
+        ("alg-none", unsigned(_lasting()), True, "alg=none is not allowed"),
+        ("over-cap", SIGNER.sign(_lasting()) + "x" * 9000, True, "over the cap"),
+        (
+            "no-dots",
+            "Zt7Qv1oXbK4mPr9wCyHnLdEuAsJf2Ng6-not-a-token",
+            True,
+            "not three dot-separated segments",
+        ),
+        ("long-lifetime", _long_lifetime(), True, "token lifetime 90000s exceeds"),
+        ("no-subject", SIGNER.sign(_lasting(sub="")), True, "sub identifies nobody"),
+        ("no-kid", forged({"alg": "EdDSA"}, _lasting()), True, "names no key id"),
+        ("unusable-id", SIGNER.sign(_lasting(id="   ")), False, "id: [value_error]"),
     )
 
 
@@ -155,12 +185,12 @@ lists drift apart and silently mislabel every case."""
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("token", "fingerprinted"),
-    [(case[1], case[2]) for case in REFUSED_TOKENS],
+    ("token", "fingerprinted", "refusal"),
+    [case[1:] for case in REFUSED_TOKENS],
     ids=[case[0] for case in REFUSED_TOKENS],
 )
 async def test_a_naive_consumer_logging_a_refusal_leaks_no_token(
-    records: list[logging.LogRecord], token: str, fingerprinted: bool
+    records: list[logging.LogRecord], token: str, fingerprinted: bool, refusal: str
 ) -> None:
     """The channel `SessionError`'s own docstring warns about, driven for every failure shape.
 
@@ -169,11 +199,15 @@ async def test_a_naive_consumer_logging_a_refusal_leaks_no_token(
     log explicitly. Neither may carry the token, its payload or its signature.
     """
     verifier = JwtVerifier(
-        base_url=ORIGIN, transport=ScriptedTransport(json_reply(KEY_SET)), leeway=0.0
+        base_url=ORIGIN,
+        transport=ScriptedTransport(json_reply(KEY_SET)),
+        leeway=0.0,
+        max_token_lifetime=OUTLASTS_A_RUN,
     )
 
     with pytest.raises(SessionError) as caught:
         await verifier.verify(token, User)
+    assert refusal in caught.value.reason
 
     consumer().exception("authentication refused", exc_info=caught.value)
     consumer().warning("authentication refused: %s", caught.value.reason)
