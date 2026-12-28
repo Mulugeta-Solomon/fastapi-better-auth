@@ -118,6 +118,10 @@ notes". The full release notes for each version are on the
 - **The SQL stores compare the session's `userId` with the `id` of the user the database joined to
   it.** The two have to be the same text, or the same number or uuid where the columns hold those. The
   comparison no longer rests on the database's collation.
+- **A token or a user id that UTF-8 cannot write is a miss in every store,** and nothing is sent to the
+  database or to Redis. `fetch_session_by_token()` and `fetch_user_by_id()` raised a
+  `UnicodeEncodeError` for a `str` with an unpaired surrogate. No cookie can carry one; an id that
+  your own route hands to the store can.
 
 ### Documentation
 

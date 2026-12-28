@@ -19,6 +19,7 @@ from .outage import OutageLatch, report_once
 from .records import StoredSession, StoredUser
 from .statement_timeout import MILLISECONDS_PER_SECOND, validated_statement_timeout
 from .task_handoff import TaskHandoff
+from .upstream import as_text
 
 if TYPE_CHECKING:
     from sqlalchemy import Connection, Select
@@ -127,13 +128,14 @@ class CoreStore(ABC):
     async def fetch_session_by_token(self, token: str) -> StoredSession | None:
         """The session stored under this raw token, with its user, in one SELECT.
 
-        See `SessionStore.fetch_session_by_token`. A blank token never reaches the database.
+        See `SessionStore.fetch_session_by_token`. A blank token never reaches the database, nor
+        does one that UTF-8 cannot write.
         """
         starved: MemoryError | None = None
         found: Rows = ()
         try:
             try:
-                if not token.strip():
+                if not token.strip() or as_text(token) is None:
                     return None
                 plan = await self._ready()
                 found = await self._select(plan.session_statement, {self._sql.TOKEN_PARAM: token})
@@ -156,14 +158,15 @@ class CoreStore(ABC):
 
         Where the database generates ids, `user_id` is the text Better Auth writes for one -
         `"7"` for a serial id, lowercase hyphenated for a uuid - and is bound as the column's own
-        type. Any other spelling of it (`"07"`, upper-case hex) is a miss, never a query.
+        type. Any other spelling of it (`"07"`, upper-case hex) is a miss, never a query, and so is
+        a blank id and one that UTF-8 cannot write (an unpaired surrogate).
         """
         starved: MemoryError | None = None
         bound: object = None
         found: Rows = ()
         try:
             try:
-                if not user_id.strip():
+                if not user_id.strip() or as_text(user_id) is None:
                     return None
                 plan = await self._ready()
                 bound = self._sql.bound_user_id(plan, user_id)

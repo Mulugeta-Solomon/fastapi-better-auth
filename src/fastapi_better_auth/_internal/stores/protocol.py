@@ -64,7 +64,8 @@ class SessionStore(Protocol):
 
         A blank token is a miss and should not become a lookup: a request that carried no
         credential does not deserve a round trip, and answering one from the store spends real
-        time on a request that will be refused anyway.
+        time on a request that will be refused anyway. The same goes for a token that UTF-8 cannot
+        write (an unpaired surrogate): no stored session has one.
 
         Args:
             token: The raw session token.
@@ -87,7 +88,8 @@ class SessionStore(Protocol):
         never asked, and may reasonably have nothing to answer with.
 
         Args:
-            user_id: The `userId` from a stored session.
+            user_id: The `userId` from a stored session. A blank one, or one that UTF-8 cannot
+                write, is a miss.
 
         Returns:
             The stored user, or `None` for a miss.

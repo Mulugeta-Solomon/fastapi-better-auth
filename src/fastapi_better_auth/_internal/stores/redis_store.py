@@ -17,6 +17,7 @@ from .records import StoredSession, StoredUser
 from .revocation import Verdict, judge, watermark_key
 from .seconds import is_seconds
 from .session_document import SESSION_KEY, parse_session_document
+from .upstream import as_text
 
 if TYPE_CHECKING:
     import redis.asyncio
@@ -256,9 +257,7 @@ class RedisSessionStore:
     refused. Better Auth writes one id into both; an application's own code can make them differ.
 
     The token is compared as UTF-8 bytes. A `str` carrying an unpaired surrogate cannot be
-    encoded and raises rather than returning a miss - but it is unreachable through the real entry
-    point (Starlette latin-1-decodes the cookie header, which cannot carry a surrogate), so a
-    surrogate here is direct API misuse, where a loud error is more use than a silent miss.
+    encoded, so it names no session: a miss, and no `GET`, as a blank one is.
 
     Args:
         url: A Redis URL to build a client from. Needs the `[redis]` extra. Exactly one of this
@@ -319,7 +318,8 @@ class RedisSessionStore:
     async def fetch_session_by_token(self, token: str) -> StoredSession | None:
         """The session stored under this raw token, with its user.
 
-        See `SessionStore.fetch_session_by_token`. A blank token never reaches Redis.
+        See `SessionStore.fetch_session_by_token`. A blank token never reaches Redis, nor does one
+        that UTF-8 cannot write.
         """
         starved: MemoryError | None = None
         key = ""
@@ -328,7 +328,7 @@ class RedisSessionStore:
         record: StoredSession | None = None
         try:
             try:
-                if not token.strip():
+                if not token.strip() or as_text(token) is None:
                     return None
                 key = f"{self._prefix}{token}"
                 value = await self._client.get(key)
