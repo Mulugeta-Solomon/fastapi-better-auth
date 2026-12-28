@@ -227,7 +227,8 @@ class JwksClient:
         fault: str | None = None
         with anyio.move_on_after(START_UP_LIMIT) as scope:
             async with self._lock:
-                if self._may_fetch() and not self._is_fresh():
+                # A set no token can be verified with is not kept for `cache_ttl` here either.
+                if self._may_fetch() and not (self._keys and self._is_fresh()):
                     with contextlib.suppress(AuthServiceUnavailable):  # `_refresh` has said it
                         await self._refresh()
                     if self._is_fresh() and not self._keys and self._fault is None:

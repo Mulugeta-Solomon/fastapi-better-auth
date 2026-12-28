@@ -285,8 +285,8 @@ class SqlAlchemySessionStore(CoreStore):
     which `PUBLIC` holds on `public` by default, so only a non-default `schema=` needs it granted.
     Granting no more is what turns the read-only property into a database guarantee. A role
     granted less (`SELECT` on `session` alone) still passes `connect()`, since discovery reads the
-    system catalog, but not `BetterAuth.startup()`, which makes a lookup. An application that starts
-    without that answers every lookup with `AuthServiceUnavailable` - the uniform 401,
+    system catalog, but not `BetterAuth.startup()`, which makes a lookup. An application that
+    starts without that answers every lookup with `AuthServiceUnavailable` - the uniform 401,
     or a 503 under `BetterAuth(unavailable_status=503)` - logging one WARNING per kind of failure
     (driver error class and SQLSTATE, never its text) until a lookup completes again.
 
@@ -297,7 +297,8 @@ class SqlAlchemySessionStore(CoreStore):
     more (a probe, the bound, and their readback); counted from the engine's own events on the
     live lane.
 
-    **The schema is read once, on first use** (from `BetterAuth.startup()`, or from `connect()`), and it decides two things.
+    **The schema is read once, on first use** (from `BetterAuth.startup()`, or from `connect()`),
+    and it decides two things.
     That every column a lookup needs is there - and if one is not, that is a
     `ConfigurationError` rather than a database error on every request. And whether the admin
     plugin's columns (`banned`, `banReason`, `banExpires`, `impersonatedBy`) exist, which is

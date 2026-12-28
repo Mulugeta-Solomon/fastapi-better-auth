@@ -25,6 +25,7 @@ from fastapi_better_auth import (
     InvalidCredential,
     JwtVerifier,
     PreparedVerifier,
+    TransportResponse,
     User,
 )
 from fastapi_better_auth._internal import jwks
@@ -37,6 +38,7 @@ from tests.deadlines import GUARD, until
 from tests.jwks_fixtures import wind_jwks_clock
 from tests.jwt_fixtures import KEY_SET, SIGNER
 from tests.log_hygiene import LIBRARY_LOGGER, capturing
+from tests.test_status_that_is_no_number import NO_NUMBER
 from tests.tokens import ORIGIN, Clock, claims, ec_signer, weak_rsa_signer
 from tests.transports import Answer, Reply, ScriptedTransport, json_reply
 
@@ -142,6 +144,21 @@ async def test_a_wrong_answer_stops_the_application(
     assert ADDRESS in message
     assert "planted" not in message
     assert transport.calls == 1
+
+
+@pytest.mark.parametrize("label", list(NO_NUMBER))
+async def test_a_status_that_is_no_number_is_a_wrong_answer(label: str) -> None:
+    """Only a transport of one's own can give one, a mock's say, and it will not mend."""
+
+    class Odd(ScriptedTransport):
+        async def get(self, url: str, **options: Any) -> TransportResponse:
+            answer = await super().get(url, **options)
+            object.__setattr__(answer, "status_code", NO_NUMBER[label]())
+            return answer
+
+    message = await refused(JwtVerifier(base_url=ORIGIN, transport=Odd(GOOD)))
+
+    assert f"jwks answered <redacted> from {ADDRESS}" in message
 
 
 async def test_a_wrong_answer_leaves_the_lifespan_as_itself() -> None:
@@ -302,17 +319,40 @@ async def test_a_call_after_a_wrong_answer_says_it_again_and_asks_again_after_th
     assert transport.calls == 2
 
 
+@pytest.mark.parametrize(
+    ("answer", "cause"),
+    [
+        (Reply(b"", status=503), "it answered 503"),
+        (AuthServiceUnavailable(reason="planted"), "AuthServiceUnavailable"),
+        (json_reply({"keys": []}), "it holds no key"),
+    ],
+    ids=["a 503", "a refusal of the transport's own", "a set of no keys"],
+)
 async def test_a_wrong_answer_does_not_outlive_the_next_one(
-    records: list[logging.LogRecord], clock: Clock
+    answer: Answer, cause: str, records: list[logging.LogRecord], clock: Clock
 ) -> None:
-    """A 404, then a restart: what the server says now is that it cannot answer."""
-    verifier, _ = deployment(Reply(b"", status=404), Reply(b"", status=503))
+    """A 404, then a restart: what counts is what the server says now."""
+    verifier, _ = deployment(Reply(b"", status=404), answer)
     await refused(verifier)
     clock.advance(WINDOW)
 
     await verifier.prepare()
 
-    assert lines(records)[-1] == none_left("it answered 503")
+    assert lines(records)[-1] == none_left(cause)
+
+
+async def test_a_set_with_no_usable_key_is_asked_for_again_after_the_window(clock: Clock) -> None:
+    """It is as fresh as any other, and would be believed for five minutes: too long for a server
+    whose algorithm was just put right."""
+    verifier, transport = deployment(json_reply({"keys": [ELSEWHERE.jwk]}), GOOD)
+
+    assert await refused(verifier) == await refused(verifier)
+    assert transport.calls == 1
+    clock.advance(WINDOW)
+    await verifier.prepare()
+
+    assert transport.calls == 2
+    assert await verified(verifier)
 
 
 async def test_a_wrong_answer_does_not_stop_one_that_still_has_a_key_set(clock: Clock) -> None:

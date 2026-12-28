@@ -39,6 +39,7 @@ from fastapi_better_auth import (
     SyncStoreAdapter,
 )
 from fastapi_better_auth._internal.stores import proof
+from fastapi_better_auth._internal.stores.outage import MADE_UP_LOOKUP
 from tests.cookies import SECRET, FakeStore, stored_session
 from tests.deadlines import (
     GUARD,
@@ -167,6 +168,18 @@ async def test_a_store_that_raises_stops_the_application(records: list[logging.L
     assert PLANTED not in message
     assert store.session_calls[0] not in message
     assert outage_lines(records) == []
+
+
+@pytest.mark.parametrize("error", [None, GoneError()], ids=["answered", "raised"])
+async def test_the_context_of_the_start_is_given_back(error: Exception | None) -> None:
+    built = verifier(FakeStore(session_error=error))
+
+    if error is None:
+        await built.prepare()
+    else:
+        await refused(built)
+
+    assert MADE_UP_LOOKUP.get() is None
 
 
 async def test_neither_the_token_nor_the_store_s_error_is_on_the_error_that_leaves() -> None:
@@ -433,13 +446,12 @@ class TestASqlStore(OnSql):
         assert sent.statements == []
 
 
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
 async def test_a_lookup_moved_out_of_the_start_s_context_still_stops_the_application(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, records: list[logging.LogRecord]
 ) -> None:
     """Then the store cannot know whose lookup it is: it writes its line, and the error names its
     refusal instead of the driver's."""
-    if not _on_asyncio():
-        return
     build = StoreFixture(tmp_path, "sync")
     store, _ = build()
     await store.connect()
@@ -450,14 +462,6 @@ async def test_a_lookup_moved_out_of_the_start_s_context_still_stops_the_applica
     assert "in its Wrapped during startup (AuthServiceUnavailable)" in message
     assert len(outage_lines(records)) == 1
     await build.aclose()
-
-
-def _on_asyncio() -> bool:
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return False
-    return True
 
 
 # ---------------------------------------------------------------- the Redis store
