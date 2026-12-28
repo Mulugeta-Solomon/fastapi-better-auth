@@ -145,6 +145,11 @@ unreadable too, it names `banned`. A time with no time zone at all is read as UT
 cause. Check the row, the column's type and the driver's time-zone settings. See
 [Stored times](stores.md#stored-times).
 
+On SQLite the same line also names `createdAt` or `updatedAt`, and says what the column holds: a
+value that "is not a date", or one that "is a number, but not whole milliseconds since 1970". Dates
+in seconds are the usual cause of the second. See
+[Which schemas the SQL stores read](stores.md#which-schemas-the-sql-stores-read).
+
 ## Mode A: requests are `401` while the store is slow
 
 One `WARNING` says the session store lookup could not complete and names

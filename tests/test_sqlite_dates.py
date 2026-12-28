@@ -16,19 +16,21 @@ import logging
 import pathlib
 from collections.abc import AsyncIterator, Iterator, Mapping
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 import pytest
 from sqlalchemy import DateTime, Select, make_url
 
 from fastapi_better_auth import BetterAuth, SqlAlchemySessionStore, SyncStoreAdapter
+from fastapi_better_auth._internal.reasons import fingerprint
 from fastapi_better_auth._internal.stores.sqlalchemy_core import (
     MOMENTS,
     SESSION_COLUMNS,
     USER_COLUMNS,
     plan_for,
 )
+from fastapi_better_auth._internal.stores.upstream import NOT_MILLISECONDS
 from tests.cookies import COOKIE, sign
 from tests.deadlines import LONG, verifier
 from tests.fakes import session_app
@@ -88,13 +90,31 @@ def written(
     }
 
 
-async def status(store: Store) -> int:
-    """What a request with the seeded session's cookie is answered."""
-    app = session_app(BetterAuth(verifiers=[verifier(store, lookup_timeout=LONG)]))
+async def status(store: Store, *, token: str = TOKEN, unavailable: Literal[401, 503] = 401) -> int:
+    """What a request with this session's cookie is answered. `unavailable` is what the bridge
+    answers for a store that cannot, so a 401 under 503 says that the store did answer."""
+    auth = BetterAuth(
+        verifiers=[verifier(store, lookup_timeout=LONG)], unavailable_status=unavailable
+    )
+    app = session_app(auth)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="https://api.example.com") as http:
-        answer = await http.get("/required", headers={"cookie": f"{COOKIE}={sign(TOKEN)}"})
+        answer = await http.get("/required", headers={"cookie": f"{COOKIE}={sign(token)}"})
     return answer.status_code
+
+
+def said(records: list[logging.LogRecord]) -> list[str]:
+    """The library's own lines, each without the fingerprint that ends it: a driver logs too."""
+    ours = [record.getMessage() for record in records if record.name == LIBRARY_LOGGER]
+    return [line.rsplit(" [", 1)[0] for line in ours]
+
+
+def unusable(kind: str, why: str) -> str:
+    return f"stored {kind} is unusable ({why}); answering a miss"
+
+
+NO_USER = unusable("session", "its user row is null, blank or unreadable")
+"""What follows a user's own line where the user was read with a session."""
 
 
 def outages(records: list[logging.LogRecord]) -> list[str]:
@@ -276,12 +296,20 @@ NO_DATE: dict[str, object] = {
     "the small suffix twice": "2999-12-31T10:04:17zz",
     "a letter before the suffix": "2999-12-31T10:04:17xz",
     "a day and no time": "2999-12-31Z",
-    "a number": 32_503_636_800_000,
+    "a number of seconds": 32_503_636_800,
+    "a letter before the large suffix": "2999-12-31T10:04:17xZ",
+    "a space before the large suffix": "2999-12-31T10:04:17 Z",
+    "bytes": b"2999-12-31T10:04:17.415Z",
 }
 """Each would still be ahead of any clock if a part of it were read, so a store that reads one
-accepts the session. A plain rewrite of the suffix lets four of them in. In `2999-12-31+00:00` the
+accepts the session. A plain rewrite of the suffix lets six of them in. In `2999-12-31+00:00` the
 parser takes the `+` for the separator and reads a midnight with no zone; and it passes over one
 stray character before an offset, on Python 3.10 a `Z` too."""
+
+
+def what_is_wrong(value: object) -> str:
+    """Never the value itself."""
+    return NOT_MILLISECONDS if isinstance(value, (int, float)) else "is not a date"
 
 
 @pytest.mark.anyio
@@ -291,27 +319,152 @@ async def test_a_session_with_a_value_that_is_no_date_is_refused(
     build: StoreFixture, column: str, value: object, records: list[logging.LogRecord]
 ) -> None:
     store, _ = build(**written(session={column: value}))
+    line = unusable("session", f"its {column} {what_is_wrong(value)}")
 
-    with pytest.raises((ValueError, TypeError)) as caught:
-        await store.fetch_session_by_token(TOKEN)
+    assert await store.fetch_session_by_token(TOKEN) is None
+    assert said(records) == [line]
     assert await status(store) == 401
+    assert await status(store, unavailable=503) == 401
 
-    assert outages(records) == [type(caught.value).__name__]
+    assert said(records) == [line] * 3
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("value", list(NO_DATE.values()), ids=list(NO_DATE))
 @pytest.mark.parametrize("column", ["banExpires", "createdAt", "updatedAt"])
+@pytest.mark.parametrize("banned", [True, False, None])
 async def test_a_user_with_a_value_that_is_no_date_is_refused(
-    build: StoreFixture, column: str, value: object, records: list[logging.LogRecord]
+    build: StoreFixture,
+    column: str,
+    value: object,
+    banned: bool | None,
+    records: list[logging.LogRecord],
 ) -> None:
-    store, _ = build(**written(user={column: value}))
+    """Whatever `banned` says: an end that cannot be read is not a ban without one."""
+    store, _ = build(**written(user={"banned": banned, column: value}))
+    line = unusable("user", f"its {column} {what_is_wrong(value)}")
 
-    with pytest.raises((ValueError, TypeError)) as caught:
-        await store.fetch_user_by_id(USER_ID)
+    assert await store.fetch_user_by_id(USER_ID) is None
+    assert said(records) == [line]
+    assert await store.fetch_session_by_token(TOKEN) is None
+    assert await status(store) == 401
+    assert await status(store, unavailable=503) == 401
+
+    assert said(records) == [line, *[line, NO_USER] * 3]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("value", ["tomorrow", 32_503_636_800], ids=["text", "a number"])
+async def test_the_line_about_a_date_says_which_token_or_id_it_was(
+    build: StoreFixture, value: object, records: list[logging.LogRecord]
+) -> None:
+    """By its fingerprint, so that lines about one session can be told from another's."""
+    session, _ = build(**written(session={"expiresAt": value}))
+    user, _ = build(**written(user={"banExpires": value}))
+
+    await session.fetch_session_by_token(TOKEN)
+    await user.fetch_user_by_id(USER_ID)
+    await user.fetch_session_by_token(TOKEN)
+
+    ours = [record.getMessage() for record in records if record.name == LIBRARY_LOGGER]
+    ends = [line.rsplit(" ", 1)[1] for line in ours]
+    token, user_id = f"[{fingerprint(TOKEN)}]", f"[{fingerprint(USER_ID)}]"
+    assert ends == [token, user_id, token, token]
+
+
+DOCS = pathlib.Path(__file__).parent.parent / "docs"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("value", "words", "pages"),
+    [
+        (
+            32_503_636_800,
+            "is a number, but not whole milliseconds since 1970",
+            ("stores.md", "troubleshooting.md"),
+        ),
+        ("tomorrow", "is not a date", ("troubleshooting.md",)),
+    ],
+    ids=["a number", "text"],
+)
+async def test_the_pages_quote_the_line_as_it_is_written(
+    build: StoreFixture,
+    value: object,
+    words: str,
+    pages: tuple[str, ...],
+    records: list[logging.LogRecord],
+) -> None:
+    store, _ = build(**written(session={"expiresAt": value}))
+
     assert await status(store) == 401
 
-    assert outages(records) == [type(caught.value).__name__]
+    assert said(records) == [
+        f"stored session is unusable (its expiresAt {words}); answering a miss"
+    ]
+    for page in pages:
+        assert f'"{words}"' in " ".join((DOCS / page).read_text(encoding="utf-8").split())
+
+
+@pytest.mark.anyio
+async def test_a_date_that_is_not_there_is_not_one_that_cannot_be_read(
+    build: StoreFixture, records: list[logging.LogRecord]
+) -> None:
+    """A ban with no end is a ban for good, and a session with no `updatedAt` is a session."""
+    types = {"updatedAt": "date"}
+    store, _ = build(
+        **{**written(user={"banned": True, "banExpires": None}), "session_types": types}
+    )
+    bare, _ = build(**written(session={"updatedAt": None}))
+
+    user = await store.fetch_user_by_id(USER_ID)
+    found = await bare.fetch_session_by_token(TOKEN)
+
+    assert user is not None
+    assert (user.banned, user.ban_expires) == (True, None)
+    assert found is not None
+    assert found.payload["updatedAt"] is None
+    assert await status(store) == 401
+    assert await status(bare) == 200
+    assert said(records) == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("value", ["tomorrow", 32_503_636_800], ids=["text", "a number"])
+@pytest.mark.parametrize(
+    ("table", "column"), [("session", "banExpires"), ("user", "expiresAt")], ids=["session", "user"]
+)
+async def test_an_applications_own_column_with_a_date_s_name_is_read_as_one(
+    build: StoreFixture,
+    table: str,
+    column: str,
+    value: object,
+    records: list[logging.LogRecord],
+) -> None:
+    held: dict[str, Any] = {table: {column: value}}
+    extra: dict[str, Any] = {f"extra_{table}_columns": ((column, "date"),)}
+    store, _ = build(**written(**held), **extra)
+
+    assert await store.fetch_session_by_token(TOKEN) is None
+    assert said(records)[0] == unusable(table, f"its {column} {what_is_wrong(value)}")
+
+
+@pytest.mark.anyio
+async def test_an_applications_column_of_another_name_is_handed_on_as_it_is(
+    build: StoreFixture,
+) -> None:
+    store, _ = build(
+        **written(session={"renewed_on": "tomorrow"}, user={"retired_at": 32_503_636_800}),
+        extra_session_columns=(("renewed_on", "date"),),
+        extra_user_columns=(("retired_at", "date"),),
+    )
+
+    found = await store.fetch_session_by_token(TOKEN)
+
+    assert found is not None
+    assert found.user is not None
+    assert found.payload["renewed_on"] == "tomorrow"
+    assert found.user.payload["retired_at"] == 32_503_636_800
 
 
 # ---------------------------------------------------------------- every other database
