@@ -17,9 +17,9 @@ each version are on the
   now compares `StoredSession.user_id` with `StoredUser.id` and with the `id` in its `payload`, as
   text, and refuses the request as signed out, with a `WARNING`, when either differs. Check what your
   store puts there: one user's id in two of your tables, or one uuid in two spellings, was accepted
-  and is refused now. A number and its digits are the same id, and so are a `uuid.UUID` and its
-  lower-case text with hyphens. `SqlAlchemySessionStore`, `SyncStoreAdapter` and `RedisSessionStore`
-  always answer one id.
+  and is refused now. A number and its digits are the same id, and so are bytes and the text they
+  hold, and a `uuid.UUID` and its lower-case text with hyphens. `SqlAlchemySessionStore`,
+  `SyncStoreAdapter` and `RedisSessionStore` always answer one id.
 
 ### Security
 
@@ -41,8 +41,10 @@ each version are on the
   PostgreSQL's text cannot hold one, so its driver or the server raised an error, and the request was
   refused as `AuthServiceUnavailable`, with the `WARNING` of an outage. A database whose text can hold
   one, such as SQLite or MySQL, is asked as before.
-- **`RedisSessionStore(key_prefix=...)` accepted a prefix that UTF-8 cannot write,** and every lookup
-  then failed. It is now a `ConfigurationError` when the store is built.
+- **`RedisSessionStore(key_prefix=...)` accepted a prefix that UTF-8 cannot write.** With it, no session
+  could be found. It is now a `ConfigurationError` when the store is built.
+- **A session store of your own may leave the user out and give `StoredSession.user_id` as a number or
+  a `uuid.UUID`.** Every such request was a `401`, with the error logged at `ERROR`.
 
 ## [0.11.0] - 2026-12-28
 
