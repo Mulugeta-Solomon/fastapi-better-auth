@@ -566,14 +566,15 @@ def test_the_applications_the_snippets_build_enforce_and_document_themselves(
     anonymous: list[int] = []
     refused_posts: list[str] = []
     enveloped: list[str] = []
-    starting: set[str] = set()
+    starting: dict[str, list[str]] = {}
 
     for snippet in ALL_SNIPPETS:
         for app in apps_in(run(snippet)):
             rewritten = rewrites_refusals(app)
             with TestClient(app) as client:
-                starting |= set(refuse_network)
-                refuse_network.clear()
+                if refuse_network:
+                    starting[snippet.document] = refuse_network.copy()
+                    refuse_network.clear()
                 document: dict[str, Any] = client.get("/openapi.json").json()
                 schemes: Mapping[str, Any] = document.get("components", {}).get(
                     "securitySchemes", {}
@@ -616,6 +617,7 @@ def test_the_applications_the_snippets_build_enforce_and_document_themselves(
                         assert refuse_network == [], where
                         assert refuse_database == [], where
                     refused_posts.append(where)
+                assert refuse_network == [], f"{snippet.id}: a request asked the network"
 
     assert published, "no snippet builds an application that documents the bearer scheme"
     assert refused_posts, "no documented POST route was proven to refuse a forged cookie"
@@ -627,7 +629,7 @@ def test_the_applications_the_snippets_build_enforce_and_document_themselves(
     )
     assert 401 in anonymous, "no documented route refuses an anonymous request"
     assert set(anonymous) <= {200, 401}
-    assert starting == {KEY_SET_ADDRESS}
+    assert starting == {"docs/outages.md": [KEY_SET_ADDRESS]}
     assert refuse_network == []
     assert refuse_database == []
 
