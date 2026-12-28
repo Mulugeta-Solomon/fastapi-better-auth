@@ -8,6 +8,9 @@ must verify, so every entry is tried with a `compare_digest` and no early return
 is accepted iff any matched. The token, the signature and every derived byte string are scrubbed
 in `finally` - this is a frame that raises the bad-signature refusal, so a reporter capturing its
 locals must find no credential (D-094).
+
+`signed_cookie_value` is the other direction, for the readiness probe's control alone: it signs a
+token the probe made up, which names no session.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import urllib.parse
 
 from .errors import InvalidCredential
 from .shared_secret import SharedSecret
@@ -54,4 +58,20 @@ def verify_signature(
     finally:
         token = signature = ""
         message = presented = expected = b""
+        digest = None
+
+
+def signed_cookie_value(secret: SharedSecret, token: str) -> str:
+    """The value Better Auth sets for `token`: signed, then percent-encoded as `encodeURIComponent`
+    does. A credential while it is held, like any other signed value."""
+    signature = ""
+    digest = None
+    try:
+        digest = hmac.new(
+            secret.get_secret_value().encode("utf-8"), token.encode("utf-8"), hashlib.sha256
+        )
+        signature = base64.b64encode(digest.digest()).decode("ascii")
+        return urllib.parse.quote(f"{token}.{signature}", safe="")
+    finally:
+        token = signature = ""
         digest = None

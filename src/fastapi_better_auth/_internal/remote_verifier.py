@@ -440,6 +440,8 @@ class RemoteVerifier:
                     uri=self._uri,
                     max_bytes=self._max_bytes,
                     refuse_unsigned_bearer=self._refuse_unsigned_bearer,
+                    keyring=self._secrets,
+                    cookie_name=self._base,
                 )
                 return
             except MemoryError as exc:
@@ -647,6 +649,8 @@ class RemoteVerifier:
                 uri=self._uri,
                 max_bytes=self._max_bytes,
                 refuse_unsigned_bearer=self._refuse_unsigned_bearer,
+                keyring=self._secrets,
+                cookie_name=self._base,
                 outage=self._probe_outage,
                 unreachable=self._outage if to_a_request else None,
             )

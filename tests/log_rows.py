@@ -283,6 +283,7 @@ class Row:
 
 SKIPPED = manifest_site("jwks key %s is not usable")
 ADVISED = manifest_site("get-session accepted a manufactured bearer token")
+UNCONTROLLED = manifest_site("RemoteVerifier(refuse_unsigned_bearer=True) passed")
 LATCHED = manifest_site("get-session is rate-limited upstream")
 TRANSIENT = manifest_site("get-session readiness probe answered")
 UNUSABLE = manifest_site("stored %s is unusable")
@@ -307,6 +308,16 @@ ROWS: dict[str, Row] = {
     ),
     "the unsigned-bearer advice, at start-up": Row(
         ADVISED, lambda: remote_started(bearer_answering(PERMISSIVE)), (200,)
+    ),
+    "a bearer pass that nothing controlled, at the first request": Row(
+        UNCONTROLLED,
+        lambda: remote_twice(Upstream(), refuse_unsigned_bearer=True),
+        (200, 200),
+    ),
+    "a bearer pass that nothing controlled, at start-up": Row(
+        UNCONTROLLED,
+        lambda: remote_started(Upstream(), refuse_unsigned_bearer=True),
+        (200,),
     ),
     "a 429": Row(LATCHED, lambda: remote_twice(probed(LIMITED)), (401, 401)),
     "a 503 to the probe, at the first request": Row(

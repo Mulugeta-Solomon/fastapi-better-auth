@@ -122,7 +122,10 @@ UNCOVERED_CALLS: dict[Named, Exempt] = {
     ("redis_store.py", "RedisSessionStore.__aexit__"): (2, LEAVES),
     ("redis_store.py", "RedisSessionStore.aclose"): (2, CLIENT),
     ("remote_probe.py", "_advise"): (8, "a made-up token"),
-    ("remote_probe.py", "run_probe"): (4, PROBE),
+    ("remote_probe.py", "run_probe"): (
+        7,
+        "digests of the cookie names the bare answer set, and the secrets, which show no value",
+    ),
     ("remote_verifier.py", "RemoteVerifier._acquire"): (6, "a limiter"),
     ("remote_verifier.py", "RemoteVerifier._attempt_probe"): (6, PROBE),
     ("remote_verifier.py", "RemoteVerifier._ready"): (7, PROBE),

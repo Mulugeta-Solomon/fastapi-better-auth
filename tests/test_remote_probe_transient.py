@@ -34,7 +34,7 @@ from fastapi_better_auth import (
     User,
 )
 from fastapi_better_auth._internal import remote_probe
-from fastapi_better_auth._internal.once import Once
+from fastapi_better_auth._internal.once import Once, OnceByKey
 from fastapi_better_auth._internal.remote_verifier import PROBE_RETRY_INTERVAL
 from tests.deadlines import until
 from tests.transports import json_reply
@@ -168,8 +168,9 @@ async def run(v: RemoteVerifier) -> Session[User]:
 
 @pytest.fixture(autouse=True)
 def reset_advisory(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The advisory warning latch is per-process; reset it so each backend run starts unfired."""
+    """Both latches outlive a test; reset them so each backend run starts unfired."""
     monkeypatch.setattr(remote_probe, "_advised", Once())
+    monkeypatch.setattr(remote_probe, "_uncontrolled", OnceByKey())
 
 
 # ---------------------------------------------------------------- the reproduction

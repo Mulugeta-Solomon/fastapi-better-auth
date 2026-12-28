@@ -215,8 +215,8 @@ POSTURE = (
     f"get-session answered <redacted> at {URI} to a manufactured bearer token, which does not show"
     " whether an unsigned bearer token is accepted, and RemoteVerifier(refuse_unsigned_bearer=True)"
     " passes no server it could not judge. The bare request was answered 200 with null, so look for"
-    " what answers in front of Better Auth when a request carries an Authorization header, or drop"
-    " the flag to go back to the advisory check."
+    " what answers in front of Better Auth when a request carries a credential, or drop the flag to go"
+    " back to the advisory check."
 )
 
 

@@ -68,11 +68,13 @@ from typing import Any, cast
 
 from .best_effort import best_effort
 from .errors import AuthServiceUnavailable, BetterAuthError, ConfigurationError, SessionError
-from .once import Once
+from .once import Once, OnceByKey
 from .reasons import safe_label, status_label, status_number
 from .remote_outage import UpstreamOutage
 from .remote_response import JSON_MEDIA_TYPES
-from .set_cookie import UNREADABLE, set_cookie_marks
+from .set_cookie import UNREADABLE, cookie_mark, set_cookie_marks
+from .shared_secret import SharedSecret
+from .signing import signed_cookie_value
 from .stores.session_document import parse_session_document
 from .transport import (
     ContentEncodingRejected,
@@ -87,6 +89,7 @@ logger = logging.getLogger("fastapi_better_auth")
 ACCEPT_JSON = "application/json"
 SET_COOKIE = "set-cookie"
 AUTHORIZATION = "authorization"
+COOKIE = "cookie"
 PROBE_MARKER = "probe"
 MANUFACTURED_TOKEN_LENGTH = 32
 TOKEN_ALPHABET = string.ascii_letters + string.digits
@@ -97,6 +100,8 @@ SERVER_ERROR = "server error"
 SERVER_ERRORS = range(500, 600)
 
 _advised = Once()
+_uncontrolled = OnceByKey()
+"""By address: a pass is about one server, and a process can have a verifier for each of two."""
 
 
 async def run_probe(
@@ -105,6 +110,8 @@ async def run_probe(
     uri: str,
     max_bytes: int,
     refuse_unsigned_bearer: bool = False,
+    keyring: tuple[SharedSecret, ...] = (),
+    cookie_name: str = "",
     outage: Once | None = None,
     unreachable: UpstreamOutage | None = None,
 ) -> None:
@@ -117,6 +124,9 @@ async def run_probe(
         refuse_unsigned_bearer: Whether the bearer rung refuses a permissive upstream posture
             (`True`) or logs one advisory warning per process and serves (`False`, the default -
             the pre-gate behaviour, so an older caller of this internal entry point is unchanged).
+        keyring: The secrets the verifier was given, for the control under
+            `refuse_unsigned_bearer`; with none, a pass is logged as not controlled.
+        cookie_name: The one cookie name the verifier reads, which the control is sent under.
         outage: The latch that decides whether a transient status is logged. The verifier passes
             one per instance, so an outage spanning many retry windows is one line; `None` (the
             raw one-shot `probe()`) logs nothing and leaves the raised error to its caller.
@@ -130,7 +140,8 @@ async def run_probe(
             from a bare request (the dead-jar detector), or an answer whose status is no `int`,
             which only a `Transport` of your own can give; and, under `refuse_unsigned_bearer`, an
             upstream that accepts an unsigned bearer, or whose answer to one shows neither posture
-            (any status but `200` and the transient ones). Permanent facts about the deployment.
+            (any status but `200` and the transient ones), or whose cleared cookie the control does
+            not see. Permanent facts about the deployment.
         AuthServiceUnavailable: A reachability failure - a timeout, a refused connection, an
             oversized or content-encoded answer, or a transient status (`408`, `425`, `429`, any
             `5xx`). Transient.
@@ -153,6 +164,21 @@ async def run_probe(
         outage=outage,
         unreachable=unreachable,
     )
+    if not refuse_unsigned_bearer:
+        return
+    if keyring:
+        await _prove_the_control(
+            transport,
+            uri=uri,
+            max_bytes=max_bytes,
+            bare=bare,
+            keyring=keyring,
+            cookie_name=cookie_name,
+            outage=outage,
+            unreachable=unreachable,
+        )
+    else:
+        _say_that_nothing_controlled_it(uri)
 
 
 def transient_class(status: int) -> str | None:
@@ -276,7 +302,7 @@ async def _advise(
         token = ""
     if answer.marks <= bare:
         if refuse:
-            _refuse_unjudged(answer, uri, outage)
+            _refuse_unjudged(answer, uri, outage, sent="a manufactured bearer token")
         return
     if refuse:
         raise ConfigurationError(_unsigned_bearer_message(uri))
@@ -296,15 +322,66 @@ def _made_up_token() -> str:
     return "".join([secrets.choice(TOKEN_ALPHABET) for _ in range(MANUFACTURED_TOKEN_LENGTH)])
 
 
-def _refuse_unjudged(answer: _Reading, uri: str, outage: Once | None) -> None:
-    """Refuse an answer that sets no new cookie and does not show, for that, a strict server.
+async def _prove_the_control(
+    transport: Transport,
+    *,
+    uri: str,
+    max_bytes: int,
+    bare: frozenset[bytes],
+    keyring: tuple[SharedSecret, ...],
+    cookie_name: str,
+    outage: Once | None,
+    unreachable: UpstreamOutage | None,
+) -> None:
+    """Prove that this probe would have seen a permissive server clear its cookie.
 
-    Only `200` is what Better Auth itself answers a token it ignores. A cookie with no name to read
-    cannot be told from one the bare answer set too.
+    The bearer rung passes a server that set no new cookie, and so does whatever keeps that cookie
+    from arriving. A signed cookie of a session that does not exist is cleared in either posture, so
+    it has to come back cleared here too, by the name it was sent under. Any one secret will do: the
+    others may be on their way in or out of a rotation.
+
+    What it sends is signed with the real secret, so it is held to the rules of a real cookie: only
+    the header dict has it, which is emptied in `_probe_get` and again here.
+    """
+    headers: dict[str, str] = {}
+    try:
+        for secret in keyring:
+            headers = {
+                "accept": ACCEPT_JSON,
+                COOKIE: f"{cookie_name}={signed_cookie_value(secret, _made_up_token())}",
+            }
+            answer = _read(await _probe_get(transport, uri, headers, max_bytes, unreachable))
+            _refuse_unjudged(answer, uri, outage, sent="a signed cookie")
+            if cookie_mark(cookie_name) in answer.marks - bare:
+                return
+        raise ConfigurationError(_unproven_message(uri, cookie_name))
+    finally:
+        headers.clear()
+
+
+def _say_that_nothing_controlled_it(uri: str) -> None:
+    """Said where the probe passes, so a probe that is refused and tried again does not say it."""
+    if _uncontrolled.fire(uri):
+        with best_effort:
+            logger.warning(
+                "RemoteVerifier(refuse_unsigned_bearer=True) passed get-session at %s without a"
+                " control: a server that accepts an unsigned bearer token looks the same where its"
+                " set-cookie does not arrive, as behind a proxy that removes it or with the"
+                " customSession plugin of Better Auth before 1.7.8. Give RemoteVerifier the"
+                " server's secret= to have the probe tell them apart.",
+                uri,
+            )
+
+
+def _refuse_unjudged(answer: _Reading, uri: str, outage: Once | None, *, sent: str) -> None:
+    """Refuse an answer to `sent` from which nothing can be concluded.
+
+    Only `200` is what Better Auth itself answers. A cookie with no name to read cannot be told from
+    one the bare answer set too.
     """
     _refuse_transient(answer.status, uri, outage)
     if answer.status != 200 or UNREADABLE in answer.marks:
-        raise ConfigurationError(_unknown_posture_message(answer.status, uri))
+        raise ConfigurationError(_unknown_posture_message(answer.status, uri, sent))
 
 
 def _unsigned_bearer_message(uri: str) -> str:
@@ -318,15 +395,25 @@ def _unsigned_bearer_message(uri: str) -> str:
     )
 
 
-def _unknown_posture_message(status: int | None, uri: str) -> str:
+def _unproven_message(uri: str, cookie_name: str) -> str:
+    return (
+        f"get-session at {uri} did not clear a cookie signed with secret= for a session that does"
+        " not exist, so RemoteVerifier(refuse_unsigned_bearer=True) cannot see whether an unsigned"
+        " bearer token is accepted. Check that secret= is the server's own secret; that the server"
+        f" names its session cookie {cookie_name!r} (cookie_name=, secure_prefix=,"
+        " secure_cookies=); that Better Auth is 1.7.8 or later if it runs the customSession plugin;"
+        " and that no proxy removes set-cookie. Or drop the flag to go back to the advisory check."
+    )
+
+
+def _unknown_posture_message(status: int | None, uri: str, sent: str) -> str:
     said = " and a set-cookie with no name" if status == 200 else ""
     return (
-        f"get-session answered {status_label(status)}{said} at {uri} to a manufactured bearer"
-        " token, which does not show whether an unsigned bearer token is accepted, and"
+        f"get-session answered {status_label(status)}{said} at {uri} to {sent}, which"
+        " does not show whether an unsigned bearer token is accepted, and"
         " RemoteVerifier(refuse_unsigned_bearer=True) passes no server it could not judge. The bare"
         " request was answered 200 with null, so look for what answers in front of Better Auth when"
-        " a request carries an Authorization header, or drop the flag to go back to the advisory"
-        " check."
+        " a request carries a credential, or drop the flag to go back to the advisory check."
     )
 
 

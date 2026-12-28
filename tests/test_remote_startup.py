@@ -35,7 +35,7 @@ from fastapi_better_auth import (
     Verifier,
 )
 from fastapi_better_auth._internal import remote_probe
-from fastapi_better_auth._internal.once import Once
+from fastapi_better_auth._internal.once import Once, OnceByKey
 from tests.deadlines import until
 from tests.fakes import TestClient
 from tests.transports import Reply, ScriptedTransport, json_reply
@@ -131,8 +131,9 @@ async def run(v: RemoteVerifier) -> Session[User]:
 
 @pytest.fixture(autouse=True)
 def reset_advisory(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The advisory warning latch is per-process; reset it so each backend run starts unfired."""
+    """Both latches outlive a test; reset them so each backend run starts unfired."""
     monkeypatch.setattr(remote_probe, "_advised", Once())
+    monkeypatch.setattr(remote_probe, "_uncontrolled", OnceByKey())
 
 
 # ---------------------------------------------------------------- probe()
@@ -337,9 +338,10 @@ async def test_prepare_remembers_the_gate_refusal_permanently() -> None:
     assert transport.calls == calls, "a remembered contract failure makes no further outbound call"
 
 
-async def test_the_gate_passes_silently_against_a_strict_posture(
+async def test_the_gate_passes_a_strict_posture_and_says_that_nothing_controlled_it(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    """With `secret=` it says nothing: `test_remote_bearer_rung.py` has every answer to that."""
     transport = SplitTransport(json_reply(document()))
     v = gated(transport)
 
@@ -348,7 +350,9 @@ async def test_the_gate_passes_silently_against_a_strict_posture(
         session = await run(v)
 
     assert session.user.id == "u1"
-    assert not caplog.records, "a strict posture passes the gate and logs nothing"
+    [line] = [record.getMessage() for record in caplog.records]
+    assert "without a control" in line
+    assert "secret=" in line
 
 
 async def test_the_gate_maps_its_own_reachability_failure_to_service_unavailable() -> None:

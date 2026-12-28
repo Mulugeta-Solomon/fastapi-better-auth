@@ -47,7 +47,7 @@ from fastapi_better_auth import (
 from fastapi_better_auth._internal import remote_probe
 from fastapi_better_auth._internal.authz import permitted
 from fastapi_better_auth._internal.jwks import JwksClient
-from fastapi_better_auth._internal.once import Once
+from fastapi_better_auth._internal.once import Once, OnceByKey
 from fastapi_better_auth._internal.reasons import REDACTED, fingerprint
 from fastapi_better_auth._internal.remote_backoff import BackoffLatch
 from fastapi_better_auth._internal.stores.outage import MAX_REPORTED_KINDS
@@ -91,7 +91,7 @@ from tests.stores import (
     sync_postgres_engine,
 )
 from tests.tokens import Clock, claims
-from tests.transports import ScriptedTransport, json_reply
+from tests.transports import Reply, ScriptedTransport, json_reply
 
 
 @pytest.fixture
@@ -597,9 +597,35 @@ def test_the_advisory_require_signature_warning_carries_no_credential(
 
     anyio.run(drive)
 
-    # Selected by template: `remote_probe` emits two lines now (see `manifest_site`).
+    # Selected by template: `remote_probe` emits more than one line (see `manifest_site`).
     assert_template_fired(records, manifest_site("get-session accepted a manufactured bearer"))
     assert "CLEARED-SENTINEL" not in rendered(records), "the set-cookie value reached the line"
+
+
+def test_a_pass_that_nothing_controlled_names_the_address_and_no_cookie(
+    records: list[logging.LogRecord], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The line is written after two answers that each set a cookie. Its one argument is the pinned
+    address."""
+    monkeypatch.setattr(remote_probe, "_uncontrolled", OnceByKey())
+    uri = f"{ORIGIN}/api/auth/get-session"
+    everywhere = Reply(b"null", headers=remote_fixtures.SET_COOKIE_HEADER)
+
+    async def drive() -> None:
+        await remote_probe.run_probe(
+            ScriptedTransport(everywhere),
+            uri=uri,
+            max_bytes=65536,
+            refuse_unsigned_bearer=True,
+        )
+
+    anyio.run(drive)
+
+    site = manifest_site("RemoteVerifier(refuse_unsigned_bearer=True) passed")
+    assert_template_fired(records, site)
+    [line] = [record for record in records if record.msg == site.template]
+    assert line.args == (uri,)
+    assert_no_leak(records, remote_fixtures.TOKEN, remote_fixtures.COOKIE_NAME)
 
 
 def test_a_transient_probe_status_warning_carries_no_body_or_credential(
