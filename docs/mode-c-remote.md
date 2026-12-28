@@ -43,6 +43,7 @@ auth = BetterAuth(
             # locally, before any upstream call. A literal only so this page runs — in
             # production, SharedSecret(os.environ["BETTER_AUTH_SECRET"]).
             secret=SharedSecret("replace-this-with-your-own-32-plus-character-secret"),
+            # For local development over http:// only: secure_cookies=False. Never in production.
         )
     ]
 )
@@ -87,6 +88,8 @@ With `secret=` configured (or `secrets=` during a rotation), the signature is ch
 first. Only a cookie signed with your secret is forwarded, and a forgery is refused with no
 upstream call. Use the same value your Better Auth server signs with, and check that both sides
 agree with [the fingerprint](shared-secret.md).
+
+## Startup probe
 
 **Wire the startup probe in production.** `RemoteVerifier` has one piece of boot work, and the
 snippet above leaves it out only so the page can run offline:
@@ -153,7 +156,9 @@ answers `503` while it restarts, recovers on its own. A `WARNING` says why the p
 temporary status has a line of its own, once per verifier, and a probe that got no answer has the line
 that [When the auth server cannot be used](#when-the-auth-server-cannot-be-used) describes.
 
-**What one request costs.** The order below is the design, and everything above the fetch makes zero
+## What one request costs
+
+The order below is the design, and everything above the fetch makes zero
 outbound calls by construction:
 
 1. The cookie is resolved by name, and a structurally impossible one is refused — too long, a
