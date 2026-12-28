@@ -51,13 +51,15 @@ each version are on the
   `ban_expires`. If `ban_expires` or `ban_reason` there is a column of your own, give the store a view
   without it. On SQLite a date that cannot be read, such as one in seconds, is a `401`. In a table with
   Better Auth's own names, a snake-case column is still yours.
-- **From a SQL store, an `emailVerified` that is no boolean reaches your user model as it is stored,**
-  on every database. A boolean is `true` or `false`, `0` or `1`, or a single byte 0 or 1. The library's
-  `User` still reads a word or a number that pydantic takes for a boolean, such as `'false'`, and it
-  refuses anything else, such as the time of the verification: that request is a `401`. This refusal
-  writes no line in the log: only its `reason` names the field. If your column holds such a value,
-  declare `email_verified` in your user model as what it is, or give the store a view that has a
-  boolean there.
+- **From a SQL store, an `emailVerified` that is no boolean reaches your user model as it is
+  stored,** on every database. A boolean is `true` or `false`, `0` or `1`, or a single byte 0 or 1.
+  On PostgreSQL two of these were a `401` and are accepted now: a `bytea` of one such byte, and a
+  number 0 or 1 where your user model takes only a real boolean. The library's `User` still reads a
+  word or a number that pydantic takes for a boolean, such as `'false'`, and it refuses anything
+  else, such as the time of the verification: that request is a `401`. This refusal writes no line
+  in the log: only its `reason` names the field. If your column holds such a value, declare
+  `email_verified` in your user model as what it is, or give the store a view that has a boolean
+  there.
 - **The `reason` of a failed fetch names the HTTP client's own error,** such as `[ConnectError]`,
   where it said `[TransportFailure]` for every one of them. This is the `reason` of an
   `AuthServiceUnavailable` from `RemoteVerifier` or `JwtVerifier` with `HttpxTransport` or
@@ -69,13 +71,13 @@ each version are on the
 ### Security
 
 - **`SqlAlchemySessionStore` and `SyncStoreAdapter` could hand on `emailVerified` as true when the
-  database says false.** On SQLite, MySQL and SQL Server they read every value that is neither empty nor
-  the number 0 as `True`, also a MySQL `BIT(1)` that holds 0, or the text `'false'` on SQLite.
-  You are affected if your `emailVerified` column holds such values and your application decides
-  something on `session.user.email_verified`. Better Auth's own migration makes neither column. The
-  stores now read a `BIT(1)` as the boolean it is and hand on any other value as it is stored; see the
-  upgrade note above. Upgrade, and look again at what was allowed to users whose column does not say
-  true.
+  database says false.** Where the database has no boolean type of its own, such as SQLite and
+  MySQL, they read every value that is neither empty nor the number 0 as `True`, also a MySQL
+  `BIT(1)` that holds 0, or the text `'false'` on SQLite. You are affected if your `emailVerified`
+  column holds such values and your application decides something on `session.user.email_verified`.
+  Better Auth's own migration makes neither column. The stores now read a `BIT(1)` as the boolean
+  it is and hand on any other value as it is stored; see the upgrade note above. Upgrade, and look
+  again at what was allowed to users whose column does not say true.
 - **`SqlAlchemySessionStore` and `SyncStoreAdapter` could answer a session with another user.** They
   left it to the database to find the user of a session. Where its collation ignores case or accents,
   as MySQL's default does, or spaces at the end, a session whose own user no longer exists could be
