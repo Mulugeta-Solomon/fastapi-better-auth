@@ -25,12 +25,12 @@ each version are on the
   now answered as signed out, with a `WARNING`. `SqlAlchemySessionStore` and `SyncStoreAdapter` answer
   it the same way when your database takes the two ids for one.
 - **A session store of your own has to answer a session with that session's user.** `CookieVerifier`
-  now compares `StoredSession.user_id` with `StoredUser.id`, both as text, and refuses the request
-  as signed out, with a `WARNING`, when they differ. Check what your store puts in the two: one
-  user's id in two of your tables, or one uuid in two spellings, was accepted and is refused now. A
-  number and its digits are the same id, and so are a `uuid.UUID` and its lower-case text with
-  hyphens. `SqlAlchemySessionStore`, `SyncStoreAdapter` and `RedisSessionStore` compare the two
-  themselves.
+  now compares `StoredSession.user_id` with `StoredUser.id` and with the `id` in its `payload`, as
+  text, and refuses the request as signed out, with a `WARNING`, when either differs. Check what your
+  store puts there: one user's id in two of your tables, or one uuid in two spellings, was accepted
+  and is refused now. A number and its digits are the same id, and so are a `uuid.UUID` and its
+  lower-case text with hyphens. `SqlAlchemySessionStore`, `SyncStoreAdapter` and `RedisSessionStore`
+  always answer one id.
 - **A `Transport` of your own has to give `status_code` as an `int`.** An answer whose status is
   anything else, such as `200.0` or a number type of another library, is now refused in every mode;
   a value that merely equalled 200 was taken for a 200. The `reason` says `<redacted>` where the
@@ -85,10 +85,10 @@ each version are on the
   Better Auth's own migration makes neither column. The stores now read a `BIT(1)` as the boolean
   it is and hand on any other value as it is stored; see the upgrade note above. Upgrade, and look
   again at what was allowed to users whose column does not say true.
-- **`CookieVerifier` did not compare `StoredUser.id` with the session's `user_id`.** With a session
-  store of your own that answers a session with the record of another user, the request was signed in
-  as that user. You are affected only with a store of your own that can do that. The verifier now
-  compares the two ids for every store; see the upgrade note above.
+- **`CookieVerifier` did not check that the user it got from a store is the session's.** With a session
+  store of your own that answers a session with another user, the request was signed in as that user.
+  You are affected only with a store of your own that can do that. The verifier now compares the ids
+  for every store; see the upgrade note above.
 - **`SqlAlchemySessionStore` and `SyncStoreAdapter` could answer a session with another user.** They
   left it to the database to find the user of a session. Where its collation ignores case or accents,
   as MySQL's default does, or spaces at the end, a session whose own user no longer exists could be

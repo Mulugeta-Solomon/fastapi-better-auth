@@ -23,10 +23,10 @@ answer a UTC offset) and `payload` (the session as Better Auth stores it), and o
 called. [Mode A](mode-a-cookie.md#quickstart) has a complete in-memory store.
 
 **Answer a session with that session's user.** `CookieVerifier` compares `StoredSession.user_id` with
-`StoredUser.id`, wherever the user came from. If they differ, the request is refused as signed out
-and a `WARNING` is logged. Give both as the text Better Auth writes. A number or a `uuid.UUID` is
-compared as the text that `str()` makes of it, so `7` and `"7"` are one id, and a `uuid.UUID` and its
-upper-case text are two.
+`StoredUser.id` and with the `id` in its `payload`, when there is one. If either differs, the request
+is refused as signed out and a `WARNING` is logged. Give all of them as the text Better Auth writes. A
+number or a `uuid.UUID` is compared as the text that `str()` makes of it, so `7` and `"7"` are one
+id, and a `uuid.UUID` and its upper-case text are two.
 
 Either record raises `ValueError` for a moment that is not aware, and any constructor can fail
 when memory runs out. That error's traceback holds the constructor's frames, which hold every

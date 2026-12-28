@@ -89,8 +89,8 @@ class StoredUser:
 
     Attributes:
         id: The user id, as a string. Never empty: a store that read a blank one answers a miss
-            instead of a record. It is the `user_id` of the session it is answered for:
-            `CookieVerifier` refuses the request when the two differ as text.
+            instead of a record. It is the `user_id` of the session it is answered for, and so is
+            the `id` in `payload`: `CookieVerifier` refuses the request when either differs as text.
         payload: The row or JSON object as it arrived - camelCase keys, upstream's spelling,
             including every field this library does not know about. Read-only and copied one
             level deep. Kept out of `repr()`, because a record reaches tracebacks and error
