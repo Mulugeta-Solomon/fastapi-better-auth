@@ -55,14 +55,12 @@ COOKIE_VALUE = sign(TOKEN)
 SET_COOKIE = f"{COOKIE_NAME}={COOKIE_VALUE}; Path=/; HttpOnly; SameSite=Lax"
 """A `set-cookie` naming the presented session cookie, whole: upstream's answer can carry one."""
 SET_COOKIE_HEADER = (("set-cookie", SET_COOKIE),)
+"""The same as `tests.transports.Reply(headers=...)` takes it."""
 
 
 def is_the_control(headers: Mapping[str, str]) -> bool:
     """Whether a request is the probe's signed cookie of a made-up token, and not the real call."""
     return "cookie" in headers and TOKEN not in headers["cookie"]
-
-
-"""The same as `tests.transports.Reply(headers=...)` takes it."""
 
 
 def document(

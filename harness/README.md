@@ -216,7 +216,7 @@ touch the session cookie's wire format, so the golden vectors in `tests/vectors/
 > live `Authorization: Bearer` credential. `:3100` keeps the permissive default on purpose — it is
 > the posture the conformance lane has to measure — and `:3102` is the fix, tested in both
 > directions. A Mode C consumer can refuse to start against the permissive posture with
-> `RemoteVerifier(refuse_unsigned_bearer=True)`.
+> `RemoteVerifier(refuse_unsigned_bearer=True, secret=...)`.
 
 Better Auth refuses a state-changing POST that carries no `Origin` header
 (`MISSING_OR_NULL_ORIGIN`), and `sign-out` additionally requires a JSON content type — see the

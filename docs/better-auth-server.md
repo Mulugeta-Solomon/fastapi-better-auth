@@ -37,14 +37,15 @@ else. It reads the cookies' names and never a value, and it never replays a real
 a rung of the probe: a new cookie beside a `200` with `null` is a `ConfigurationError` naming
 `bearer({ requireSignature: true })`, so `prepare()` refuses and a server wired through
 `FastAPI(lifespan=auth.lifespan)` never starts. It is remembered like every other contract failure —
-a deployment that skipped the lifespan and probes lazily refuses every request instead. Its own
-reachability failure is *not* a verdict, and neither is a `408`, `425`, `429` or `5xx` answer that
-sets no new cookie: each is a temporary failure, the `AuthServiceUnavailable` the unreachable-at-boot
-path already handles, and is retried rather than remembered. Any other answer but `200` with `null`
-does not show the posture and is a `ConfigurationError` too: a `401` or a login page from something
-in front of Better Auth, for example, or the `403` of an API-key plugin that reads the same header.
-An answer that sets a new cookie is refused for good whatever status comes with it. The flag is
-opt-in because the posture is your server's to set.
+a deployment that skipped the lifespan probes lazily, and answers a `500` to every request that
+needs the probe. Its own reachability failure is *not* a verdict, and neither is a `408`, `425`,
+`429` or `5xx` answer that sets no new cookie: each is a temporary failure, the
+`AuthServiceUnavailable` the unreachable-at-boot path already handles, and is retried rather than
+remembered. Any other answer but `200` with `null` does not show the posture and is a
+`ConfigurationError` too: a `401` or a login page from something in front of Better Auth, for
+example, or the `403` of an API-key plugin that reads the same header. An answer that sets a new
+cookie is refused for good whatever status comes with it. The flag is opt-in because the posture is
+your server's to set.
 
 **It needs `secret=` or `secrets=`;** without one the constructor raises a `ConfigurationError`. An
 answer with no new cookie is what a strict server sends. It is also what is left of a permissive
