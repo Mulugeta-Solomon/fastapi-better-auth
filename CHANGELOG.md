@@ -34,9 +34,11 @@ notes". The full release notes for each version are on the
   writes. Remove the one that Better Auth does not write, or give it another name. That includes a
   generated `"expiresAt"` column that only copies `expires_at` for this library: the store reads
   `expires_at` itself.
-- **A SQL store does not start on a `user` table with `banExpires` and no `banned`,** nor on one with
-  snake-case names that has `ban_expires` and no `banned`. Better Auth's admin plugin declares the two
-  together, so `banned` may have another name there, and the store would not see a ban. Give the store
+- **A SQL store does not start on a `user` table with `banExpires` or `banReason` and no `banned`,** nor
+  on one with `ban_expires` or `ban_reason` and no `banned`, unless `emailVerified`, `createdAt` or
+  `updatedAt` shows that the table has Better Auth's own names: a snake-case column is yours there.
+  Better Auth's admin plugin declares them together with `banned`, so `banned` may have another name
+  there, and the store would not see a ban. Give the store
   a view that names it `banned`; see
   [Which schemas the SQL stores read](docs/stores.md#which-schemas-the-sql-stores-read).
 - **A `user` table with snake-case names, beside a `session` table with Better Auth's own, is read as
