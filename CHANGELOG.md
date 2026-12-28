@@ -130,6 +130,10 @@ notes". The full release notes for each version are on the
 - **A line about a session store is written after its error has been handled,** so a log handler of
   yours that reads `sys.exc_info()` by itself finds no error there. What the lines say, and how often
   they come, has not changed.
+- **An error of your own keeps its cause when a log handler raises it again.** An exception that
+  escapes your verifier, rule or membership lookup is logged at `ERROR`, and what a handler raises
+  there is dropped. If that is the same exception, it now keeps its traceback and its cause for
+  another handler that writes its records later.
 
 ### Documentation
 

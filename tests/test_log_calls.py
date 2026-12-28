@@ -175,6 +175,11 @@ def read(source: str) -> list[bool]:
     [
         (IMPORTED + "with best_effort:\n    logger.warning('x')\n", [True]),
         (IMPORTED + "with best_effort:\n    if a:\n        logger.info('x')\n", [True]),
+        (IMPORTED + "with best_effort.beside(e):\n    logger.exception('x')\n", [True]),
+        (IMPORTED + "with best_effort.beside(find()):\n    logger.exception('x')\n", [False]),
+        (IMPORTED + "with best_effort.other(e):\n    logger.exception('x')\n", [False]),
+        (IMPORTED + "with other.beside(e):\n    logger.exception('x')\n", [False]),
+        ("with best_effort.beside(e):\n    logger.exception('x')\n", [False]),
         (IMPORTED + "logger.warning('x')\n", [False]),
         (IMPORTED + "with best_effort:\n    pass\nlogger.warning('x')\n", [False]),
         (IMPORTED + "with other:\n    logger.warning('x')\n", [False]),

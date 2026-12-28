@@ -302,8 +302,9 @@ def _contained(exc: BaseException, what: str) -> NotAuthorized:
     the log. The `reason` names the exception's type and not its message: that message is the
     consumer's own text and may hold anything at all.
     """
-    empty_own_frames(sys.exc_info()[1])
-    with best_effort:
+    accident = sys.exc_info()[1]
+    empty_own_frames(accident)
+    with best_effort.beside(accident):
         logger.exception("the %s raised", what)
     return NotAuthorized(reason=f"{type(exc).__name__} escaped the {what}")
 

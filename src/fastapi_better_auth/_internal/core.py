@@ -767,8 +767,9 @@ def _contained(exc: BaseException, verifier: Verifier, method: str) -> InvalidCr
     Operators still get the whole traceback, through the log.
     """
     name = type(verifier).__name__
-    empty_own_frames(sys.exc_info()[1])
-    with best_effort:
+    accident = sys.exc_info()[1]
+    empty_own_frames(accident)
+    with best_effort.beside(accident):
         logger.exception("%s.%s raised", name, method)
     return InvalidCredential(reason=f"{type(exc).__name__} escaped {name}.{method}")
 

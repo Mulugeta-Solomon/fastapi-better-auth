@@ -1,7 +1,7 @@
 """Every log call in `src/`, read by its syntax tree: which function makes it, and what guards it.
 
-A call is guarded when it is written inside `with best_effort:`, which drops what a
-deployment's log filter or handler raises. The block may hold log calls, and an `if` that chooses
+A call is guarded when it is written inside `with best_effort:`, or `with best_effort.beside(error):`
+for a line about an error, which drops what a deployment's log filter or handler raises. The block may hold log calls, and an `if` that chooses
 between them and calls nothing: whatever else stood there would have its own errors dropped too,
 and so would an error of what a line's arguments call, unless `ALLOWED_IN_ARGUMENTS` names it.
 
@@ -63,10 +63,21 @@ def _is_log_call(node: ast.AST) -> bool:
 
 
 def _is_guard(statement: ast.With) -> bool:
-    return any(
-        isinstance(item.context_expr, ast.Name) and item.context_expr.id == GUARD
-        for item in statement.items
-    )
+    return any(ast.unparse(_guard_in(item.context_expr)) == GUARD for item in statement.items)
+
+
+def _guard_in(manager: ast.expr) -> ast.expr:
+    """`best_effort` in `best_effort.beside(error)`, the guard's form for a line about an error, whose
+    one argument is a name; any other manager as it is."""
+    match manager:
+        case ast.Call(
+            func=ast.Attribute(value=ast.Name() as guard, attr="beside"),
+            args=[ast.Name()],
+            keywords=[],
+        ):
+            return guard
+        case _:
+            return manager
 
 
 def _imports_the_guard(tree: ast.Module) -> bool:
