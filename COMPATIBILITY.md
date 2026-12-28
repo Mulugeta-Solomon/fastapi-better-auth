@@ -312,6 +312,8 @@ The job runs the tests marked `mysql`, on the tables Better Auth's own migration
 ids and with serial ones. It is advisory: a failure there does not block a merge. The exact server
 is pinned in the compose file, and the exact drivers in `uv.lock`.
 
+Other MySQL versions, MariaDB and other MySQL drivers are not tested.
+
 ## Python
 
 | Python | Lane |

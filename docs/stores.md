@@ -123,6 +123,16 @@ were already kept stay in the table, so after turning it off, revoke every user'
 `RemoteVerifier` needs Better Auth 1.5.6 or newer here: older versions accept such a session
 themselves.
 
+With `secondaryStorage` and `storeSessionInDatabase` both on, run Better Auth 1.7.16 or newer. Use
+`RedisSessionStore` if that storage is Redis, and `RemoteVerifier` if it is not. A sign-in at the
+same moment as "revoke all sessions" can leave its row in the database, and a SQL store accepts that
+row.
+
+Switching Better Auth's `secondaryStorage` on or off changes where it keeps sessions. It does not
+copy the ones it has. Change the store here at the same time, delete the sessions in both places, and
+let everybody sign in again. A session left in the old place may no longer be removed at sign-out, so
+a store that still reads that place accepts it until it expires.
+
 **On Postgres, the SQL store's role needs `SELECT` on `session` and `user` and nothing else**
 (`GRANT SELECT ON "session", "user" TO <role>`): the admin plugin's columns and your
 `additionalFields` are columns of `user`, not separate grants, and the `USAGE` it needs on their
@@ -259,9 +269,10 @@ which Better Auth creates since 1.3.11, carries its zone and is always right.
 
 **On MySQL, and in a PostgreSQL `timestamp` column (a database first migrated by an older Better
 Auth), run Better Auth with `TZ=UTC`.** Its built-in SQL adapter, with the `pg` and `mysql2`
-drivers, writes the local time of the server it runs on. Leave `mysql2`'s `timezone` option unset or
-`Z`, and give this application's MySQL connection the same `time_zone` as Better Auth's. Otherwise
-every time is wrong by the difference:
+drivers, writes the local time of the server it runs on. So does a Drizzle date column declared with
+`mode: "string"`, before Better Auth 1.7.8. Leave `mysql2`'s `timezone` option unset or `Z`, and
+give this application's MySQL connection the same `time_zone` as Better Auth's. Otherwise every time
+is wrong by the difference:
 
 - ahead of UTC, an expired session is still accepted for that many hours, and a ban lasts that much
   longer;
@@ -530,11 +541,13 @@ does. Keep that view and those logs to people you would trust with the `session`
 session token can be a credential on its own: see
 [SECURITY.md](../SECURITY.md).
 
-**Everywhere else, set the timeout on the role.** That covers other databases. On Postgres:
+**Everywhere else, set the timeout in the database.** On Postgres, set it on the role:
 `ALTER ROLE <role> SET statement_timeout = '3s'`. It applies to connections opened after it, so
-restart the application or recycle its pool. On MySQL: `max_execution_time`. A role-level timeout
-bounds every statement the role runs, so give the store a role of its own if the application must
-run longer statements.
+restart the application or recycle its pool. It bounds every statement the role runs, so give the
+store a role of its own if the application must run longer statements. On MySQL, set
+`max_execution_time`, in milliseconds, on every connection of the store's engine:
+`connect_args={"init_command": "set session max_execution_time = 3000"}`. It ends a lookup that
+waits, but not the store's read of the schema at startup.
 
 ### Reading the schema at startup
 
