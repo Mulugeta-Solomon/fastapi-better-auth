@@ -14,8 +14,10 @@ import pathlib
 import re
 from collections.abc import Callable
 
+import httpx
 import pytest
 
+from tests import skips
 from tests.e2e import conftest
 from tests.test_backend_lines import GATE_NAME, REQUIRED_CHECKS, compose_calls, rendered_names
 from tests.test_ci_guardrails import (
@@ -143,6 +145,58 @@ def test_the_default_run_leaves_the_mysql_tests_out() -> None:
 
     assert "addopts = \"-m 'not e2e and not mysql'\"\n" in text
     assert re.search(r'^    "mysql: ', text, re.MULTILINE)
+
+
+def test_every_live_module_on_mysql_has_the_marker_the_job_selects_and_not_the_other() -> None:
+    """Marked `e2e`, one would run in the required jobs, which start no MySQL, and fail there."""
+    modules = sorted((ROOT / "tests" / "e2e").glob("test_mysql_*.py"))
+
+    assert modules
+    for path in modules:
+        source = path.read_text(encoding="utf-8")
+        assert re.findall(r"^pytestmark = (.*)$", source, re.MULTILINE) == ["pytest.mark.mysql"]
+        assert "mark.e2e" not in source, path.name
+
+
+@pytest.mark.parametrize("mode", sorted(conftest.MYSQL_SERVERS))
+@pytest.mark.parametrize(("ci", "outcome"), [("true", skips.Failed), ("", skips.Skipped)])
+def test_a_server_that_is_down_fails_in_ci_and_skips_elsewhere(
+    monkeypatch: pytest.MonkeyPatch, mode: str, ci: str, outcome: type[BaseException]
+) -> None:
+    def refused(*_args: object, **_kwargs: object) -> None:
+        raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(httpx, "get", refused)
+    monkeypatch.setenv("CI", ci)
+
+    with pytest.raises(outcome) as raised:
+        conftest.mysql_server_up(mode)
+
+    assert f"MySQL {mode}-id harness not reachable" in str(raised.value)
+    if ci:
+        assert f"{FILE_FLAG} up -d --wait" in str(raised.value)
+
+
+def test_the_live_modules_ask_the_servers_the_file_starts() -> None:
+    ports = {"text": PORTS["auth-mysql"][1], "serial": PORTS["auth-mysql-serial"][1]}
+    databases = {"text": DATABASES["auth-mysql"], "serial": DATABASES["auth-mysql-serial"]}
+
+    assert conftest.MYSQL_COMPOSE == "harness/mysql/docker-compose.yml"
+    assert set(conftest.MYSQL_SERVERS) == set(ports)
+    for mode, (url, database) in conftest.MYSQL_SERVERS.items():
+        assert url == f"http://localhost:{ports[mode]}"
+        assert database == databases[mode]
+
+
+def test_the_drivers_are_a_group_of_their_own_and_no_dependency_of_the_library() -> None:
+    text = PYPROJECT.read_text(encoding="utf-8")
+    group = re.search(r"^mysql = \[\n(?P<items>(?:    .*\n)+)\]$", text, re.MULTILINE)
+
+    assert group is not None
+    named = re.findall(r'"([a-z]+)>=', group["items"])
+    assert named == ["asyncmy", "pymysql"]
+    for name in named:
+        assert len(re.findall(rf'"{name}\b', text)) == 1, name
 
 
 # --- the job ------------------------------------------------------------------------------------

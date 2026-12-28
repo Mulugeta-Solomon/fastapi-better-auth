@@ -76,6 +76,13 @@ dev = [
     "trio>=0.32",
     "typing-extensions>=4.12",
 ]
+# The drivers of the live MySQL lane, one for each SQL store. Not in `dev`: only that lane installs
+# them. asyncmy 0.3.0 is the first release with `allow_public_key_retrieval`, which the lane's
+# connections need, and each floor is a security release.
+mysql = [
+    "asyncmy>=0.3.0",
+    "pymysql>=1.2.4",
+]
 
 [project.urls]
 Homepage = "https://github.com/Mulugeta-Solomon/fastapi-better-auth"
