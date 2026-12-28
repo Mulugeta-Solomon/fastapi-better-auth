@@ -17,7 +17,7 @@
 # if these tags leave it.
 services:
   postgres:
-    image: postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     environment:
       POSTGRES_USER: harness
       POSTGRES_PASSWORD: harness
@@ -96,6 +96,38 @@ services:
         condition: service_healthy
       # Both containers run `auth migrate` against the same database on start; waiting for
       # the first to be serving is what keeps the two migrations from racing each other.
+      auth:
+        condition: service_healthy
+
+  # The Redis topology that keeps the database row of a session that ended: secondaryStorage,
+  # storeSessionInDatabase and preserveSessionInDatabase. Every other server keeps upstream's
+  # defaults for both options. Started only with --profile redis.
+  auth-preserve:
+    profiles: ["redis"]
+    build:
+      context: ./auth-server
+      args:
+        BETTER_AUTH_VERSION: ${BETTER_AUTH_VERSION:-}
+    environment:
+      DATABASE_URL: postgres://harness:harness@postgres:5432/harness
+      BETTER_AUTH_SECRET: harness-secret-do-not-use-in-production
+      BETTER_AUTH_URL: http://localhost:${HARNESS_AUTH_PRESERVE_PORT:-3107}
+      PORT: "3107"
+      REDIS_URL: redis://redis:6379
+      STORE_SESSION_IN_DATABASE: "1"
+      PRESERVE_SESSION_IN_DATABASE: "1"
+    ports:
+      - "127.0.0.1:${HARNESS_AUTH_PRESERVE_PORT:-3107}:3107"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3107/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
       auth:
         condition: service_healthy
 

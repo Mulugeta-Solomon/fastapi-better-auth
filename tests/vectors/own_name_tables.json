@@ -1,0 +1,1309 @@
+{
+ "plans": {
+  "session, as migrated": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "session, no admin plugin": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType createdAt:DateTime updatedAt:DateTime ipAddress:Text userAgent:Text",
+   "ids": "id:UUID userId:UUID impersonatedBy:TEXT",
+   "log": []
+  },
+  "session, no admin plugin, own impersonated_by": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType createdAt:DateTime updatedAt:DateTime ipAddress:Text userAgent:Text impersonated_by:NullType",
+   "ids": "id:UUID userId:UUID impersonatedBy:TEXT",
+   "log": []
+  },
+  "session, expiresAt in snake case": {
+   "refused": "is missing"
+  },
+  "session, userId in snake case": {
+   "refused": "is missing"
+  },
+  "session, createdAt in snake case": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType updatedAt:DateTime ipAddress:Text userAgent:Text impersonatedBy:NullType created_at:NullType",
+   "ids": "id:UUID userId:UUID impersonatedBy:UUID",
+   "log": [
+    "table session is missing better-auth columns this store reads: createdAt; the fields they feed will be absent from every record"
+   ]
+  },
+  "session, updatedAt in snake case": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType createdAt:DateTime ipAddress:Text userAgent:Text impersonatedBy:NullType updated_at:NullType",
+   "ids": "id:UUID userId:UUID impersonatedBy:UUID",
+   "log": [
+    "table session is missing better-auth columns this store reads: updatedAt; the fields they feed will be absent from every record"
+   ]
+  },
+  "session, ipAddress in snake case": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType createdAt:DateTime updatedAt:DateTime userAgent:Text impersonatedBy:NullType ip_address:NullType",
+   "ids": "id:UUID userId:UUID impersonatedBy:UUID",
+   "log": [
+    "table session is missing better-auth columns this store reads: ipAddress; the fields they feed will be absent from every record"
+   ]
+  },
+  "session, userAgent in snake case": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType createdAt:DateTime updatedAt:DateTime ipAddress:Text impersonatedBy:NullType user_agent:NullType",
+   "ids": "id:UUID userId:UUID impersonatedBy:UUID",
+   "log": [
+    "table session is missing better-auth columns this store reads: userAgent; the fields they feed will be absent from every record"
+   ]
+  },
+  "session, impersonatedBy in snake case": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType createdAt:DateTime updatedAt:DateTime ipAddress:Text userAgent:Text impersonated_by:NullType",
+   "ids": "id:UUID userId:UUID impersonatedBy:TEXT",
+   "log": []
+  },
+  "session, createdAt and an own created_at": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType createdAt:DateTime updatedAt:DateTime ipAddress:Text userAgent:Text impersonatedBy:NullType created_at:NullType",
+   "ids": "id:UUID userId:UUID impersonatedBy:UUID",
+   "log": []
+  },
+  "session, updatedAt and an own updated_at": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType createdAt:DateTime updatedAt:DateTime ipAddress:Text userAgent:Text impersonatedBy:NullType updated_at:NullType",
+   "ids": "id:UUID userId:UUID impersonatedBy:UUID",
+   "log": []
+  },
+  "session, ipAddress and an own ip_address": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType createdAt:DateTime updatedAt:DateTime ipAddress:Text userAgent:Text impersonatedBy:NullType ip_address:NullType",
+   "ids": "id:UUID userId:UUID impersonatedBy:UUID",
+   "log": []
+  },
+  "session, userAgent and an own user_agent": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType createdAt:DateTime updatedAt:DateTime ipAddress:Text userAgent:Text impersonatedBy:NullType user_agent:NullType",
+   "ids": "id:UUID userId:UUID impersonatedBy:UUID",
+   "log": []
+  },
+  "session, all but the two of every lookup in snake case": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType created_at:NullType updated_at:NullType ip_address:NullType user_agent:NullType impersonated_by:NullType",
+   "ids": "id:UUID userId:UUID impersonatedBy:TEXT",
+   "log": [
+    "table session is missing better-auth columns this store reads: createdAt, updatedAt, ipAddress, userAgent; the fields they feed will be absent from every record"
+   ]
+  },
+  "session, expiresat, own expires_at": {
+   "refused": "is missing"
+  },
+  "session, expires_on, own expires_at": {
+   "refused": "is missing"
+  },
+  "session, sessionToken for token": {
+   "refused": "is missing"
+  },
+  "session, the least a lookup needs": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType",
+   "ids": "id:UUID userId:UUID impersonatedBy:TEXT",
+   "log": [
+    "table session is missing better-auth columns this store reads: createdAt, updatedAt, ipAddress, userAgent; the fields they feed will be absent from every record"
+   ]
+  },
+  "session, the least, with an own impersonated_by": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType impersonated_by:NullType",
+   "ids": "id:UUID userId:UUID impersonatedBy:TEXT",
+   "log": [
+    "table session is missing better-auth columns this store reads: createdAt, updatedAt, ipAddress, userAgent; the fields they feed will be absent from every record"
+   ]
+  },
+  "session, the least, with own snake-case dates": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType created_at:NullType updated_at:NullType",
+   "ids": "id:UUID userId:UUID impersonatedBy:TEXT",
+   "log": [
+    "table session is missing better-auth columns this store reads: createdAt, updatedAt, ipAddress, userAgent; the fields they feed will be absent from every record"
+   ]
+  },
+  "session, the other table's names": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType createdAt:DateTime updatedAt:DateTime ipAddress:Text userAgent:Text impersonatedBy:NullType ban_expires:NullType banExpires:DateTime email_verified:NullType",
+   "ids": "id:UUID userId:UUID impersonatedBy:UUID",
+   "log": []
+  },
+  "session, additional fields": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType createdAt:DateTime updatedAt:DateTime ipAddress:Text userAgent:Text impersonatedBy:NullType tenant_id:NullType activeOrganizationId:NullType",
+   "ids": "id:UUID userId:UUID impersonatedBy:UUID",
+   "log": []
+  },
+  "session, neither spelling of any field": {
+   "refused": "is missing"
+  },
+  "user, as migrated": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user, no admin plugin": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user, no admin plugin, own ban_expires": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime ban_expires:NullType",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user, no admin plugin, own ban_reason": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime ban_reason:NullType",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user, no admin plugin, own banned ban_expires": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime banned:NullType ban_expires:NullType",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user, no admin plugin, own role banned ban_reason ban_expires": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType ban_reason:NullType ban_expires:NullType",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user, emailVerified in snake case": {
+   "read": "id:NullType name:Text email:Text image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime email_verified:NullType",
+   "ids": "id:UUID",
+   "log": [
+    "table user is missing better-auth columns this store reads: emailVerified; the fields they feed will be absent from every record"
+   ]
+  },
+  "user, createdAt in snake case": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime created_at:NullType",
+   "ids": "id:UUID",
+   "log": [
+    "table user is missing better-auth columns this store reads: createdAt; the fields they feed will be absent from every record"
+   ]
+  },
+  "user, updatedAt in snake case": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime updated_at:NullType",
+   "ids": "id:UUID",
+   "log": [
+    "table user is missing better-auth columns this store reads: updatedAt; the fields they feed will be absent from every record"
+   ]
+  },
+  "user, banReason in snake case": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banExpires:DateTime ban_reason:NullType",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user, banExpires in snake case": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text ban_expires:NullType",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user, createdAt and an own created_at": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime created_at:NullType",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user, updatedAt and an own updated_at": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime updated_at:NullType",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user, banReason and an own ban_reason": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime ban_reason:NullType",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user, only emailVerified in its own name": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text role:Text banned:NullType created_at:NullType updated_at:NullType ban_reason:NullType ban_expires:NullType",
+   "ids": "id:UUID",
+   "log": [
+    "table user is missing better-auth columns this store reads: createdAt, updatedAt; the fields they feed will be absent from every record"
+   ]
+  },
+  "user, only createdAt in its own name": {
+   "read": "id:NullType name:Text email:Text image:Text createdAt:DateTime role:Text banned:NullType email_verified:NullType updated_at:NullType ban_reason:NullType ban_expires:NullType",
+   "ids": "id:UUID",
+   "log": [
+    "table user is missing better-auth columns this store reads: emailVerified, updatedAt; the fields they feed will be absent from every record"
+   ]
+  },
+  "user, only updatedAt in its own name": {
+   "read": "id:NullType name:Text email:Text image:Text updatedAt:DateTime role:Text banned:NullType email_verified:NullType created_at:NullType ban_reason:NullType ban_expires:NullType",
+   "ids": "id:UUID",
+   "log": [
+    "table user is missing better-auth columns this store reads: emailVerified, createdAt; the fields they feed will be absent from every record"
+   ]
+  },
+  "user, BanExpires, own ban_expires": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text BanExpires:NullType ban_expires:NullType",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user, ban_until, own ban_expires": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text ban_until:NullType ban_expires:NullType",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user, is_banned and ban_until": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime is_banned:NullType ban_until:NullType",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user, no banExpires": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user, an id alone": {
+   "read": "id:NullType",
+   "ids": "id:UUID",
+   "log": [
+    "table user is missing better-auth columns this store reads: name, email, emailVerified, image, createdAt, updatedAt; the fields they feed will be absent from every record"
+   ]
+  },
+  "user, an id, banned and an own ban_expires": {
+   "read": "id:NullType banned:NullType ban_expires:NullType",
+   "ids": "id:UUID",
+   "log": [
+    "table user is missing better-auth columns this store reads: name, email, emailVerified, image, createdAt, updatedAt; the fields they feed will be absent from every record"
+   ]
+  },
+  "user, the other table's names": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime expires_at:NullType expiresAt:DateTime user_id:NullType",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user, additional fields": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime role:Text banned:NullType banReason:Text banExpires:DateTime phoneNumber:NullType two_factor_enabled:NullType",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user, no id": {
+   "refused": "is missing"
+  },
+  "session_columns=[]": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType createdAt:DateTime updatedAt:DateTime ipAddress:Text userAgent:Text",
+   "ids": "id:UUID userId:UUID impersonatedBy:TEXT",
+   "log": []
+  },
+  "session_columns=['impersonated_by']": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType createdAt:DateTime updatedAt:DateTime ipAddress:Text userAgent:Text impersonated_by:NullType",
+   "ids": "id:UUID userId:UUID impersonatedBy:TEXT",
+   "log": []
+  },
+  "session_columns=['impersonatedBy']": {
+   "refused": "has no column"
+  },
+  "session_columns=['created_at', 'tenant_id']": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType createdAt:DateTime updatedAt:DateTime ipAddress:Text userAgent:Text tenant_id:NullType created_at:NullType",
+   "ids": "id:UUID userId:UUID impersonatedBy:TEXT",
+   "log": []
+  },
+  "session_columns=['createdAt']": {
+   "read": "id:NullType token:Text expiresAt:DateTime userId:NullType createdAt:DateTime updatedAt:DateTime ipAddress:Text userAgent:Text",
+   "ids": "id:UUID userId:UUID impersonatedBy:TEXT",
+   "log": []
+  },
+  "session_columns=['updated_at']": {
+   "refused": "has no column"
+  },
+  "session_columns=['expires_at']": {
+   "refused": "has no column"
+  },
+  "session_columns=['tenantId']": {
+   "refused": "has no column"
+  },
+  "user_columns=[]": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user_columns=['ban_expires']": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime ban_expires:NullType",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user_columns=['banExpires']": {
+   "refused": "has no column"
+  },
+  "user_columns=['created_at', 'tenant_id']": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime tenant_id:NullType created_at:NullType",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user_columns=['emailVerified']": {
+   "read": "id:NullType name:Text email:Text emailVerified:Boolean image:Text createdAt:DateTime updatedAt:DateTime",
+   "ids": "id:UUID",
+   "log": []
+  },
+  "user_columns=['email_verified']": {
+   "refused": "has no column"
+  },
+  "user_columns=['ban_reason']": {
+   "refused": "has no column"
+  }
+ },
+ "answers": {
+  "as migrated": {
+   "live": {
+    "status": 200,
+    "impersonated by": null,
+    "banned": [
+     false,
+     null
+    ],
+    "session": {
+     "id": "s-live",
+     "token": "tok-live",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-live",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe",
+     "impersonatedBy": null
+    },
+    "user": {
+     "id": "u-live",
+     "name": "live",
+     "email": "u-live@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "role": "user",
+     "banned": false,
+     "banReason": null,
+     "banExpires": null,
+     "phoneNumber": "+100"
+    }
+   },
+   "banned": {
+    "status": 401,
+    "impersonated by": null,
+    "banned": [
+     true,
+     "2999-01-03T00:00:00.000Z"
+    ],
+    "session": {
+     "id": "s-banned",
+     "token": "tok-banned",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-banned",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe",
+     "impersonatedBy": null
+    },
+    "user": {
+     "id": "u-banned",
+     "name": "banned",
+     "email": "u-banned@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "role": "user",
+     "banned": true,
+     "banReason": "a reason",
+     "banExpires": "2999-01-03T00:00:00.000Z",
+     "phoneNumber": "+100"
+    }
+   },
+   "ban over": {
+    "status": 200,
+    "impersonated by": null,
+    "banned": [
+     true,
+     "2020-01-01T00:00:00.000Z"
+    ],
+    "session": {
+     "id": "s-ban-over",
+     "token": "tok-ban-over",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-ban-over",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe",
+     "impersonatedBy": null
+    },
+    "user": {
+     "id": "u-ban-over",
+     "name": "ban over",
+     "email": "u-ban-over@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "role": "user",
+     "banned": true,
+     "banReason": "a reason",
+     "banExpires": "2020-01-01T00:00:00.000Z",
+     "phoneNumber": "+100"
+    }
+   }
+  },
+  "no admin plugin": {
+   "live": {
+    "status": 200,
+    "impersonated by": null,
+    "banned": [
+     null,
+     null
+    ],
+    "session": {
+     "id": "s-live",
+     "token": "tok-live",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-live",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe"
+    },
+    "user": {
+     "id": "u-live",
+     "name": "live",
+     "email": "u-live@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "phoneNumber": "+100"
+    }
+   },
+   "expired": {
+    "status": 401,
+    "impersonated by": null,
+    "banned": [
+     null,
+     null
+    ],
+    "session": {
+     "id": "s-expired",
+     "token": "tok-expired",
+     "expiresAt": "2020-01-01T00:00:00.000Z",
+     "userId": "u-expired",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe"
+    },
+    "user": {
+     "id": "u-expired",
+     "name": "expired",
+     "email": "u-expired@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "phoneNumber": "+100"
+    }
+   }
+  },
+  "no admin plugin, own ban_expires = 0": {
+   "live": {
+    "status": 200,
+    "impersonated by": null,
+    "banned": [
+     null,
+     null
+    ],
+    "session": {
+     "id": "s-live",
+     "token": "tok-live",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-live",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe"
+    },
+    "user": {
+     "id": "u-live",
+     "name": "live",
+     "email": "u-live@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "phoneNumber": "+100",
+     "ban_expires": 0
+    }
+   },
+   "expired": {
+    "status": 401,
+    "impersonated by": null,
+    "banned": [
+     null,
+     null
+    ],
+    "session": {
+     "id": "s-expired",
+     "token": "tok-expired",
+     "expiresAt": "2020-01-01T00:00:00.000Z",
+     "userId": "u-expired",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe"
+    },
+    "user": {
+     "id": "u-expired",
+     "name": "expired",
+     "email": "u-expired@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "phoneNumber": "+100",
+     "ban_expires": 0
+    }
+   }
+  },
+  "no admin plugin, own ban_expires = 1798688450": {
+   "live": {
+    "status": 200,
+    "impersonated by": null,
+    "banned": [
+     null,
+     null
+    ],
+    "session": {
+     "id": "s-live",
+     "token": "tok-live",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-live",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe"
+    },
+    "user": {
+     "id": "u-live",
+     "name": "live",
+     "email": "u-live@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "phoneNumber": "+100",
+     "ban_expires": 1798688450
+    }
+   },
+   "expired": {
+    "status": 401,
+    "impersonated by": null,
+    "banned": [
+     null,
+     null
+    ],
+    "session": {
+     "id": "s-expired",
+     "token": "tok-expired",
+     "expiresAt": "2020-01-01T00:00:00.000Z",
+     "userId": "u-expired",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe"
+    },
+    "user": {
+     "id": "u-expired",
+     "name": "expired",
+     "email": "u-expired@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "phoneNumber": "+100",
+     "ban_expires": 1798688450
+    }
+   }
+  },
+  "no admin plugin, own ban_expires = ''": {
+   "live": {
+    "status": 200,
+    "impersonated by": null,
+    "banned": [
+     null,
+     null
+    ],
+    "session": {
+     "id": "s-live",
+     "token": "tok-live",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-live",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe"
+    },
+    "user": {
+     "id": "u-live",
+     "name": "live",
+     "email": "u-live@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "phoneNumber": "+100",
+     "ban_expires": ""
+    }
+   },
+   "expired": {
+    "status": 401,
+    "impersonated by": null,
+    "banned": [
+     null,
+     null
+    ],
+    "session": {
+     "id": "s-expired",
+     "token": "tok-expired",
+     "expiresAt": "2020-01-01T00:00:00.000Z",
+     "userId": "u-expired",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe"
+    },
+    "user": {
+     "id": "u-expired",
+     "name": "expired",
+     "email": "u-expired@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "phoneNumber": "+100",
+     "ban_expires": ""
+    }
+   }
+  },
+  "no admin plugin, own ban_expires = '2020-01-01T00:00:00.000Z'": {
+   "live": {
+    "status": 200,
+    "impersonated by": null,
+    "banned": [
+     null,
+     null
+    ],
+    "session": {
+     "id": "s-live",
+     "token": "tok-live",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-live",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe"
+    },
+    "user": {
+     "id": "u-live",
+     "name": "live",
+     "email": "u-live@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "phoneNumber": "+100",
+     "ban_expires": "2020-01-01T00:00:00.000Z"
+    }
+   },
+   "expired": {
+    "status": 401,
+    "impersonated by": null,
+    "banned": [
+     null,
+     null
+    ],
+    "session": {
+     "id": "s-expired",
+     "token": "tok-expired",
+     "expiresAt": "2020-01-01T00:00:00.000Z",
+     "userId": "u-expired",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe"
+    },
+    "user": {
+     "id": "u-expired",
+     "name": "expired",
+     "email": "u-expired@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "phoneNumber": "+100",
+     "ban_expires": "2020-01-01T00:00:00.000Z"
+    }
+   }
+  },
+  "no admin plugin, own ban_reason, an allow-list without it": {
+   "live": {
+    "status": 200,
+    "impersonated by": null,
+    "banned": [
+     null,
+     null
+    ],
+    "session": {
+     "id": "s-live",
+     "token": "tok-live",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-live",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe"
+    },
+    "user": {
+     "id": "u-live",
+     "name": "live",
+     "email": "u-live@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "phoneNumber": "+100"
+    }
+   },
+   "expired": {
+    "status": 401,
+    "impersonated by": null,
+    "banned": [
+     null,
+     null
+    ],
+    "session": {
+     "id": "s-expired",
+     "token": "tok-expired",
+     "expiresAt": "2020-01-01T00:00:00.000Z",
+     "userId": "u-expired",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe"
+    },
+    "user": {
+     "id": "u-expired",
+     "name": "expired",
+     "email": "u-expired@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "phoneNumber": "+100"
+    }
+   }
+  },
+  "no admin plugin, own banned and a past ban_expires": {
+   "live": {
+    "status": 401,
+    "impersonated by": null,
+    "banned": [
+     true,
+     null
+    ],
+    "session": {
+     "id": "s-live",
+     "token": "tok-live",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-live",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe"
+    },
+    "user": {
+     "id": "u-live",
+     "name": "live",
+     "email": "u-live@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "banned": true,
+     "phoneNumber": "+100",
+     "ban_expires": "2020-01-01T00:00:00.000Z"
+    }
+   },
+   "expired": {
+    "status": 401,
+    "impersonated by": null,
+    "banned": [
+     true,
+     null
+    ],
+    "session": {
+     "id": "s-expired",
+     "token": "tok-expired",
+     "expiresAt": "2020-01-01T00:00:00.000Z",
+     "userId": "u-expired",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe"
+    },
+    "user": {
+     "id": "u-expired",
+     "name": "expired",
+     "email": "u-expired@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "banned": true,
+     "phoneNumber": "+100",
+     "ban_expires": "2020-01-01T00:00:00.000Z"
+    }
+   }
+  },
+  "own impersonated_by": {
+   "live": {
+    "status": 200,
+    "impersonated by": null,
+    "banned": [
+     null,
+     null
+    ],
+    "session": {
+     "id": "s-live",
+     "token": "tok-live",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-live",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe",
+     "impersonated_by": "u-boss"
+    },
+    "user": {
+     "id": "u-live",
+     "name": "live",
+     "email": "u-live@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "phoneNumber": "+100"
+    }
+   },
+   "expired": {
+    "status": 401,
+    "impersonated by": null,
+    "banned": [
+     null,
+     null
+    ],
+    "session": {
+     "id": "s-expired",
+     "token": "tok-expired",
+     "expiresAt": "2020-01-01T00:00:00.000Z",
+     "userId": "u-expired",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe",
+     "impersonated_by": "u-boss"
+    },
+    "user": {
+     "id": "u-expired",
+     "name": "expired",
+     "email": "u-expired@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "phoneNumber": "+100"
+    }
+   }
+  },
+  "own impersonated_by, session_columns=[]": {
+   "live": {
+    "status": 200,
+    "impersonated by": null,
+    "banned": [
+     null,
+     null
+    ],
+    "session": {
+     "id": "s-live",
+     "token": "tok-live",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-live",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe"
+    },
+    "user": {
+     "id": "u-live",
+     "name": "live",
+     "email": "u-live@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "phoneNumber": "+100"
+    }
+   },
+   "expired": {
+    "status": 401,
+    "impersonated by": null,
+    "banned": [
+     null,
+     null
+    ],
+    "session": {
+     "id": "s-expired",
+     "token": "tok-expired",
+     "expiresAt": "2020-01-01T00:00:00.000Z",
+     "userId": "u-expired",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe"
+    },
+    "user": {
+     "id": "u-expired",
+     "name": "expired",
+     "email": "u-expired@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "phoneNumber": "+100"
+    }
+   }
+  },
+  "BanExpires, own ban_expires that is over": {
+   "live": {
+    "status": 200,
+    "impersonated by": null,
+    "banned": [
+     false,
+     null
+    ],
+    "session": {
+     "id": "s-live",
+     "token": "tok-live",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-live",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe",
+     "impersonatedBy": null
+    },
+    "user": {
+     "id": "u-live",
+     "name": "live",
+     "email": "u-live@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "role": "user",
+     "banned": false,
+     "banReason": null,
+     "BanExpires": null,
+     "phoneNumber": "+100",
+     "ban_expires": "2020-01-01T00:00:00.000Z"
+    }
+   },
+   "banned": {
+    "status": 401,
+    "impersonated by": null,
+    "banned": [
+     true,
+     null
+    ],
+    "session": {
+     "id": "s-banned",
+     "token": "tok-banned",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-banned",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe",
+     "impersonatedBy": null
+    },
+    "user": {
+     "id": "u-banned",
+     "name": "banned",
+     "email": "u-banned@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "role": "user",
+     "banned": true,
+     "banReason": "a reason",
+     "BanExpires": "2999-01-03T00:00:00.000Z",
+     "phoneNumber": "+100",
+     "ban_expires": "2020-01-01T00:00:00.000Z"
+    }
+   },
+   "ban over": {
+    "status": 401,
+    "impersonated by": null,
+    "banned": [
+     true,
+     null
+    ],
+    "session": {
+     "id": "s-ban-over",
+     "token": "tok-ban-over",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-ban-over",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe",
+     "impersonatedBy": null
+    },
+    "user": {
+     "id": "u-ban-over",
+     "name": "ban over",
+     "email": "u-ban-over@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "role": "user",
+     "banned": true,
+     "banReason": "a reason",
+     "BanExpires": "2020-01-01T00:00:00.000Z",
+     "phoneNumber": "+100",
+     "ban_expires": "2020-01-01T00:00:00.000Z"
+    }
+   }
+  },
+  "ban_until, own ban_expires that is over": {
+   "live": {
+    "status": 200,
+    "impersonated by": null,
+    "banned": [
+     false,
+     null
+    ],
+    "session": {
+     "id": "s-live",
+     "token": "tok-live",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-live",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe",
+     "impersonatedBy": null
+    },
+    "user": {
+     "id": "u-live",
+     "name": "live",
+     "email": "u-live@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "role": "user",
+     "banned": false,
+     "banReason": null,
+     "ban_until": null,
+     "phoneNumber": "+100",
+     "ban_expires": "2020-01-01T00:00:00.000Z"
+    }
+   },
+   "banned": {
+    "status": 401,
+    "impersonated by": null,
+    "banned": [
+     true,
+     null
+    ],
+    "session": {
+     "id": "s-banned",
+     "token": "tok-banned",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-banned",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe",
+     "impersonatedBy": null
+    },
+    "user": {
+     "id": "u-banned",
+     "name": "banned",
+     "email": "u-banned@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "role": "user",
+     "banned": true,
+     "banReason": "a reason",
+     "ban_until": "2999-01-03T00:00:00.000Z",
+     "phoneNumber": "+100",
+     "ban_expires": "2020-01-01T00:00:00.000Z"
+    }
+   },
+   "ban over": {
+    "status": 401,
+    "impersonated by": null,
+    "banned": [
+     true,
+     null
+    ],
+    "session": {
+     "id": "s-ban-over",
+     "token": "tok-ban-over",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-ban-over",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe",
+     "impersonatedBy": null
+    },
+    "user": {
+     "id": "u-ban-over",
+     "name": "ban over",
+     "email": "u-ban-over@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "role": "user",
+     "banned": true,
+     "banReason": "a reason",
+     "ban_until": "2020-01-01T00:00:00.000Z",
+     "phoneNumber": "+100",
+     "ban_expires": "2020-01-01T00:00:00.000Z"
+    }
+   }
+  },
+  "expiresat, own expires_at far ahead": {
+   "live": {
+    "refused": "ConfigurationError"
+   },
+   "banned": {
+    "refused": "ConfigurationError"
+   },
+   "ban over": {
+    "refused": "ConfigurationError"
+   }
+  },
+  "expires_on, own expires_at far ahead": {
+   "live": {
+    "refused": "ConfigurationError"
+   },
+   "banned": {
+    "refused": "ConfigurationError"
+   },
+   "ban over": {
+    "refused": "ConfigurationError"
+   }
+  },
+  "own snake-case dates that are none": {
+   "live": {
+    "status": 200,
+    "impersonated by": null,
+    "banned": [
+     false,
+     null
+    ],
+    "session": {
+     "id": "s-live",
+     "token": "tok-live",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-live",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe",
+     "impersonatedBy": null,
+     "created_at": "soon"
+    },
+    "user": {
+     "id": "u-live",
+     "name": "live",
+     "email": "u-live@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "role": "user",
+     "banned": false,
+     "banReason": null,
+     "banExpires": null,
+     "phoneNumber": "+100",
+     "updated_at": 7
+    }
+   },
+   "banned": {
+    "status": 401,
+    "impersonated by": null,
+    "banned": [
+     true,
+     "2999-01-03T00:00:00.000Z"
+    ],
+    "session": {
+     "id": "s-banned",
+     "token": "tok-banned",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-banned",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe",
+     "impersonatedBy": null,
+     "created_at": "soon"
+    },
+    "user": {
+     "id": "u-banned",
+     "name": "banned",
+     "email": "u-banned@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "role": "user",
+     "banned": true,
+     "banReason": "a reason",
+     "banExpires": "2999-01-03T00:00:00.000Z",
+     "phoneNumber": "+100",
+     "updated_at": 7
+    }
+   },
+   "ban over": {
+    "status": 200,
+    "impersonated by": null,
+    "banned": [
+     true,
+     "2020-01-01T00:00:00.000Z"
+    ],
+    "session": {
+     "id": "s-ban-over",
+     "token": "tok-ban-over",
+     "expiresAt": "2999-01-07T00:00:00.000Z",
+     "userId": "u-ban-over",
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "ipAddress": "203.0.113.7",
+     "userAgent": "probe",
+     "impersonatedBy": null,
+     "created_at": "soon"
+    },
+    "user": {
+     "id": "u-ban-over",
+     "name": "ban over",
+     "email": "u-ban-over@example.com",
+     "emailVerified": true,
+     "image": null,
+     "createdAt": "2026-06-01T12:00:00.007Z",
+     "updatedAt": "2026-06-02T23:59:59.999Z",
+     "role": "user",
+     "banned": true,
+     "banReason": "a reason",
+     "banExpires": "2020-01-01T00:00:00.000Z",
+     "phoneNumber": "+100",
+     "updated_at": 7
+    }
+   }
+  }
+ }
+}

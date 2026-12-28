@@ -64,6 +64,7 @@ auth = BetterAuth(
             secret=SharedSecret("replace-this-with-your-own-32-plus-character-secret"),
             store=store,
             csrf=OriginCheck(allowed_origins=["https://app.example.com"]),
+            # For local development over http:// only: secure_cookies=False. Never in production.
         )
     ]
 )
@@ -177,7 +178,8 @@ gates declared as `Depends(...)` defaults and endpoints handed to `add_api_route
 
 The lifespan closes the pool the factory opened, and is where `await store.connect()` goes before
 the `yield` so a database whose schema cannot answer a lookup stops the application from starting;
-it is left out here only because this page runs without a database. A test builds its own
+it is left out here only because this page runs without a database
+([Session stores](stores.md#the-shipped-stores) shows it). A test builds its own
 application with `create_app(test_settings)` and takes its override key off `app.state.auth` — see
 [Testing](testing.md).
 

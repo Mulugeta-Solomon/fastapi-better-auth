@@ -30,8 +30,10 @@ this one unless its scope allows it, and two hosts under a platform domain such 
 
 The CSRF policy refused it. Its `Origin` is not in `allowed_origins`, or the browser marked it
 `Sec-Fetch-Site: cross-site`. Add every front end's origin, and this API's own origin if its pages
-post back to it. See [CSRF](csrf.md). A front end on another site cannot write through a cookie
-mode at all, whatever is in `allowed_origins`; see
+post back to it. A request with no `Origin` is refused too, unless it is a plain `GET`, `HEAD` or
+`OPTIONS` (a WebSocket handshake is checked too): with `curl`, send one of your allowed origins,
+as in `-H 'Origin: https://app.example.com'`. See [CSRF](csrf.md). A front end on another site
+cannot write through a cookie mode at all, whatever is in `allowed_origins`; see
 [Deploying across two origins](cross-origin.md).
 
 ## A request is `400` with `{"detail": "Ambiguous request"}`
@@ -49,7 +51,7 @@ loopback `base_url` directly, so there a proxy can answer only through a client 
 `refuse_unsigned_bearer=True`, the server's `bearer` plugin is at
 `requireSignature: false`. An unreachable server, or a `408`, `425`, `429` or `5xx` answer, also
 stops startup but is not remembered: start again once the server answers. See
-[Mode C](mode-c-remote.md#quickstart).
+[Mode C](mode-c-remote.md#startup-probe).
 
 ## Mode C: every request is `401` for a while
 
@@ -96,6 +98,13 @@ met this were refused. The line names the cause:
 The line is not repeated for each request, so do not count lines to measure an outage; ask
 `auth.outages()`, see [Outages](outages.md). More on the line itself:
 [Mode C](mode-c-remote.md#when-the-auth-server-cannot-be-used).
+
+## Mode B: every token is `401` and nothing is logged
+
+A refused token is not logged; [log `exc.reason`](errors.md#why-the-401s-are-identical). Three
+causes: `base_url` is not Better Auth's `baseURL` (`localhost` is not `127.0.0.1`); the token lives
+longer than [`max_token_lifetime`](mode-b-jwt.md#configuration), 900 seconds by default; or the
+client sends the session token, not the JWT from `/api/auth/token`.
 
 ## Mode B: every token is `401`, with a `WARNING` that no usable key set is on hand
 
@@ -145,6 +154,11 @@ about the first field it could not read and stops, so the line names that field:
 unreadable too, it names `banned`. A time with no time zone at all is read as UTC and is not the
 cause. Check the row, the column's type and the driver's time-zone settings. See
 [Stored times](stores.md#stored-times).
+
+On SQLite the same line also names `createdAt` or `updatedAt`, and says what the column holds: a
+value that "is not a date", or one that "is a number, but not whole milliseconds since 1970". Dates
+in seconds are the usual cause of the second. See
+[Which schemas the SQL stores read](stores.md#which-schemas-the-sql-stores-read).
 
 ## Mode A: requests are `401` while the store is slow
 

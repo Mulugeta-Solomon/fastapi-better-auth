@@ -48,26 +48,24 @@ that are yours to scrub.
 rather than executed on this page:
 
 ```text
+import contextlib
 import os
+from collections.abc import AsyncGenerator
+from typing import Annotated
 
+from fastapi import Depends, FastAPI
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from fastapi_better_auth import (
-    BetterAuth, CookieVerifier, OriginCheck, SharedSecret, SqlAlchemySessionStore,
+    BetterAuth, CookieVerifier, OriginCheck, Session, SharedSecret, SqlAlchemySessionStore, User,
 )
 
-engine = create_async_engine(os.environ["DATABASE_URL"])   # the database Better Auth writes sessions to
+# The database Better Auth writes sessions to. The URL names an async driver, which you install:
+#   postgresql+asyncpg://user:password@host/dbname      pip install asyncpg
+#   sqlite+aiosqlite:////absolute/path/to/database.db   pip install aiosqlite
+#   (on Windows: sqlite+aiosqlite:///C:/path/to/database.db)
+engine = create_async_engine(os.environ["DATABASE_URL"])
 store = SqlAlchemySessionStore(engine=engine)
-
-auth = BetterAuth(
-    verifiers=[
-        CookieVerifier(
-            secret=SharedSecret(os.environ["BETTER_AUTH_SECRET"]),
-            store=store,
-            csrf=OriginCheck(allowed_origins=["https://app.example.com"]),
-        )
-    ]
-)
 
 # Where other services also own the `user` table, name the extra columns that may travel:
 #   store = SqlAlchemySessionStore(engine=engine, user_columns=["tenantId"])
@@ -75,9 +73,39 @@ auth = BetterAuth(
 # On Postgres, let the server end any statement of the store that runs past 3 seconds:
 #   store = SqlAlchemySessionStore(engine=engine, statement_timeout=3)
 
-# Redis secondary-storage instead of SQL:
+# Redis secondary-storage instead of SQL. Leave out the engine, and in the lifespan call
+# `await store.aclose()` after the yield, in place of connect() and dispose():
 #   from fastapi_better_auth import RedisSessionStore
 #   store = RedisSessionStore(url=os.environ["REDIS_URL"])   # a miss is a 401, never a DB fall-back
+
+auth = BetterAuth(
+    verifiers=[
+        CookieVerifier(
+            secret=SharedSecret(os.environ["BETTER_AUTH_SECRET"]),
+            store=store,
+            csrf=OriginCheck(allowed_origins=["https://app.example.com"]),
+            # For local development over http:// only: secure_cookies=False. Never in production.
+        )
+    ]
+)
+CurrentSession = Annotated[Session[User], Depends(auth.current_session())]
+
+
+@contextlib.asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    try:
+        await store.connect()  # a schema the store cannot read stops the start-up
+        yield
+    finally:
+        await engine.dispose()
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.get("/me")
+async def me(session: CurrentSession) -> dict[str, str]:
+    return {"id": session.user.id}
 ```
 
 `SqlAlchemySessionStore` reads the `session` and `user` tables directly; `RedisSessionStore` reads
@@ -128,6 +156,96 @@ found at all, and `banned` / `banExpires` / `impersonatedBy` stay selected whate
 because a ban is this library's business to enforce. A name the live table does not have is a
 `ConfigurationError` at `connect()`, beside the missing-column one. `RedisSessionStore` has no
 equivalent — it reads one stored JSON document, and a document has no SELECT to narrow.
+
+### Which schemas the SQL stores read
+
+Both SQL stores read the tables these make, and need no setting to tell them apart:
+
+| Made by | A column's name | Dates on SQLite |
+|---|---|---|
+| Better Auth's own migration | `expiresAt` | text |
+| Better Auth's `generate` for Drizzle | `expires_at`, or `expiresAt` with `camelCase: true` | whole milliseconds since 1970 |
+| Better Auth's `generate` for Prisma | `expiresAt` | whole milliseconds or text, or both in one column |
+
+With `usePlural`, pass `session_table="sessions"` and `user_table="users"`.
+
+**One table has one way of naming.** Most of Better Auth's columns are named in one of two ways, and
+the store decides once for each table:
+
+- **Better Auth's own names**, when the `session` table has one of `expiresAt`, `userId`,
+  `createdAt`, `updatedAt`, `ipAddress` and `userAgent` without its snake-case form beside it, or has
+  none of the six in snake case. For the `user` table the three `emailVerified`, `createdAt` and
+  `updatedAt` decide in the same way. A snake-case column in such a table is yours: it keeps its name
+  and its value, and the store gives it no meaning, also when it is called `ban_expires`.
+- **Snake-case names**, otherwise.
+
+`session.raw` and your user model get Better Auth's own names either way, such as `expiresAt`. That
+holds for its core fields and the admin plugin's. Your own columns, and those of another plugin, keep
+the name they have in the table: Drizzle's `two_factor_enabled` arrives as `two_factor_enabled`.
+`session_columns=` and `user_columns=` take the names in the table, or Better Auth's own name for a
+column that the store reads in snake case.
+
+**A table with two columns for `expiresAt`, `userId` or `banExpires` stops the store**, for example
+one with both `banExpires` and `ban_expires`. The second may be left over, a copy, or your own, and
+the store cannot tell which one Better Auth writes: read from the wrong one, a running ban could look
+like one that is over. `connect()` raises a `ConfigurationError` that names both. Remove the one that
+Better Auth does not write, or give it another name. A generated `"expiresAt"` column that only
+copies `expires_at` for this library is not needed: remove it.
+
+Two columns for `impersonatedBy` or `emailVerified` are one `WARNING`, and the one with Better Auth's
+own name is read. Beside any other Better Auth column, the snake-case one is taken for your own and
+passed on.
+
+**A `user` table with `banExpires` and no `banned` stops the store**, and so does one with snake-case
+names that has `ban_expires` and no `banned`. Better Auth's admin plugin declares the two together,
+so `banned` may have another name there, and the store would not see a ban. Give the store a view
+that names it `banned`, as below. If Better Auth does not use the admin plugin, remove the column, or
+give the store a view without it.
+
+**The SQL stores do not read these two:**
+
+- **A column renamed with Better Auth's `fields` option.** The store looks for no other names than
+  those above, and in a table with Better Auth's own names a snake-case one is such another name. A
+  renamed `expiresAt` or `userId` stops the store, unless the table has a column of your own under
+  one of the two names: the store then reads yours. A renamed `banned` beside `banExpires` stops it
+  as well. **If `banned` and `banExpires` are both renamed, the store takes the table for one
+  without the admin plugin: it sees no ban, refuses nobody for one, and logs nothing.** If only
+  `banExpires` is renamed, a ban that has ended is still refused.
+- **SQLite dates in seconds.** Better Auth's Drizzle generator declared dates
+  `{ mode: "timestamp" }`, which is seconds, before 1.3.24. Such a session is a miss (a `401`), and
+  a `WARNING` on every lookup names the column and says that it "is a number, but not whole
+  milliseconds since 1970". The store never guesses the unit: where the schema now says
+  milliseconds, Better Auth reads an old row as January 1970, so its session has expired.
+
+For both, give the store a SQL view that has the names and the dates it expects, and leave the
+tables as they are. The one below is for SQLite dates in seconds. Use it only while Better Auth's own
+schema says seconds: where that already says milliseconds, the view would bring back old sessions
+that Better Auth takes for expired.
+
+```text
+CREATE VIEW auth_session AS
+SELECT id, token, user_id, ip_address, user_agent, impersonated_by,
+       expires_at * 1000 AS expires_at,
+       created_at * 1000 AS created_at,
+       updated_at * 1000 AS updated_at
+FROM session;
+
+CREATE VIEW auth_user AS
+SELECT id, name, email, email_verified, image, role, banned, ban_reason,
+       ban_expires * 1000 AS ban_expires,
+       created_at * 1000 AS created_at,
+       updated_at * 1000 AS updated_at
+FROM "user";
+```
+
+Pass `session_table="auth_session"` and `user_table="auth_user"`. For a renamed column, write
+`is_banned AS banned` in the same place. Without the admin plugin, leave its columns out:
+`impersonated_by`, `role`, `banned`, `ban_reason` and `ban_expires`. A view has one way of naming
+too, so name all of its columns the same way, and leave out no other column above: they tell the
+store which way it is.
+
+**Add your own columns to the view,** and those of other plugins. A column the view leaves out does
+not reach `session.raw` or your user model.
 
 ### Stored times
 
@@ -254,6 +372,10 @@ What happens to the call that was running depends on the store:
   own deadline. If the server has stopped answering altogether, the store stops waiting for it
   after 5 seconds and frees the connection's place in the pool. When the server answers again, it
   holds no connection of the store beyond the pool's.
+
+  On MySQL, the async drivers `asyncmy` and `aiomysql` only close the connection. The server may run
+  the statement on, so more statements can wait there than the pool has connections. Set MySQL's
+  `max_execution_time` for this application's connections.
 - **`SyncStoreAdapter`** cannot interrupt a worker thread. The statement runs on, and its thread and
   its connection stay taken until the database answers, the driver gives up, or the server ends
   the statement. The adapter never runs more threads than `max_concurrency`. Further lookups wait
