@@ -203,10 +203,10 @@ class Session(BaseModel, Generic[UserT]):
         impersonated_by: The admin's user id when Better Auth's `admin()` plugin created this
             session through its impersonation endpoint. It is **provenance, not permission**:
             it says an administrator is acting as `user`, never that the request may do
-            anything more. `None` covers three different situations that are not worth
-            distinguishing on this field - nobody is impersonating, the plugin is not mounted,
-            and Mode B, where a JWT carries the user object alone and no session column can
-            reach it. It stays readable on `raw` as `impersonatedBy` too.
+            anything more. `None` covers four different situations - nobody is impersonating,
+            the plugin is not mounted, the stored value cannot be read (a store logs one
+            `WARNING` for that), and Mode B, where a JWT carries the user object alone and no
+            session column can reach it. It stays readable on `raw` as `impersonatedBy` too.
         id: The session's own id - Better Auth's `session.id`, the row key - which is not a
             credential. Mode A reads it from the store: the SQL store requires it (a row without
             one is refused), the Redis store takes it when the stored document carries one, and

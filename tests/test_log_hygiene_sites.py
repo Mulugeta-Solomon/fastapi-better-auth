@@ -1,7 +1,7 @@
 """Every log line this library emits, driven, and the record it produced read for a credential.
 
 One scenario per `COVERED_BY` entry: the contained-verifier traceback, the three JWKS warnings, the
-five store-side lines, the cookie verifier's session-data and statement-bound warnings, the 429
+store-side lines, the cookie verifier's session-data and statement-bound warnings, the 429
 latch, the advisory bearer probe, the probe's transient-status line and the two lines about a
 get-session that cannot be used. Each asserts that its own template fired - so the manifest is a record of what ran,
 not a declaration - and then that nothing a client chose, and no credential, reached the line.
@@ -78,6 +78,7 @@ from tests.log_hygiene import (
     rendered,
 )
 from tests.stores import (
+    ADMIN_ID,
     SESSION_ID,
     SESSION_ROW,
     TOKEN,
@@ -505,6 +506,28 @@ async def test_a_stored_time_warning_carries_nothing_from_the_row(
     (line,) = [record for record in records if record.msg == site.template]
     assert line.args == (30,)
     assert_no_leak([line], TOKEN, SESSION_ID, USER_ID, created.date().isoformat())
+
+
+@pytest.mark.anyio
+async def test_an_unread_impersonator_warning_carries_only_a_type(
+    records: list[logging.LogRecord], tmp_path: pathlib.Path
+) -> None:
+    """A SQL store's line about an `impersonatedBy` it cannot read: the type of the value, and
+    neither the value nor whose session it is."""
+    path = tmp_path / "unread.sqlite"
+    build_schema(path, sessions=({**SESSION_ROW, "impersonatedBy": ADMIN_ID.encode()},))
+    engine = sync_engine(path)
+    try:
+        found = await SyncStoreAdapter(engine=engine).fetch_session_by_token(TOKEN)
+    finally:
+        engine.dispose()
+
+    assert found is not None
+    site = manifest_site("a stored session has an impersonatedBy")
+    assert_template_fired(records, site)
+    (line,) = [record for record in records if record.msg == site.template]
+    assert line.args == ("bytes",)
+    assert_no_leak([line], TOKEN, SESSION_ID, USER_ID, ADMIN_ID)
 
 
 @pytest.mark.anyio

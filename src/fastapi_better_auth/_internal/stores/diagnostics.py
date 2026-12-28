@@ -1,11 +1,12 @@
-"""The seven things an operator is told about a store, none of them carrying a credential."""
+"""What an operator is told about a store, no line of it carrying a credential."""
 
 from __future__ import annotations
 
 import logging
 
 from ..best_effort import best_effort
-from ..reasons import fingerprint, safe_label
+from ..once import Once
+from ..reasons import class_name, fingerprint, safe_label
 
 logger = logging.getLogger("fastapi_better_auth")
 
@@ -99,6 +100,30 @@ def created_ahead(minutes: int) -> None:
             ' "Stored times" in docs/stores.md.',
             minutes,
         )
+
+
+def unread_impersonator(once: Once, stored: object, read: str | None) -> None:
+    """Say once for each store that an `impersonatedBy` is there and no id was read from it.
+
+    Nobody is refused for it: the field is provenance and no permission. But `None` also says that
+    nobody is impersonating, and here somebody may be. Blank text names nobody, so it is silent like
+    a NULL. `stored` is the value as the database or the document has it, and only its type is said.
+    """
+    try:
+        if read is not None or stored is None or (isinstance(stored, str) and not stored.strip()):
+            return
+        kind = class_name(type(stored))
+        if once.fire():
+            with best_effort:
+                logger.warning(
+                    "a stored session has an impersonatedBy that this store cannot read as a user"
+                    " id: a value of the type %s. No session is refused for it, and its"
+                    " impersonated_by is None, as if nobody were impersonating. This line is"
+                    " written once for each store.",
+                    safe_label(kind),
+                )
+    finally:
+        stored = read = None  # as `unusable`
 
 
 def bound_not_below_deadline(bound: float, lookup_timeout: float) -> None:

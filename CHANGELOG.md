@@ -11,7 +11,40 @@ each version are on the
 
 ## [Unreleased]
 
-Nothing yet.
+### Upgrade notes
+
+- **A session store of your own has to answer a session with that session's user.** `CookieVerifier`
+  now compares `StoredSession.user_id` with `StoredUser.id` and with the `id` in its `payload`, as
+  text, and refuses the request as signed out, with a `WARNING`, when either differs. Check what your
+  store puts there: one user's id in two of your tables, or one uuid in two spellings, was accepted
+  and is refused now. A number and its digits are the same id, and so are bytes and the text they
+  hold, and a `uuid.UUID` and its lower-case text with hyphens. `None` is nobody's id.
+  `SqlAlchemySessionStore`, `SyncStoreAdapter` and `RedisSessionStore` always answer one id.
+
+### Security
+
+- **`CookieVerifier` did not check that the user it got from a store is the session's.** With a session
+  store of your own that answers a session with another user, the request was signed in as that user.
+  You are affected only with a store of your own that can do that. The verifier now compares the ids
+  for every store; see the upgrade note above.
+
+### Added
+
+- **A store logs a `WARNING` for an `impersonatedBy` that it cannot read,** such as bytes, a fraction or
+  a list. `Session.impersonated_by` is `None` then, which also means that nobody is impersonating.
+  The session is not refused for it, as before. The line comes once per store object and names the
+  type of the value, not the value. `RemoteVerifier` writes no such line.
+
+### Fixed
+
+- **A token or a user id with a NUL character is a miss on PostgreSQL,** and nothing is sent.
+  PostgreSQL's text cannot hold one, so its driver or the server raised an error, and the request was
+  refused as `AuthServiceUnavailable`, with the `WARNING` of an outage. A database whose text can hold
+  one, such as SQLite or MySQL, is asked as before.
+- **`RedisSessionStore(key_prefix=...)` accepted a prefix that UTF-8 cannot write.** With redis-py's
+  defaults, no session could be found then. It is now a `ConfigurationError` when the store is built.
+- **A session store of your own may leave the user out and give `StoredSession.user_id` as a number or
+  a `uuid.UUID`.** Every such request was a `401`, with the error logged at `ERROR`.
 
 ## [0.11.0] - 2026-12-28
 

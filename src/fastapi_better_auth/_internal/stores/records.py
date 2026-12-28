@@ -89,7 +89,8 @@ class StoredUser:
 
     Attributes:
         id: The user id, as a string. Never empty: a store that read a blank one answers a miss
-            instead of a record.
+            instead of a record. It is the `user_id` of the session it is answered for, and so is
+            the `id` in `payload`: `CookieVerifier` refuses the request when either differs as text.
         payload: The row or JSON object as it arrived - camelCase keys, upstream's spelling,
             including every field this library does not know about. Read-only and copied one
             level deep. Kept out of `repr()`, because a record reaches tracebacks and error
@@ -152,7 +153,8 @@ class StoredSession:
             can, because it joins. `None` means "ask `fetch_user_by_id`", not "no user".
         impersonated_by: The admin's user id when this session was created by the admin
             plugin's impersonation endpoint, and `None` both when the column does not exist and
-            when nobody is impersonating. Treat it as *provenance*, not permission.
+            when nobody is impersonating. The shipped stores also give `None` for a value they
+            cannot read, and log one `WARNING` for it. Treat it as *provenance*, not permission.
         id: The session's own id - better-auth's `session.id` - which a verifier hands on as
             `Session.id`. Not a credential, so it renders in `repr()`. The SQL store always sets
             it (a row without a usable one is a miss); the Redis store sets it when the stored

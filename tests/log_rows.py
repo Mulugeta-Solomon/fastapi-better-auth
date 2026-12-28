@@ -212,6 +212,15 @@ async def cookie_wanting() -> Outcome:
     return Outcome((await ask(required(cookie_verifier(store), wanting()), COOKIE),))
 
 
+async def another_user(**user_fields: Any) -> Outcome:
+    """A store of the application's own that answers a session with somebody else."""
+    user = cookies.stored_user(**user_fields)
+    store = cookies.FakeStore(sessions={TOKEN: cookies.stored_session(TOKEN, user=user)})
+    current = required(cookie_verifier(store))
+    answers = (await ask(current, COOKIE), await ask(current, COOKIE))
+    return Outcome(answers, (len(store.session_calls),))
+
+
 async def bearer_wanting() -> Outcome:
     verifier = JwtVerifier(
         base_url=ORIGIN,
@@ -303,6 +312,7 @@ RULE_STARVED = manifest_site("the %s raised", level="error")
 DISOBEYED = manifest_site("the %s refused with")
 DRIFTED = manifest_site("table %s is missing")
 TWICE = manifest_site("two columns of table %s may hold the same thing")
+UNREAD = manifest_site("a stored session has an impersonatedBy")
 
 ROWS: dict[str, Row] = {
     "a key that will not load": Row(
@@ -355,12 +365,23 @@ ROWS: dict[str, Row] = {
     "a Redis user that cannot be read": Row(
         UNUSABLE, lambda: redis_answering({TOKEN: stored(user=wire_user(banned="yes"))}), (401, 401)
     ),
+    "a Redis session's impersonatedBy that cannot be read": Row(
+        UNREAD,
+        lambda: redis_answering({TOKEN: stored(session=wire_session(impersonatedBy=[7]))}),
+        (200, 200),
+    ),
     "a revocation watermark that cannot be read": Row(
         UNUSABLE,
         lambda: redis_answering(
             {TOKEN: stored(), f"revoked-sessions-before-{USER_ROW['id']}": json.dumps("soon")}
         ),
         (401, 401),
+    ),
+    "a user that is not the session's, from a store of the application's": Row(
+        UNUSABLE, lambda: another_user(id="another-user"), (401, 401)
+    ),
+    "a payload that is not the session's user's, from a store of the application's": Row(
+        UNUSABLE, lambda: another_user(payload={"id": "another-user"}), (401, 401)
     ),
     "a model wanting a field, from a cookie": Row(WANTED, cookie_wanting, (401,)),
     "a model wanting a field, from a bearer token": Row(WANTED, bearer_wanting, (401,)),
@@ -451,6 +472,9 @@ SQL_ROWS: dict[str, SqlRow] = {
         UNUSABLE,
         (401, 401),
         _seeded(({**SESSION_ROW, "expiresAt": None},), relax_session_columns=("expiresAt",)),
+    ),
+    "an impersonatedBy that cannot be read": SqlRow(
+        UNREAD, (200, 200), _seeded(({**SESSION_ROW, "impersonatedBy": b"admin"},))
     ),
     "a user that cannot be read": SqlRow(
         UNUSABLE, (401, 401), _seeded(users=({**USER_ROW, "banned": 7},))

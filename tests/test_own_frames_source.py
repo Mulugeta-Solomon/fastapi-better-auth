@@ -90,7 +90,6 @@ UNCOVERED_CALLS: dict[Named, Exempt] = {
         11,
         "the verified session, and what the application's lookup answered",
     ),
-    ("cookie_verifier.py", "CookieVerifier._looked_up_user"): (1, "a user id, not a credential"),
     ("core.py", "BetterAuth._require.<locals>.require"): (
         1,
         "calls only when the session is `None`",
