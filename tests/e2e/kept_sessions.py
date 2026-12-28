@@ -184,12 +184,18 @@ def _revoke_sessions(base: str, session: Session) -> None:
     _post(base, "revoke-sessions", {}, session.cookie)
 
 
+def _revoke_sessions_by_a_sibling(base: str, session: Session) -> None:
+    """Sent from a second session of the same user, so that the one looked at is among the others."""
+    _post(base, "revoke-sessions", {}, sign_in(base, session.email, PASSWORD))
+
+
 End = Callable[[str, Session], None]
 ENDS: Final = MappingProxyType[str, End](
     {
         "sign-out": _sign_out,
         "revoke-session": _revoke_session,
         "revoke-sessions": _revoke_sessions,
+        "revoke-sessions, by a sibling": _revoke_sessions_by_a_sibling,
     }
 )
 """Each way the live cases end a session."""

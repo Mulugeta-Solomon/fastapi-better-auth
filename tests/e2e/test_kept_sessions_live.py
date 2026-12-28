@@ -6,9 +6,9 @@ signs a fresh user in, ends the session and then holds one sentence of the page 
 server left behind. Unlike the Redis differentials, these name versions: the page does, and a
 server that changes what it does with a kept row has to turn a case red.
 
-Three ends are driven: `sign-out` and `revoke-session`, which end one session, and
-`revoke-sessions`, which ends every session of a user. A case whose row is gone fails: it would
-prove nothing about a kept one.
+Four ends are driven: `sign-out` and `revoke-session`, which end one session, and
+`revoke-sessions`, which ends every session of a user, sent once by the session looked at and once
+by another one of its user. A case whose row is gone fails: it would prove nothing about a kept one.
 
 Every verdict is bound to a bare name before it is asserted, and no message carries a cookie, a
 token or a document (`redis_sessions.py` says why). Asyncio only: asyncpg and redis-py drive the

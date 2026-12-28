@@ -368,12 +368,26 @@ def test_revoke_sessions_is_sent_from_the_session_itself(monkeypatch: pytest.Mon
     assert posts.sent == [("revoke-sessions", {}, session_cookie("mine"))]
 
 
+def test_a_sibling_ends_the_session_with_all_the_user_s_others(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The request carries the second session only, so a server that ended nothing but its caller
+    leaves the session under test alive, and the live case fails."""
+    posts = Posts(monkeypatch)
+
+    kept_sessions.ENDS["revoke-sessions, by a sibling"](BASE, ENDED_SESSION)
+
+    assert [path for path, _, _ in posts.sent] == ["sign-in/email", "revoke-sessions"]
+    assert posts.sent[1] == ("revoke-sessions", {}, session_cookie("keeper"))
+
+
 @pytest.mark.parametrize(
     ("end", "path"),
     [
         ("sign-out", "sign_out"),
         ("revoke-session", "revoke_session"),
         ("revoke-sessions", "revoke_sessions"),
+        ("revoke-sessions, by a sibling", "revoke_sessions"),
     ],
 )
 def test_a_refused_end_fails_the_case(monkeypatch: pytest.MonkeyPatch, end: str, path: str) -> None:
