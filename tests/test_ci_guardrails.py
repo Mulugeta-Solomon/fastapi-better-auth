@@ -68,6 +68,10 @@ auth-preserve."""
 JOB_TIMEOUT = re.compile(r"^    timeout-minutes: (?P<minutes>\d+)\s*$", re.MULTILINE)
 """A job-level bound: four spaces deep, beside `runs-on:`, not a step's own six-space one."""
 MAX_JOB_MINUTES = 60
+WHOLE_SUITE_MINUTES = 25
+"""The whole unit suite has needed over 14 minutes on a slow Windows runner."""
+WHOLE_SUITE = re.compile(r"^        run: uv run (?:--frozen )?pytest (?!.*-m )", re.MULTILINE)
+"""A step that runs pytest with no `-m`: the whole unit suite."""
 RUNS_ON = re.compile(r"^    runs-on:", re.MULTILINE)
 MIN_RUNNER_JOBS = 17
 """test.yml's eight, release.yml's three and canary.yml's six: a locator that found fewer is broken."""
@@ -276,6 +280,18 @@ def test_every_job_that_takes_a_runner_is_bounded_in_time() -> None:
             assert bound is not None, f"{path.name} job {name!r} has no job-level timeout-minutes"
             assert 0 < int(bound.group("minutes")) <= MAX_JOB_MINUTES, (path.name, name)
     assert checked >= MIN_RUNNER_JOBS, f"only {checked} jobs with runs-on were found"
+
+
+def test_a_job_that_runs_the_whole_unit_suite_has_time_to_finish_it() -> None:
+    """The bound is for a hang. One a slow machine can reach cuts off a run in which nothing
+    failed, and a release waits for these jobs too."""
+    lanes = {name: job for name, job in jobs(TEST).items() if WHOLE_SUITE.search(job)}
+    assert set(lanes) == {"unit", "os", "floors", "prerelease", "e2e"}
+
+    for name, job in lanes.items():
+        bound = JOB_TIMEOUT.search(job)
+        assert bound is not None, name
+        assert int(bound.group("minutes")) >= WHOLE_SUITE_MINUTES, name
 
 
 def test_publish_waits_for_main_ancestry_and_the_full_test_workflow() -> None:
