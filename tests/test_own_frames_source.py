@@ -112,6 +112,7 @@ UNCOVERED_CALLS: dict[Named, Exempt] = {
     ("jwks.py", "JwksClient._refresh"): (2, "published keys"),
     ("jwks.py", "JwksClient._stale_hit"): (2, "a key id and published keys"),
     ("jwks.py", "JwksClient.key_for"): (13, "a key id and published keys"),
+    ("jwks.py", "JwksClient.prove"): (15, "what the auth server's answer lacks; no key id"),
     ("jwt_verifier.py", "JwtVerifier._key_for"): (7, "a key id and a fingerprint"),
     ("newest_first.py", "NewestFirstLock.__aenter__"): (2, QUEUE),
     ("newest_first.py", "NewestFirstLock.__aexit__"): (1, RELEASES),

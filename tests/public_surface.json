@@ -1023,6 +1023,12 @@
      "kind": "property",
      "returns": "str"
     },
+    "prepare": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [],
+     "returns": "None"
+    },
     "transport": {
      "kind": "property",
      "returns": "Transport"

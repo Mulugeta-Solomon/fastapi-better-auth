@@ -1,4 +1,4 @@
-"""The shipped verifiers: a `MemoryError` that leaves `extract` or `verify` has nothing beneath
+"""The shipped verifiers: a `MemoryError` that leaves `extract`, `verify` or `prepare` has nothing beneath
 the method, and the method's own frame holds no credential, claim or cookie.
 
 Driven as a custom verifier composing a shipped one calls it, directly. On a request both run
@@ -22,6 +22,7 @@ from fastapi_better_auth import (
     User,
 )
 from fastapi_better_auth._internal import cookie_verifier, jwt_verifier, remote_verifier
+from fastapi_better_auth._internal.jwks import JwksClient
 from tests import refusal_frames, remote_fixtures
 from tests.cookies import APP, CSRF_SECRET
 from tests.memory_sites import (
@@ -252,6 +253,26 @@ async def test_jwt_verify(kind: str, beneath: str, monkeypatch: pytest.MonkeyPat
     else:
         ignored: list[Any] = [verifier, transport]
         assert frameless_from(left, plant, site, [token, EMAIL], ignore=ignored) == []
+
+
+# ---------------------------------------------------------------- prepare
+
+
+@covers(("jwt_verifier.py", "JwtVerifier.prepare"))
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", list(ERRORS))
+async def test_jwt_prepare(kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    plant = Plant(kind)
+    verifier = refusal_frames.jwt_verifier(json_reply(refusal_frames.KEY_SET))
+    monkeypatch.setattr(JwksClient, "prove", plant.coroutine_function())
+
+    left = await left_by(verifier.prepare)
+
+    site = "jwt_verifier.py:prepare"
+    if kind in OTHER_ERRORS:
+        assert stack_kept(plant, site) == []
+    else:
+        assert frameless_from(left, plant, site, ignore=[verifier, verifier.transport]) == []
 
 
 @pytest.mark.anyio
