@@ -72,7 +72,8 @@ CurrentSession = Annotated[Session[User], Depends(auth.current_session())]
 MaybeSession = Annotated[Session[User] | None, Depends(auth.optional_session())]
 
 # withCredentials lets the /docs "Try it out" button send the browser's own cookie to a same-site API.
-app = FastAPI(swagger_ui_parameters={"withCredentials": True})
+# The lifespan asks the store one question before the first request; see "Start-up" below.
+app = FastAPI(lifespan=auth.lifespan, swagger_ui_parameters={"withCredentials": True})
 
 
 @app.post("/posts")
@@ -176,12 +177,37 @@ alias is no longer a type expression pyright accepts (`reportInvalidTypeForm`), 
 function that is only decorated is reported unused under `strict` (`reportUnusedFunction`) — hence
 gates declared as `Depends(...)` defaults and endpoints handed to `add_api_route` by name.
 
-The lifespan closes the pool the factory opened, and is where `await store.connect()` goes before
-the `yield` so a database whose schema cannot answer a lookup stops the application from starting;
-it is left out here only because this page runs without a database
+The lifespan closes the pool the factory opened, and is where `await auth.startup()` goes before
+the `yield`, so that a store that cannot answer stops the application from starting; it is left out
+here only because this page runs without a database
 ([Session stores](stores.md#the-shipped-stores) shows it). A test builds its own
 application with `create_app(test_settings)` and takes its override key off `app.state.auth` — see
 [Testing](testing.md).
+
+## Start-up
+
+**Pass `lifespan=auth.lifespan`,** or call `await auth.startup()` in a lifespan of your own, on the
+event loop that serves the requests. The verifier then looks one session up in its store before the
+first request, with a token it makes up:
+
+- **A SQL store** reads its schema and runs the statement every request runs. That proves the two
+  tables and their columns, the role's `SELECT` on both, and that the database can join them.
+- **`RedisSessionStore`** asks for a session, and then for the revocation time of a user it makes up.
+  A Redis user who may not read one of the two keys is found out here.
+- **A store of your own** gets one `fetch_session_by_token()`. Whatever it answers is fine: a record,
+  `None`, or a `SessionError` for a token it does not know. An `AuthServiceUnavailable`, or an error
+  of any other class, is not.
+
+A store that cannot answer stops the application with a `ConfigurationError`, and so does one that
+cannot be reached: without its store this mode serves nobody. The message names the store's class,
+the driver's error class and its SQLSTATE, and nothing of the driver's text. A store that does not
+answer at all stops it after 30 seconds, or after `lookup_timeout` where that is longer;
+`lookup_timeout=None` does not lift this limit. What that means for a synchronous driver is in
+[Session stores](stores.md#reading-the-schema-at-startup).
+
+The lookup is no user's: it counts in no [`auth.outages()`](outages.md) and writes no line about an
+outage. It does not prove the shared secret, the cookie's name, or that the store is the one Better
+Auth writes to. For the secret, compare [the fingerprint](shared-secret.md).
 
 ## What Mode A refuses, and when
 

@@ -13,6 +13,30 @@ each version are on the
 
 ### Upgrade notes
 
+- **`auth.lifespan` and `auth.startup()` now ask the session store and the key set, and stop an
+  application that would serve nobody.** They did nothing in Mode A and Mode B. If you use one of
+  them there, an application that starts today does not start any more when:
+  - the session store cannot be reached, refuses the login, or does not answer within 30 seconds, or
+    within a longer `lookup_timeout`;
+  - a SQL store cannot read its tables: a table or a required column is missing, the role lacks
+    `SELECT` on one of the two, or the database cannot join them;
+  - the Redis user may not read a session's key or `revoked-sessions-before-<userId>`;
+  - a store of your own raises for a token it does not know. `None` and a `SessionError` are answers,
+    but not an `AuthServiceUnavailable`;
+  - the key-set address answers with anything but a key set, such as a `404` or a redirect, or with
+    keys and none for `algorithms=`.
+
+  An auth server that is down does not stop Mode B, and Mode C is as before. To leave a fault to the
+  first request, as it was, do not pass `auth.lifespan` and do not call `auth.startup()`.
+- **A test that runs `auth.lifespan` now reaches the store and the key set.** A stub store gets one
+  `fetch_session_by_token()` with a token it was never given, and a stub `Transport` gets one `get()`
+  that a test may not have counted. A stub that raises there stops the application, and so does one
+  that answers the key set with something else. `app.dependency_overrides` does not change that: it
+  replaces what a route asks, not what the lifespan runs. Without a stub, the test asks your real
+  database and auth server.
+- **`CookieVerifier` and `JwtVerifier` have a `prepare()`,** so `isinstance(verifier,
+  PreparedVerifier)` is true for them, and for a subclass of yours, which then takes part in the
+  start.
 - **Do not use a SQL store while Better Auth's `preserveSessionInDatabase` is on.** Together with
   `secondaryStorage` and `storeSessionInDatabase`, that option keeps the database row of a session
   that was signed out or revoked. Before Better Auth 1.7.0, `SqlAlchemySessionStore` and
@@ -34,8 +58,8 @@ each version are on the
   `banExpires`,** such as `expiresAt` beside `expires_at`: it cannot tell which one Better Auth
   writes. Remove the one that Better Auth does not write, or give it another name. That includes a
   generated `"expiresAt"` column that only copies `expires_at` for this library: the store reads
-  `expires_at` itself. This refusal, and the one in the next note, comes at `await store.connect()`.
-  Without that call the application starts, and every request that needs the store is a `500`.
+  `expires_at` itself. This refusal, and the one in the next note, comes with `auth.lifespan`, or at
+  `await store.connect()`. Without either the application starts, and every request that needs the store is a `500`.
 - **A SQL store does not start on a `user` table with `banExpires` or `banReason` and no `banned`,** nor
   on one with `ban_expires` or `ban_reason` and no `banned`, unless `emailVerified`, `createdAt` or
   `updatedAt` shows that the table has Better Auth's own names: a snake-case column is yours there.
@@ -89,6 +113,11 @@ each version are on the
 
 ### Added
 
+- **`auth.lifespan` finds a session store that cannot answer, and an address without a key set, before
+  the first user does.** `CookieVerifier.prepare()` looks a made-up session up in its store, and
+  `JwtVerifier.prepare()` fetches the key set, which the first token then finds. The error names the
+  store's class with the driver's error class and SQLSTATE, or the key set's address and what was
+  wrong there. See [Mode A](docs/mode-a-cookie.md#start-up) and [Mode B](docs/mode-b-jwt.md#start-up).
 - **The SQL stores read the tables that Better Auth generates for Drizzle and Prisma,** without a
   setting: snake-case column names, and on SQLite dates in whole milliseconds. Two columns for
   `impersonatedBy` or `emailVerified` in one table are a `WARNING`. See
