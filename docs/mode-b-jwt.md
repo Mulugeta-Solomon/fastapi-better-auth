@@ -48,6 +48,38 @@ auth = BetterAuth.from_env()
 
 `from_env()` builds Mode B only. Every other setting stays a constructor argument.
 
+## Start-up
+
+**Pass `lifespan=auth.lifespan`,** or call `await auth.startup()` in a lifespan of your own, on the
+event loop that serves the requests. The verifier then fetches the key set before the first token
+needs it. The quickstart leaves it out only so that this page runs without an auth server:
+
+```text
+app = FastAPI(lifespan=auth.lifespan)
+```
+
+- **A wrong answer stops the application** with a `ConfigurationError` that names the address and what
+  was wrong: any status but `200` and those below, a redirect, an answer that is not JSON or no key
+  set, or a set that holds keys and none this verifier can use. The last one is what you get when
+  the server signs with another algorithm than `algorithms=` accepts, and the message names both.
+- **An auth server that cannot answer now does not stop it:** no connection, a timeout, a `408`, `425`,
+  `429` or any `5xx`, or an answer that is over the size cap or content-encoded, whose status is not
+  known. This mode outlives the auth server. The application starts, one `WARNING` names the cause,
+  and tokens are refused until a fetch succeeds. A proxy that answers a `404` or a page of its own
+  while the server is down is a wrong answer, and does stop it.
+- **A key set with no keys in it does not stop it either,** and is the same `WARNING`. Better Auth
+  answers one when `rotationInterval` is set and every key is past its grace period; it makes the
+  next key with the next token it signs.
+
+It is one fetch, with the transport's own timeout, and it is cancelled after 30 seconds; a `Transport`
+of your own that cannot be cancelled holds the start for longer. The next fetch starts no sooner than
+ten seconds after the start of this one, also when this one succeeded. So a token signed with a key
+that was made after it can be refused for up to ten seconds.
+
+A wrong answer stops the whole application, also while another verifier of the same `BetterAuth` could
+serve. A start that succeeds does not prove that a token will verify: `base_url` can be a server's
+right address and still not its `baseURL`.
+
 ## Call the factory
 
 **Call the factory** — `Depends(auth.current_session())`, with the parentheses. Passed bare it would
@@ -80,8 +112,8 @@ construction fails, because the default `max_stale` would be below `cache_ttl`.
 
 ## When the key set cannot be fetched
 
-The key set is fetched on the first token and kept for `cache_ttl` seconds. These rules decide
-what happens after that. All ages are measured on the monotonic clock.
+The key set is fetched [at start-up](#start-up), or on the first token without that, and kept for
+`cache_ttl` seconds. These rules decide what happens after that. All ages are measured on the monotonic clock.
 
 - **Fresh key set.** A token whose `kid` is in the set is verified with no fetch.
 - **Older than `cache_ttl`, and the set holds the token's `kid`.** One request refreshes the set.

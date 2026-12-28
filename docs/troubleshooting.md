@@ -41,6 +41,46 @@ cannot write through a cookie mode at all, whatever is in `allowed_origins`; see
 It carried two credentials, for example the session cookie and an `Authorization: Bearer` header,
 and two configured verifiers each found theirs. Send one credential per request.
 
+## Mode A: the application does not start
+
+`auth.lifespan`, or `auth.startup()`, made one lookup with a made-up token, and the store could not
+answer it. The `ConfigurationError` names the store's class and the driver's error:
+
+- `SQLSTATE 42501`: the PostgreSQL role lacks `SELECT` on `session` or `user`. See
+  [Session stores](stores.md#the-shipped-stores).
+- `SQLSTATE HY000` on MySQL: the statement itself was refused. Two tables whose id columns have
+  different collations are one cause; run a lookup's join by hand to see the server's own text.
+- `NoPermissionError`: the Redis user may not read the key the message speaks of, a session's or
+  `revoked-sessions-before-<userId>`.
+- `LookupDeadlineExceeded`: the store did not answer within 30 seconds, or within a longer
+  `lookup_timeout`. If the process then does not exit, a synchronous driver is still
+  waiting: set its `connect_timeout`.
+- Another class, such as `ConnectionRefusedError` or `OperationalError`: the store could not be
+  reached, or refused the login.
+- A class of your own: a store you wrote raised it. For a token it does not know, a store answers
+  `None`; it is asked for one here, also in a test that runs the lifespan.
+- `RuntimeError`, `AttributeError` or `InterfaceError`: the store's connections belong to another
+  event loop. A test suite started the application a second time, see
+  [Testing](testing.md#when-the-application-has-a-lifespan); or a script ran
+  `asyncio.run(auth.startup())` before the server, see
+  [Session stores](stores.md#reading-the-schema-at-startup). Or the pool is not open yet: your
+  lifespan opens it after `auth.startup()`.
+
+A message about a missing table or column comes from the store itself. See
+[Mode A](mode-a-cookie.md#start-up).
+
+## Mode B: the application does not start
+
+`auth.lifespan`, or `auth.startup()`, fetched the key set, and the answer was none this service can
+use. The `ConfigurationError` names the address. "answered 404": the
+[JWT plugin](mode-b-jwt.md#quickstart) is not mounted there, or `base_url` names another server. A
+redirect or a page that is not JSON: something else answers at that address. "holds no key this
+verifier can use": the server signs with another algorithm than `algorithms=` accepts. Name the
+server's in `algorithms=`, or change the server's `jwks.keyPairConfig`. A server that has just been
+switched may publish the new key only with the next token it signs. An auth server that gives no
+answer, or a `5xx`, does not stop the start; a proxy that answers a `404` or a page of its own in its
+place does. See [Mode B](mode-b-jwt.md#start-up).
+
 ## Mode C: the application does not start
 
 `prepare()` raised `ConfigurationError`, which names the URL it tried. A `404` or `405` usually
@@ -103,10 +143,12 @@ The line is not repeated for each request, so do not count lines to measure an o
 
 ## Mode B: every token is `401` and nothing is logged
 
-A refused token is not logged; [log `exc.reason`](errors.md#why-the-401s-are-identical). Three
+A refused token is not logged; [log `exc.reason`](errors.md#why-the-401s-are-identical). Four
 causes: `base_url` is not Better Auth's `baseURL` (`localhost` is not `127.0.0.1`); the token lives
-longer than [`max_token_lifetime`](mode-b-jwt.md#configuration), 900 seconds by default; or the
-client sends the session token, not the JWT from `/api/auth/token`.
+longer than [`max_token_lifetime`](mode-b-jwt.md#configuration), 900 seconds by default; the
+client sends the session token, not the JWT from `/api/auth/token`; or the server signs with an
+algorithm that is not in `algorithms=`, which [the start-up](mode-b-jwt.md#start-up) finds before the
+first token.
 
 ## Mode B: every token is `401`, with a `WARNING` that no usable key set is on hand
 
@@ -145,7 +187,8 @@ pass a longer `max_stale`. See
 ## SQL store: every lookup fails with a `WARNING`
 
 The `WARNING` names the driver error class and its SQLSTATE. `42501` means the database role lacks
-`SELECT` on `session` or `user`. See [Session stores](stores.md#the-shipped-stores).
+`SELECT` on `session` or `user`. With `auth.lifespan` such an application does not start. See
+[Session stores](stores.md#the-shipped-stores).
 
 ## SQL store: a `WARNING` that a stored session or user is unusable, naming `expiresAt` or `banExpires`
 
@@ -168,9 +211,10 @@ One `WARNING` says the session store lookup could not complete and names
 `LookupDeadlineExceeded`. A request's store lookups took longer than `lookup_timeout`, 5 seconds by
 default. Requests are answered again as soon as the store answers in time. If opening a new
 database connection alone takes longer than `lookup_timeout`, no lookup can complete: raise
-`lookup_timeout` or shorten the connection time. A SQL store that was not connected at startup
-also reads the schema inside a request, under the same limit: call `await store.connect()` in
-your lifespan. See [When the database does not answer](stores.md#when-the-database-does-not-answer).
+`lookup_timeout` or shorten the connection time. In an application that starts without
+`auth.lifespan`, a SQL store also reads the schema inside a request, under the same limit: pass
+`lifespan=auth.lifespan`, or call `await auth.startup()` in your lifespan. See
+[When the database does not answer](stores.md#when-the-database-does-not-answer).
 
 After a server has stopped answering altogether, the database driver may log a line of its own
 about the connection that was closed under it. With `asyncpg`, the `asyncio` logger may show

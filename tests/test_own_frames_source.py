@@ -110,6 +110,7 @@ UNCOVERED_CALLS: dict[Named, Exempt] = {
     ("jwks.py", "JwksClient._refresh"): (2, "published keys"),
     ("jwks.py", "JwksClient._stale_hit"): (2, "a key id and published keys"),
     ("jwks.py", "JwksClient.key_for"): (13, "a key id and published keys"),
+    ("jwks.py", "JwksClient.prove"): (16, "what the answer lacks, or an error's class; no key id"),
     ("jwt_verifier.py", "JwtVerifier._key_for"): (7, "a key id and a fingerprint"),
     ("newest_first.py", "NewestFirstLock.__aenter__"): (2, QUEUE),
     ("newest_first.py", "NewestFirstLock.__aexit__"): (1, RELEASES),
@@ -118,6 +119,7 @@ UNCOVERED_CALLS: dict[Named, Exempt] = {
         7,
         "its place in the queue, and its task's id",
     ),
+    ("redis_store.py", "read_a_watermark"): (6, "a made-up user id"),
     ("redis_store.py", "RedisSessionStore.__aexit__"): (2, LEAVES),
     ("redis_store.py", "RedisSessionStore.aclose"): (2, CLIENT),
     ("remote_probe.py", "_advise"): (10, "a made-up token"),
@@ -137,6 +139,7 @@ UNCOVERED_CALLS: dict[Named, Exempt] = {
     ("sqlalchemy_store.py", "SqlAlchemySessionStore._inspected"): (2, SCHEMA),
     ("sqlalchemy_store.py", "_closed_again"): (2, CONNECTION),
     ("sqlalchemy_store.py", "_returned"): (4, CONNECTION),
+    ("store_proof.py", "prove"): (7, "a made-up token"),
     ("sync_store.py", "SyncStoreAdapter._columns"): (3, SCHEMA),
     ("task_handoff.py", "TaskHandoff.settled"): (3, "tasks, none of which it reads"),
 }

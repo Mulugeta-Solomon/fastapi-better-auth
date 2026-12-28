@@ -444,6 +444,12 @@
      "kind": "property",
      "returns": "float | None"
     },
+    "prepare": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [],
+     "returns": "None"
+    },
     "secure_cookies": {
      "kind": "property",
      "returns": "bool"
@@ -1022,6 +1028,12 @@
     "origin": {
      "kind": "property",
      "returns": "str"
+    },
+    "prepare": {
+     "form": "async def",
+     "kind": "method",
+     "parameters": [],
+     "returns": "None"
     },
     "transport": {
      "kind": "property",

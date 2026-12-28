@@ -111,6 +111,7 @@ FORGED_COOKIES = ("not-a-signed-cookie", "forged.short", "forged." + "A" * 43 + 
 signature of the wrong length, and a well-formed envelope whose HMAC does not verify."""
 
 BASE_URL = "https://auth.example.com"
+KEY_SET_ADDRESS = f"{BASE_URL}/api/auth/jwks"
 BROKEN_SNIPPET = "```python\nfrom fastapi_better_auth import BetterAuht\n```\n"
 
 TESTING_HEADING = Heading(DOCS / "testing.md", "## Override the session dependency")
@@ -552,7 +553,9 @@ def test_the_applications_the_snippets_build_enforce_and_document_themselves(
     once at the end, because a cookie mode that had to *ask upstream* to reject a forgery would
     still answer 401 — the refusal would be right and the documented behaviour ("refused locally,
     before any upstream call") would be false. `refuse_database` is the same instrument for a
-    documented engine: a factory fence owns a real one, and a forgery must never check it out.
+    documented engine: a factory fence owns a real one, and a forgery must never check it out. What
+    a documented lifespan asks before the first request is not a request's, and is held apart: a
+    fence with a bearer verifier asks for its key set there, and starts although nobody answers.
 
     A snippet that registers a handler over the refusal family owns the body and is held to the
     property the default body carries for free instead: anonymous and forged answered
@@ -563,11 +566,15 @@ def test_the_applications_the_snippets_build_enforce_and_document_themselves(
     anonymous: list[int] = []
     refused_posts: list[str] = []
     enveloped: list[str] = []
+    starting: dict[str, list[str]] = {}
 
     for snippet in ALL_SNIPPETS:
         for app in apps_in(run(snippet)):
             rewritten = rewrites_refusals(app)
             with TestClient(app) as client:
+                if refuse_network:
+                    starting[snippet.document] = refuse_network.copy()
+                    refuse_network.clear()
                 document: dict[str, Any] = client.get("/openapi.json").json()
                 schemes: Mapping[str, Any] = document.get("components", {}).get(
                     "securitySchemes", {}
@@ -610,6 +617,7 @@ def test_the_applications_the_snippets_build_enforce_and_document_themselves(
                         assert refuse_network == [], where
                         assert refuse_database == [], where
                     refused_posts.append(where)
+                assert refuse_network == [], f"{snippet.id}: a request asked the network"
 
     assert published, "no snippet builds an application that documents the bearer scheme"
     assert refused_posts, "no documented POST route was proven to refuse a forged cookie"
@@ -621,6 +629,7 @@ def test_the_applications_the_snippets_build_enforce_and_document_themselves(
     )
     assert 401 in anonymous, "no documented route refuses an anonymous request"
     assert set(anonymous) <= {200, 401}
+    assert starting == {"docs/outages.md": [KEY_SET_ADDRESS]}
     assert refuse_network == []
     assert refuse_database == []
 

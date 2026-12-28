@@ -26,9 +26,9 @@ database table it cannot use, a user model that declares a required field the up
 (once per process per model, naming the model and the missing wire keys), a `429` backoff latch
 opening (once per latch, never once per refused request), and the advisory `requireSignature`
 warning (once per process). Also at `WARNING`: a session-store lookup that could not complete — a
-statement the database refused, a database or Redis server that could not be reached (the first
-lookup before any `connect()` included), or a store of your own raising — once per kind of failure
-(the cookie verifier counts its session and user lookups apart), where the kind is the driver
+statement the database refused, a database or Redis server that could not be reached (a first
+lookup that has to read the schema included), or a store of your own raising — once per kind of
+failure (the cookie verifier counts its session and user lookups apart), where the kind is the driver
 error's class and its SQLSTATE when it carries a well-formed one, beside a fingerprint of what was
 looked up and none of the error's text. It is said again only after a lookup completes, and past
 eight distinct kinds one constant notice says further kinds are held back until then. The request
@@ -66,12 +66,18 @@ More lines at `WARNING`, and how often some of the lines named above are logged:
   next fetch starts no sooner than 10 seconds after the start of the one that failed. While the set
   on hand is within `max_stale`, the line says that it is still served. When there is no usable set,
   because the first fetch failed or the set is older than `max_stale`, the line says that every
-  token is refused until a fetch succeeds. A cancelled fetch logs nothing. In Mode B and in Mode C,
-  one of this library's other errors raised by a `Transport` of your own, such as
-  `ConfigurationError`, leaves as it is and gets no such line.
+  token is refused until a fetch succeeds. A cancelled fetch logs nothing. The fetch at start-up is
+  logged the same way, also when its answer stops the application. A key set with no keys in it gets
+  the line there too. One that holds keys, and none this verifier can use, does not: it stops the
+  start, and the error alone says so. In Mode B and in Mode C, one of this library's other errors
+  raised by a `Transport` of your own, such as `ConfigurationError`, leaves as it is and gets no such
+  line.
 - **Mode A store lookups that passed `lookup_timeout`.** The kind is `LookupDeadlineExceeded`, with
   no SQLSTATE. It follows the once-per-kind rule above: one line, then nothing until a lookup
   completes. A lookup cancelled with its request logs nothing.
+- **A Mode A store that cannot answer at start-up** gets no line: `auth.startup()` raises a
+  `ConfigurationError` that names the same driver error and SQLSTATE. If the application serves
+  anyway, the first request that fails writes the line as ever.
 - **A SQL store's `statement_timeout` that is not below `lookup_timeout`.** One line for each
   `CookieVerifier` built that way, as it is built, with both numbers in seconds. See
   [A statement timeout](stores.md#a-statement-timeout).

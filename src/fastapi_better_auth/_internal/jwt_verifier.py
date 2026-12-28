@@ -199,6 +199,51 @@ class JwtVerifier:
         """The HTTP boundary the key set is fetched through."""
         return self._transport
 
+    async def prepare(self) -> None:
+        """Fetch the key set once, at startup, and fail closed on an answer that is no key set.
+
+        Wire it through a lifespan handler - `FastAPI(lifespan=auth.lifespan)`, or
+        `await auth.startup()`. The first token then finds the set this fetched. Idempotent: while
+        the set is fresh a second call fetches nothing.
+
+        A **wrong answer** stops the application from starting: a status other than `200`, a
+        redirect included, an answer that is not JSON or not a key set, or a set that holds keys
+        and none this verifier can use, such as one for another algorithm than `algorithms=`
+        accepts. A server that **cannot answer now** does not, because this mode outlives the auth
+        server: no connection, a timeout, a `408`, `425`, `429` or any `5xx`, and an answer the
+        transport refuses unread. Nor does a set of no keys. The application then starts, with the
+        `WARNING` a failed fetch always writes, and the next fetch is a token's. A wrong answer is
+        no reason to stop either while a key set fetched before is still honoured.
+
+        One call waits for the auth server as long as its transport does, and is cancelled after 30
+        seconds. It spends the window of ten seconds between two fetches, as any fetch does.
+
+        Raises:
+            ConfigurationError: A wrong answer. The message names the address and what was wrong.
+                One that a transport raises itself leaves as it is, and so does a `SessionError`,
+                such as `InvalidCredential`; an `AuthServiceUnavailable` does not, it is the
+                `WARNING` and a start. A second call in the ten seconds after such an error raises
+                this one, with the first one's class.
+        """
+        starved: MemoryError | None = None
+        try:
+            try:
+                fault = await self._keys.prove()
+                if fault is None:
+                    return
+                raise ConfigurationError(
+                    f"JwtVerifier got no key set it can use during startup: {fault}. Every bearer"
+                    " token would be refused. Unless the fault itself says what to change, check"
+                    " base_url=, that Better Auth's jwt plugin is mounted there, and algorithms=;"
+                    " or omit startup()/lifespan to let the first token fetch the key set instead."
+                )
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
+        finally:
+            starved = None
+
     def extract(self, connection: HTTPConnection) -> str | _AmbiguousBearer | None:
         """Return the bearer token on this request, or `None` if there is not one.
 

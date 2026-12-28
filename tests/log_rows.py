@@ -175,6 +175,16 @@ async def skipped_key(*entries: Mapping[str, Any]) -> Outcome:
     return Outcome(answers, (transport.calls,))
 
 
+async def bearer_started(*answers: Reply) -> Outcome:
+    """`startup()`, as an application's lifespan runs it, then a token."""
+    transport = ScriptedTransport(*answers)
+    verifier = JwtVerifier(base_url=ORIGIN, transport=transport, max_token_lifetime=OUTLASTS_A_RUN)
+    auth = BetterAuth(verifiers=[verifier])
+    start = await started(auth.startup)
+    answer = await ask(auth.current_session(), BEARER)
+    return Outcome((answer,), (start, transport.calls))
+
+
 async def remote_twice(upstream: Upstream, **options: Any) -> Outcome:
     current = required(remote(upstream, **options))
     answers = (await ask(current, REMOTE), await ask(current, REMOTE))
@@ -300,6 +310,7 @@ class Row:
 
 
 SKIPPED = manifest_site("jwks key %s is not usable")
+UNFETCHED = manifest_site("jwks fetch failed for %s")
 ADVISED = manifest_site("get-session accepted a manufactured bearer token")
 LATCHED = manifest_site("get-session is rate-limited upstream")
 TRANSIENT = manifest_site("get-session readiness probe answered")
@@ -322,6 +333,22 @@ ROWS: dict[str, Row] = {
         SKIPPED, lambda: skipped_key({**ed25519_signer("bad").jwk, "use": "enc"}), (200, 200)
     ),
     "a key that is too small": Row(SKIPPED, lambda: skipped_key(weak_rsa_signer().jwk), (200, 200)),
+    "a key that will not load, at start-up": Row(
+        SKIPPED,
+        lambda: bearer_started(
+            json_reply({"keys": [{**ed25519_signer("bad").jwk, "x": "!!"}, *KEY_SET["keys"]]})
+        ),
+        (200,),
+    ),
+    "a key set that cannot be fetched now, at start-up": Row(
+        UNFETCHED, lambda: bearer_started(UNAVAILABLE), (401,)
+    ),
+    "a key set that is not there, at start-up": Row(
+        UNFETCHED, lambda: bearer_started(Reply(b"", status=404)), (401,)
+    ),
+    "a key set of no keys, at start-up": Row(
+        UNFETCHED, lambda: bearer_started(json_reply({"keys": []})), (401,)
+    ),
     "the unsigned-bearer advice, at the first request": Row(
         ADVISED, lambda: remote_twice(bearer_answering(PERMISSIVE)), (200, 200)
     ),
@@ -426,17 +453,21 @@ def probed(answer: Reply) -> Upstream:
 
 @dataclass(frozen=True)
 class SqlRow:
-    """The same for a SQL store, over a schema and rows of its own; `connect()` first, or not."""
+    """The same for a SQL store, over a schema and rows of its own; `connect()` or `startup()` first,
+    or neither."""
 
     site: LogSite
     statuses: tuple[int, ...]
     schema: Mapping[str, Any] = field(default_factory=dict[str, Any])
     connecting: bool = False
+    starting: bool = False
 
     async def run(self, build: StoreFixture) -> Outcome:
         store, statements = build(**self.schema)
+        auth = BetterAuth(verifiers=[cookie_verifier(store, lookup_timeout=LONG)])
         start = await started(store.connect) if self.connecting else "not started"
-        current = required(cookie_verifier(store, lookup_timeout=LONG))
+        start = await started(auth.startup) if self.starting else start
+        current = auth.current_session()
         answers = (await ask(current, COOKIE), await ask(current, COOKIE))
         return Outcome(answers, (start, *statements.statements))
 
@@ -453,6 +484,9 @@ SQL_ROWS: dict[str, SqlRow] = {
     ),
     "a column that is missing, at connect()": SqlRow(
         DRIFTED, (200, 200), _seeded(drop_user_columns=("image",)), connecting=True
+    ),
+    "a column that is missing, at start-up": SqlRow(
+        DRIFTED, (200, 200), _seeded(drop_user_columns=("image",)), starting=True
     ),
     "two columns that may be one field, at the first request": SqlRow(
         TWICE, (200, 200), _seeded(extra_session_columns=(("impersonated_by", "TEXT"),))

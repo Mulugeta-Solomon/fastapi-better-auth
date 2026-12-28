@@ -28,8 +28,9 @@ Two more exceptions are not refusals of this kind:
   client. It is raised while the application is built, so a deployment that cannot verify safely
   does not start. Some cases can only be found at request time, for example a bare factory planted
   in `app.dependency_overrides`, a Mode C readiness probe that found a contract failure while
-  running lazily, or a SQL store that reads a broken schema on its first lookup because
-  `connect()` was not called.
+  running lazily, or a SQL store that reads a broken schema on its first lookup because the
+  application started without `auth.lifespan`. That lifespan raises it for a store that cannot
+  answer, a key set that is none, and a Better Auth server that Mode C cannot use.
 
 ## Why the 401s are identical
 

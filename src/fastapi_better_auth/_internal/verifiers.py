@@ -155,13 +155,17 @@ class PreparedVerifier(Protocol):
     before, and `BetterAuth.startup()` simply skips it.
 
     Implement it when a mode has work worth doing at boot rather than on the first request that
-    needs it - reaching a network dependency, discovering a schema. `RemoteVerifier` implements
-    it to run its reachability-and-contract probe once, so a deployment whose Better Auth server
-    cannot honour the get-session contract fails to *start* instead of refusing its first
-    authenticated request.
+    needs it - reaching a network dependency, discovering a schema. The three shipped verifiers
+    implement it, so a deployment in which one of them could verify nobody fails to *start* instead
+    of refusing its first authenticated request: `CookieVerifier` looks a made-up session up in its
+    store, `JwtVerifier` fetches its key set, and `RemoteVerifier` runs its
+    reachability-and-contract probe against the Better Auth server.
 
-        auth = BetterAuth(verifiers=[RemoteVerifier(base_url=..., csrf=...)])
+        auth = BetterAuth(verifiers=[CookieVerifier(secret=..., store=..., csrf=...)])
         app = FastAPI(lifespan=auth.lifespan)
+
+    The check is by name, as any `isinstance` against a protocol: a subclass of a shipped verifier,
+    and a test double that answers for every attribute, has a `prepare()` too.
 
     `prepare()` must be idempotent: `startup()` may be called more than once, and a verifier that
     is also reached lazily runs the same work on first use. It raises `ConfigurationError` for a

@@ -19,7 +19,6 @@ from __future__ import annotations
 import contextlib
 import hmac
 import logging
-import math
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, TypeVar, cast
@@ -54,6 +53,7 @@ from .lookup_deadline import (
     DEFAULT_LOOKUP_TIMEOUT,
     LookupDeadlineExceeded,
     lookup_deadline,
+    past,
     validated_lookup_timeout,
 )
 from .models import Session, User
@@ -63,6 +63,7 @@ from .reasons import fingerprint, safe_label
 from .refusal_clock import RefusalClock, check_ban, check_expiry
 from .shared_secret import SharedSecret
 from .signing import verify_signature
+from .store_proof import prove
 from .stores.diagnostics import bound_not_below_deadline, unusable
 from .stores.outage import OutageLatch, report_once
 from .stores.protocol import SessionStore
@@ -285,6 +286,43 @@ class CookieVerifier:
         """Seconds one request's store lookups may take together, or `None` for no deadline."""
         return self._lookup_timeout
 
+    async def prepare(self) -> None:
+        """Look a made-up session up, at startup, and fail closed if the store cannot answer.
+
+        Wire it through a lifespan handler - `FastAPI(lifespan=auth.lifespan)`, or
+        `await auth.startup()` - so that a missing table, a role without the grant or a store that
+        cannot be reached stops the application from starting, instead of refusing its first
+        signed-in user. The token is 32 random characters. On a SQL store the lookup reads the
+        schema first, as `connect()` does, and proves the grants on both tables; on
+        `RedisSessionStore` a second `GET` proves the key of a user's revocation time. A store of
+        your own gets the one lookup, and whatever it answers is fine: a record, a miss, or a
+        `SessionError` for a token it does not know. The shared secret and the cookie name are not
+        proven, and neither is that a real session is there or that a lookup is faster than
+        `lookup_timeout`. It runs outside any request.
+
+        Every call makes the lookup again; nothing is remembered, a failure included. It counts in
+        no `auth.outages()` and writes no outage line. It is given 30 seconds, or `lookup_timeout`
+        where that is longer: a new connection and a schema read may take more than a lookup.
+        `lookup_timeout=None` does not lift that limit.
+
+        Raises:
+            ConfigurationError: What the store raises itself, such as for a missing table, or that
+                the store could not answer, or not in time, whatever it answers after that. The
+                message names the store's class, the driver's error class and its SQLSTATE, and
+                nothing of the driver's text.
+        """
+        starved: MemoryError | None = None
+        try:
+            try:
+                await prove(self._store, self._lookup_timeout)
+                return
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
+        finally:
+            starved = None
+
     def extract(self, connection: HTTPConnection) -> CookieCredential | None:
         """Return this verifier's cookie material and CSRF snapshot, or `None` if it is absent.
 
@@ -452,18 +490,18 @@ class CookieVerifier:
                 try:
                     found = await self._store.fetch_session_by_token(token)
                 except SessionError:
-                    # A store's typed refusal is its verdict only if it came in time (`_past`).
-                    late = _past(deadline)
+                    # A store's typed refusal is its verdict only if it came in time (`past`).
+                    late = past(deadline)
                     if not late:
                         raise
                 except BetterAuthError:
                     raise
                 except Exception as exc:  # noqa: BLE001 - a raw store failure: the uniform refusal
-                    late = _past(deadline)
+                    late = past(deadline)
                     if not late:
                         failed = exc
                 else:
-                    late = _past(deadline)
+                    late = past(deadline)
                     if not late:
                         self._session_outage.rearm()
                         return found
@@ -494,17 +532,17 @@ class CookieVerifier:
                 try:
                     found = await self._store.fetch_user_by_id(user_id)
                 except SessionError:
-                    late = _past(deadline)
+                    late = past(deadline)
                     if not late:
                         raise
                 except BetterAuthError:
                     raise
                 except Exception as exc:  # noqa: BLE001 - as _looked_up
-                    late = _past(deadline)
+                    late = past(deadline)
                     if not late:
                         failed = exc
                 else:
-                    late = _past(deadline)
+                    late = past(deadline)
                     if not late:
                         self._user_outage.rearm()
                         return found
@@ -612,21 +650,6 @@ def _joined_cookie_header(connection: HTTPConnection) -> str:
 
 def _store_unavailable(marker: str) -> AuthServiceUnavailable:
     return AuthServiceUnavailable(reason=f"session store lookup could not complete [{marker}]")
-
-
-def _past(deadline: float) -> bool:
-    """Whether a store call that has just ended did so after this request's deadline.
-
-    The cancel scope alone cannot say: a store that cannot be interrupted - a worker thread with
-    no `abandon_on_cancel`, a coroutine that swallows the cancellation - ends after the deadline
-    with an answer or an error of its own rather than the cancellation. Whatever it ended with,
-    it overran, and an overrun is never honoured: not as a session, not as a `SessionError` the
-    store raised itself (a late `SessionRevoked` would be a verdict on a credential that may be
-    valid), and not as a store error of some other kind. A deployment fault (`BetterAuthError`)
-    is not an answer and propagates whenever it arrives. With no deadline it never reads the
-    clock.
-    """
-    return deadline != math.inf and anyio.current_time() >= deadline
 
 
 def _store_timed_out(marker: str, lookup_timeout: float | None) -> AuthServiceUnavailable:

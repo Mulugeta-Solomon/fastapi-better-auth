@@ -20,6 +20,49 @@ each version are on the
   and is refused now. A number and its digits are the same id, and so are bytes and the text they
   hold, and a `uuid.UUID` and its lower-case text with hyphens. `None` is nobody's id.
   `SqlAlchemySessionStore`, `SyncStoreAdapter` and `RedisSessionStore` always answer one id.
+- **`auth.lifespan` and `auth.startup()` now ask the session store and the key set, and stop the
+  application if one of them cannot be used.** They did nothing in Mode A and Mode B. One verifier's
+  fault stops the whole application, also while another verifier could serve. If you use one of the two
+  there, an application that starts today does not start any more when:
+  - the session store cannot be reached, refuses the login, or does not answer within 30 seconds, or
+    within a longer `lookup_timeout`;
+  - a SQL store cannot read its tables: a table or a required column is missing, the role lacks
+    `SELECT` on one of the two, or the database cannot join them;
+  - a SQL store has `statement_timeout=` on an engine in `AUTOCOMMIT`. Until now every lookup failed
+    there, and the application started;
+  - the Redis user may not read a session's key or `revoked-sessions-before-<userId>`;
+  - a store of your own raises for a token it does not know. `None` and a `SessionError` are answers,
+    but not an `AuthServiceUnavailable`;
+  - a store of your own needs something that only a request has, such as a database session that your
+    middleware opens;
+  - your lifespan opens a store's connection pool after `auth.startup()`: open it before;
+  - the key-set address answers with anything but a key set, such as a `404` or a redirect, or with
+    keys and none for `algorithms=`. A server that was switched to another algorithm can go on
+    answering the old key alone until it signs its next token.
+
+  Mode B still starts when the auth server gives no answer, or a `408`, `425`, `429` or `5xx`. It does
+  not when a proxy answers a `404` or a page of its own in the server's place. Mode C is as before. To
+  leave a fault to the first request, as it was, do not pass `auth.lifespan` and do not call
+  `auth.startup()`.
+- **With several workers, one that cannot start can make the server stop the others too,** as uvicorn
+  does since 0.50.0; before, it started a new worker again and again. So a worker that is
+  replaced while the database is away can take healthy ones with it. That is already so with
+  `await store.connect()` in a lifespan, and in Mode C.
+- **A test that runs `auth.lifespan` now reaches the store and the key set.** A stub store gets one
+  `fetch_session_by_token()` with a token it was never given, and a stub `Transport` gets one `get()`
+  that a test may not have counted. A stub store that raises there stops the application. So does a
+  stub `Transport` that answers something that is no key set, such as `{}` or a mock's own status;
+  one that raises is a `WARNING`, and the application starts, except for a `ConfigurationError` or an
+  `InvalidCredential` of this library, which stops it. `app.dependency_overrides` does not change
+  that: it replaces what a route asks, not what the lifespan runs. Without a stub, the test asks your
+  real database and auth server. A suite that starts one application more than once can fail at the
+  second start; [Testing](docs/testing.md#when-the-application-has-a-lifespan) says what helps.
+- **`CookieVerifier` and `JwtVerifier` have a `prepare()`,** so `isinstance(verifier,
+  PreparedVerifier)` is true for them, and for a subclass of yours, which then takes part in the
+  start.
+- **The checks of a SQL store's schema now come with `auth.lifespan` too,** those that 0.11.0 brought
+  included. Until now they came only at `await store.connect()`, or with the first request that needed
+  the store.
 
 ### Security
 
@@ -34,6 +77,11 @@ each version are on the
   a list. `Session.impersonated_by` is `None` then, which also means that nobody is impersonating.
   The session is not refused for it, as before. The line comes once per store object and names the
   type of the value, not the value. `RemoteVerifier` writes no such line.
+- **`auth.lifespan` finds a session store that cannot answer, and an address without a key set, before
+  the first user does.** `CookieVerifier.prepare()` looks a made-up session up in its store, and
+  `JwtVerifier.prepare()` fetches the key set, which the first token then finds. The error names the
+  store's class with the driver's error class and SQLSTATE, or the key set's address and what was
+  wrong there. See [Mode A](docs/mode-a-cookie.md#start-up) and [Mode B](docs/mode-b-jwt.md#start-up).
 
 ### Fixed
 

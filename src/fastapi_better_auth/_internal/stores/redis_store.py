@@ -203,6 +203,24 @@ def _built_client(url: object, deadlines: Mapping[str, float]) -> Any:
     raise failure from None
 
 
+async def read_a_watermark(store: object, user_id: str) -> None:
+    """`GET` the revocation time of a user nobody is, for a start-up: a lookup reads that key only
+    once it has found a session, so a user who may not read it is found out by the first signed-in
+    user. The answer is not judged.
+
+    Nothing for a store whose lookup is not this module's: it may read no such key at all. The
+    store itself is asked for its lookup, not its class: a test puts a stub on either.
+    """
+    lookup: object = getattr(store, "fetch_session_by_token", None)
+    owner: Any = getattr(lookup, "__self__", None)
+    if getattr(lookup, "__func__", None) is not OUR_LOOKUP or owner is None:
+        return
+    # Read as the lookup reads them, since a subclass may have either as a property. Of the store
+    # the lookup belongs to, which a store that lends it is not.
+    client: _Client = owner._client
+    await client.get(watermark_key(owner._prefix, user_id))
+
+
 class RedisSessionStore:
     """Better Auth's `secondaryStorage`, read directly - and treated as the only truth there is.
 
@@ -476,3 +494,7 @@ class RedisSessionStore:
             document = {}
             record = None
             token = key = ""
+
+
+OUR_LOOKUP = RedisSessionStore.fetch_session_by_token
+"""The lookup as this module wrote it, whatever is put on the class later (`read_a_watermark`)."""

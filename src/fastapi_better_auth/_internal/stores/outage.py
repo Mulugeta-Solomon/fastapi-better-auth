@@ -29,6 +29,7 @@ import enum
 import re
 import threading
 from collections.abc import Callable, Hashable
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 from ..frameless import frameless
@@ -52,6 +53,29 @@ class FailureKind:
     sqlstate: str | None
 
 
+class MadeUpLookup:
+    """The lookup a start-up makes with a token nobody has (`store_proof.py`), and how it failed.
+
+    It is no request's, so its failure is noted here for the error that stops the application, and
+    neither writes the line nor uses up the latch: the first request that fails is still news.
+    """
+
+    __slots__ = ("kind", "marker")
+
+    def __init__(self, marker: str) -> None:
+        self.marker = marker
+        self.kind: FailureKind | None = None
+
+
+MADE_UP_LOOKUP: ContextVar[MadeUpLookup | None] = ContextVar(
+    "fastapi_better_auth_made_up_lookup", default=None
+)
+"""Set while that lookup runs. A context, because a store translates its driver's error where the
+caller cannot see it: beneath a store of the application's own, or in a worker thread, to which
+anyio hands the caller's context on. Whatever a store starts meanwhile inherits it too and may
+outlive the start, so only a failure with the made-up token's own marker is that lookup's."""
+
+
 class Admission(enum.Enum):
     """What one latch makes of a failure: a new kind to report, the one suppression notice, or
     nothing - a kind already reported, or anything after the cap was reached."""
@@ -71,6 +95,10 @@ def report_once(latch: OutageLatch, error: BaseException, marker: str) -> None:
     """
     try:
         kind = failure_kind(error)
+        made_up = MADE_UP_LOOKUP.get()
+        if made_up is not None and made_up.marker == marker:
+            made_up.kind = kind
+            return
         admission = latch.admit(kind)
         if admission is Admission.REPORT:
             lookup_failed(kind.driver_error, kind.sqlstate, marker)

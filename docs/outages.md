@@ -141,7 +141,8 @@ app = FastAPI(lifespan=lifespan)
   to the new process: that one has counted nothing yet, so the task would send an all-clear while the
   outage goes on.
 
-`await auth.startup()` is what `lifespan=auth.lifespan` would run; see
+`await auth.startup()` is what `lifespan=auth.lifespan` would run. In this example it fetches the key
+set; see [Mode B](mode-b-jwt.md#start-up), and for the others [Mode A](mode-a-cookie.md#start-up) and
 [Mode C](mode-c-remote.md#startup-probe). Pass this `lifespan` in its place: with the other one the task
 never starts, and nothing says so. An application that is mounted in another one does not run its
 lifespan at all, so there the task belongs in the outer application's.

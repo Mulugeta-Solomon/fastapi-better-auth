@@ -80,7 +80,7 @@ store = SqlAlchemySessionStore(engine=engine)
 #   store = SqlAlchemySessionStore(engine=engine, statement_timeout=3)
 
 # Redis secondary-storage instead of SQL. Leave out the engine, and in the lifespan call
-# `await store.aclose()` after the yield, in place of connect() and dispose():
+# `await store.aclose()` after the yield, in place of dispose():
 #   from fastapi_better_auth import RedisSessionStore
 #   store = RedisSessionStore(url=os.environ["REDIS_URL"])   # a miss is a 401, never a DB fall-back
 
@@ -100,7 +100,7 @@ CurrentSession = Annotated[Session[User], Depends(auth.current_session())]
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     try:
-        await store.connect()  # a schema the store cannot read stops the start-up
+        await auth.startup()  # a store that cannot answer stops the start-up
         yield
     finally:
         await engine.dispose()
@@ -145,13 +145,15 @@ a store that still reads that place accepts it until it expires.
 schema is one `PUBLIC` holds on `public` by default — only a non-default `schema=` needs that
 granted. Granting no more is what turns the read-only property into a database guarantee: Postgres
 itself refuses every `INSERT`, `UPDATE` and `DELETE` the role attempts. Grant less — `SELECT` on
-`session` alone — and `connect()` still succeeds (discovery reads the system catalog, which needs no
-grant), then every lookup is refused as `AuthServiceUnavailable` (the uniform `401`, or the `503`
-under [the `503` opt-in](errors.md#answering-503-while-the-auth-service-is-down)), and the store
-logs one `WARNING` naming the driver error and its SQLSTATE (`42501`, insufficient privilege) —
-once per kind of failure until a lookup completes again, never the token.
-`tests/e2e/test_store_grants_live.py` proves the grant, the refused writes and that answer against a
-live Postgres.
+`session` alone — and `auth.lifespan` stops the application with a `ConfigurationError` that names
+the driver error and its SQLSTATE (`42501`, insufficient privilege). `connect()` alone still
+succeeds, because discovery reads the system catalog, which needs no grant. An application that
+starts without the lifespan refuses every lookup as `AuthServiceUnavailable` (the uniform `401`, or
+the `503` under [the `503` opt-in](errors.md#answering-503-while-the-auth-service-is-down)), and the
+store logs one `WARNING` naming the same error and SQLSTATE — once per kind of failure until a lookup
+completes again, never the token. `tests/e2e/test_store_grants_live.py` proves the grant, the
+refused writes and that answer against a live Postgres, and `tests/e2e/test_startup_live.py` the
+stopped start.
 
 **Every column of both tables is read by default**, which is what makes your own `additionalFields`
 reach `session.user` — so do not put a secret on either table. Where the `user` table is shared with
@@ -314,10 +316,11 @@ keyword-only.
 | `max_concurrency` | `None` | `SyncStoreAdapter` only. The most lookups that may run on worker threads at once. `None` uses the engine pool's size plus overflow, or 8 where the pool states no size. |
 | `statement_timeout` | `None` | Both stores, on PostgreSQL only. Seconds after which the server ends any statement of the store. Keep it below `lookup_timeout`. `None` sends nothing of the kind. See [When the database does not answer](#when-the-database-does-not-answer). |
 
-**Call `await store.connect()` in your lifespan.** It reads the live schema once, so a table or a
-required column that is missing stops the application at startup instead of failing the first
-request with a `ConfigurationError`. Without it, the first lookup does the same work, inside its
-request's `lookup_timeout`.
+**Call `await auth.startup()` in your lifespan, or pass `lifespan=auth.lifespan`.** It reads the live
+schema once and makes one lookup with a made-up token, so a missing table or column, or a missing
+grant, stops the application at startup instead of failing the first request. Without it, the first
+lookup reads the schema, inside its request's `lookup_timeout`. `await store.connect()` reads the
+schema and makes no lookup: it is for a store you use without a `BetterAuth`.
 
 ## The Redis store
 
@@ -557,10 +560,29 @@ waits, but not the store's read of the schema at startup.
 
 ### Reading the schema at startup
 
-A SQL store that was not connected at startup reads the schema inside a request, under that
-request's `lookup_timeout`. A read that takes longer than that never finishes inside a request.
-Call `await store.connect()` in your lifespan, where no request's `lookup_timeout` applies. With
-`statement_timeout=` set, each statement of that read is still bounded by it.
+A SQL store that did not read the schema at startup reads it inside a request, under that request's
+`lookup_timeout`. A read that takes longer than that never finishes inside a request. Pass
+`lifespan=auth.lifespan`, or call `await auth.startup()` in your lifespan, where no request's
+`lookup_timeout` applies. With `statement_timeout=` set, each statement of that read is still bounded
+by it.
+
+**What bounds the start.** `auth.startup()` gives a store 30 seconds for everything: the connection,
+the schema read and the lookup. Where `lookup_timeout` is longer, it gives that. Then it raises
+`ConfigurationError`, and the call it was waiting for ends as an abandoned lookup does; see
+[When the database does not answer](#when-the-database-does-not-answer). With `SyncStoreAdapter` the
+worker thread stays in the driver, and on asyncio a Python process does not exit before its thread
+ends. So the start fails, and the process can hang after it for as long as the driver waits: set the
+driver's own `connect_timeout`. `connect()` has no limit of its own.
+
+**Start up on the event loop that serves the requests,** as a lifespan does. The connections an
+asynchronous driver and redis-py keep in their pool belong to the loop that opened them. After
+`asyncio.run(auth.startup())` in a script that then runs the server, an application with
+`auth.lifespan` can fail to start, and without it the first request can be refused.
+
+**With several workers, one that cannot start can make the server stop the others too,** as uvicorn
+does since 0.50.0; before, it started a new worker again and again. So a worker that is replaced
+while the database is away can take healthy ones with it. That holds for
+`auth.startup()` in every mode, and for `connect()` in a lifespan.
 
 ## Integer and uuid ids
 

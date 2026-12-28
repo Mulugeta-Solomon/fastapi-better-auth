@@ -219,8 +219,8 @@ a `crit` header at all, because Better Auth never emits one and no extension is 
   the ban: whether and until when the user is banned and, when an unexpected error leaves a
   shipped store's parser, the `banned` and `banExpires` values as they were stored, readable or
   not. A `MemoryError` that leaves one of the library's entry points (the dispatcher and the
-  authorization gates, `startup()`, the built-in verifiers' `extract` and `verify`,
-  `RemoteVerifier.prepare()` and `probe()`, the shipped CSRF policies' `check` and `token_for`,
+  authorization gates, `startup()`, the built-in verifiers' `extract`, `verify` and `prepare`,
+  `RemoteVerifier.probe()`, the shipped CSRF policies' `check` and `token_for`,
   `CsrfFacts.from_connection`, the shipped stores' lookups and `connect()`, the shipped HTTP
   adapters' `get` and `post`, and `parse_user`) is raised from that entry point with nothing
   beneath it on its traceback and with no error from beneath it linked to it, and that frame

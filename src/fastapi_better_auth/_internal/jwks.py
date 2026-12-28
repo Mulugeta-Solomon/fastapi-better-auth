@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
@@ -17,6 +18,8 @@ from .best_effort import best_effort
 from .errors import AuthServiceUnavailable, BetterAuthError, ConfigurationError, SessionError
 from .newest_first import NewestThenOldestLock
 from .reasons import safe_label, status_label, status_number
+from .remote_probe import transient_class
+from .start_up import START_UP_LIMIT
 from .transport import Transport, TransportResponse, failure_name
 
 logger = logging.getLogger("fastapi_better_auth")
@@ -31,6 +34,7 @@ MIN_RSA_KEY_BITS = 2048
 NEGATIVE_TTL = 60.0
 REFETCH_INTERVAL = 10.0
 MAX_REMEMBERED_MISSES = 256
+MAX_NAMED_ALGORITHMS = 8
 JSON_MEDIA_TYPES = frozenset({"application/json", "application/jwk-set+json"})
 
 # The map is the second barrier against HS*: a symmetric algorithm has no entry, so no
@@ -152,6 +156,10 @@ class JwksClient:
         self._fetched_at: float | None = None
         self._attempted_at: float | None = None
         self._cause: str | None = None
+        # What was wrong with the last answer, when it was one no later fetch is likely to mend.
+        self._fault: str | None = None
+        # The class of an error that left the last fetch as itself. Nothing was logged of it.
+        self._raised: str | None = None
         self._missing: dict[str, float] = {}
 
     @property
@@ -204,6 +212,47 @@ class JwksClient:
             elif self._honoured() is not None and self._is_remembered(kid):
                 return None
             return self._answer(kid)
+
+    async def prove(self) -> str | None:
+        """Fetch the key set for a start-up, as a token would, and say what is wrong with it.
+
+        Under the same lock and the same window as `key_for`, so two calls make one fetch, and one
+        inside the window of a wrong answer gives that answer's fault again. No `kid` is asked for,
+        so none is remembered.
+
+        Returns:
+            What the auth server's answer lacks, for an operator, while no key is on hand that a
+            token could be verified with. `None` otherwise, also when the server cannot answer now
+            or answers a set of no keys: `_report` has then said so. Upstream answers that set when
+            every key is past its grace period, until it signs the next token.
+
+        Raises:
+            ConfigurationError: One that the transport raises, as it is; so does any other error
+                `_refresh` lets through. Inside the window of such a fetch, one that names
+                its class: nothing else would say why there is no key.
+        """
+        fault: str | None = None
+        raised: str | None = None
+        with anyio.move_on_after(START_UP_LIMIT) as scope:
+            async with self._lock:
+                # A set no token can be verified with is not kept for `cache_ttl` here either.
+                if self._may_fetch() and not (self._keys and self._is_fresh()):
+                    with contextlib.suppress(AuthServiceUnavailable):  # `_refresh` has said it
+                        await self._refresh()
+                    if self._is_fresh() and not self._keys and self._fault is None:
+                        self._report("it holds no key", serving=False)
+                if not self._honoured():
+                    fault, raised = self._fault, self._raised
+        if scope.cancelled_caught:
+            # Given back by `_refresh`, as any cancelled fetch: the first token may fetch at once.
+            self._report(TimeoutError.__name__, serving=bool(self._honoured()))
+        if raised is not None:
+            raise ConfigurationError(
+                f"JwtVerifier has no key set: the last fetch of {self._uri} raised {raised}, and"
+                f" the next may start {self._refetch_interval:g} seconds after it. That error says"
+                " why there is no key set."
+            )
+        return fault
 
     async def _stale_hit(self, kid: str, held: Jwk) -> Jwk | None:
         """A `kid` the stale, still-honoured set carries: refresh it once, never queue for it.
@@ -266,7 +315,7 @@ class JwksClient:
         # limited (D-084/D-196). Only the cancellation exception rolls back - never a refusal.
         previous = self._attempted_at
         self._attempted_at = self._now()
-        self._cause = None
+        self._cause = self._fault = self._raised = None
         cancelled = anyio.get_cancelled_exc_class()
         failure: AuthServiceUnavailable | None = None
         try:
@@ -276,6 +325,9 @@ class JwksClient:
                 failure = refusal
             except cancelled:
                 self._attempted_at = previous
+                raise
+            except Exception as own:
+                self._raised = failure_name(own)  # for a start-up inside the window (`prove`)
                 raise
             else:
                 self._keys = keys
@@ -308,12 +360,14 @@ class JwksClient:
                     cause,
                 )
 
-    def _failed(self, cause: str, reason: str) -> AuthServiceUnavailable:
+    def _failed(self, cause: str, reason: str, *, wrong: bool = False) -> AuthServiceUnavailable:
         """The refusal of a fetch, with the cause `_refresh` logs kept beside it.
 
-        `reason` can hold a label the key set's publisher chose, and `cause` never does.
+        `reason` can hold a label the key set's publisher chose, and `cause` never does. `wrong`
+        says that the server did answer, and not with a key set: what stops a start-up (`prove`).
         """
         self._cause = cause
+        self._fault = reason if wrong else None
         return AuthServiceUnavailable(reason=reason)
 
     def _answer(self, kid: str) -> Jwk | None:
@@ -381,13 +435,32 @@ class JwksClient:
             # Every key that should have loaded did not: a corrupt set, not an empty one, and
             # answering "unknown kid" would send the operator hunting for a rotation instead.
             raise self._unusable(f"no key loaded; {unloadable} did not load")
+        if entries and not keys:
+            self._fault = self._none_usable(entries)
         return keys
+
+    def _none_usable(self, entries: Sequence[object]) -> str:
+        """The fault of a set that holds keys, and none a token could be verified with. Every entry
+        has been through `_collect`, so each is an object with an `alg`."""
+        offered = [cast("Mapping[str, Any]", entry)["alg"] for entry in entries]
+        labels = list(dict.fromkeys([safe_label(each) for each in offered]))
+        skipped = [each for each in offered if each in self._algorithms]
+        return (
+            f"jwks at {self._uri} holds no key this verifier can use: it offers"
+            f" {', '.join(labels[:MAX_NAMED_ALGORITHMS])}, and algorithms= accepts"
+            f" {', '.join(self._algorithms)}"
+            + ("; each key it accepts was skipped, and a WARNING says why" if skipped else "")
+        )
 
     def _check_answer(self, response: TransportResponse) -> None:
         status = status_number(response.status_code)
         if status != 200:
             label = status_label(status)
-            raise self._failed(f"it answered {label}", f"jwks answered {label} from {self._uri}")
+            raise self._failed(
+                f"it answered {label}",
+                f"jwks answered {label} from {self._uri}",
+                wrong=status is None or transient_class(status) is None,
+            )
         declared = response.headers.get("content-type", "")
         media = declared.split(";")[0].strip().lower()
         if media not in JSON_MEDIA_TYPES:
@@ -464,7 +537,7 @@ class JwksClient:
     def _unusable(self, why: str, *, cause: str | None = None) -> AuthServiceUnavailable:
         """`cause` is given where `why` holds a label from the key set."""
         return self._failed(
-            why if cause is None else cause, f"jwks at {self._uri} is unusable: {why}"
+            why if cause is None else cause, f"jwks at {self._uri} is unusable: {why}", wrong=True
         )
 
 
