@@ -195,6 +195,21 @@ def _built_client(url: object, deadlines: Mapping[str, float]) -> Any:
     raise failure from None
 
 
+async def read_a_watermark(store: object, user_id: str) -> None:
+    """`GET` the revocation time of a user nobody is, for a start-up: a lookup reads that key only
+    once it has found a session, so a user who may not read it is found out by the first signed-in
+    user. The answer is not judged.
+
+    Nothing for a store whose lookup is not this module's: it may read no such key at all.
+    """
+    lookup = getattr(type(store), "fetch_session_by_token", None)
+    if lookup is not RedisSessionStore.fetch_session_by_token:
+        return
+    kept = vars(store)  # as `statement_bound`: the client and the prefix are no public names
+    client: _Client = kept["_client"]
+    await client.get(watermark_key(kept["_prefix"], user_id))
+
+
 class RedisSessionStore:
     """Better Auth's `secondaryStorage`, read directly - and treated as the only truth there is.
 

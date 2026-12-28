@@ -258,6 +258,23 @@ async def test_jwt_verify(kind: str, beneath: str, monkeypatch: pytest.MonkeyPat
 # ---------------------------------------------------------------- prepare
 
 
+@covers(("cookie_verifier.py", "CookieVerifier.prepare"))
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", list(ERRORS))
+async def test_cookie_prepare(kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    plant = Plant(kind)
+    monkeypatch.setattr(cookie_verifier, "prove", plant.coroutine_function())
+    verifier, _ = cookie_mode()
+
+    left = await left_by(verifier.prepare)
+
+    site = "cookie_verifier.py:prepare"
+    if kind in OTHER_ERRORS:
+        assert stack_kept(plant, site) == []
+    else:
+        assert frameless_from(left, plant, site, ignore=[verifier]) == []
+
+
 @covers(("jwt_verifier.py", "JwtVerifier.prepare"))
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", list(ERRORS))

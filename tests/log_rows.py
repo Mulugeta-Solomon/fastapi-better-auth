@@ -418,17 +418,21 @@ def probed(answer: Reply) -> Upstream:
 
 @dataclass(frozen=True)
 class SqlRow:
-    """The same for a SQL store, over a schema and rows of its own; `connect()` first, or not."""
+    """The same for a SQL store, over a schema and rows of its own; `connect()` or `startup()` first,
+    or neither."""
 
     site: LogSite
     statuses: tuple[int, ...]
     schema: Mapping[str, Any] = field(default_factory=dict[str, Any])
     connecting: bool = False
+    starting: bool = False
 
     async def run(self, build: StoreFixture) -> Outcome:
         store, statements = build(**self.schema)
+        auth = BetterAuth(verifiers=[cookie_verifier(store, lookup_timeout=LONG)])
         start = await started(store.connect) if self.connecting else "not started"
-        current = required(cookie_verifier(store, lookup_timeout=LONG))
+        start = await started(auth.startup) if self.starting else start
+        current = auth.current_session()
         answers = (await ask(current, COOKIE), await ask(current, COOKIE))
         return Outcome(answers, (start, *statements.statements))
 
@@ -445,6 +449,9 @@ SQL_ROWS: dict[str, SqlRow] = {
     ),
     "a column that is missing, at connect()": SqlRow(
         DRIFTED, (200, 200), _seeded(drop_user_columns=("image",)), connecting=True
+    ),
+    "a column that is missing, at start-up": SqlRow(
+        DRIFTED, (200, 200), _seeded(drop_user_columns=("image",)), starting=True
     ),
     "two columns that may be one field, at the first request": SqlRow(
         TWICE, (200, 200), _seeded(extra_session_columns=(("impersonated_by", "TEXT"),))

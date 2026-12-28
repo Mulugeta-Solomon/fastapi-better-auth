@@ -614,6 +614,7 @@ RAISE_SITES: frozenset[tuple[str, str]] = frozenset(
         ("authz.py", "membership_dependency.<locals>.authorized"),
         ("cookie_verifier.py", "CookieVerifier.extract"),
         ("cookie_verifier.py", "CookieVerifier.verify"),
+        ("cookie_verifier.py", "CookieVerifier.prepare"),
         ("jwt_verifier.py", "JwtVerifier.extract"),
         ("jwt_verifier.py", "JwtVerifier.verify"),
         ("jwt_verifier.py", "JwtVerifier.prepare"),

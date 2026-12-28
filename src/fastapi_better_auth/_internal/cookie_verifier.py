@@ -63,6 +63,7 @@ from .shared_secret import SharedSecret
 from .signing import verify_signature
 from .stores.diagnostics import bound_not_below_deadline
 from .stores.outage import OutageLatch, report_once
+from .stores.proof import prove
 from .stores.protocol import SessionStore
 from .stores.records import StoredSession, StoredUser
 from .stores.sqlalchemy_store import statement_bound
@@ -281,6 +282,41 @@ class CookieVerifier:
     def lookup_timeout(self) -> float | None:
         """Seconds one request's store lookups may take together, or `None` for no deadline."""
         return self._lookup_timeout
+
+    async def prepare(self) -> None:
+        """Look a made-up session up, at startup, and fail closed if the store cannot answer.
+
+        Wire it through a lifespan handler - `FastAPI(lifespan=auth.lifespan)`, or
+        `await auth.startup()` - so that a missing table, a role without the grant or a store that
+        cannot be reached stops the application from starting, instead of refusing its first
+        signed-in user. The token is 32 random characters. On a SQL store the lookup reads the
+        schema first, as `connect()` does, and proves the grants on both tables; on
+        `RedisSessionStore` a second `GET` proves the key of a user's revocation time. A store of
+        your own gets the one lookup, and whatever it answers is fine: a record, a miss, or a
+        `SessionError` for a token it does not know. The shared secret and the cookie name are not
+        proven, and neither is that a real session is there.
+
+        Every call makes the lookup again; nothing is remembered, a failure included. It counts in
+        no `auth.outages()` and writes no outage line. It is given 30 seconds, or `lookup_timeout`
+        where that is longer: a new connection and a schema read may take more than a lookup.
+        `lookup_timeout=None` does not lift that limit.
+
+        Raises:
+            ConfigurationError: What the store raises itself, such as for a missing table, or that
+                the store could not answer, or not in time. The message names the store's class,
+                the driver's error class and its SQLSTATE, and nothing of the driver's text.
+        """
+        starved: MemoryError | None = None
+        try:
+            try:
+                await prove(self._store, self._lookup_timeout)
+                return
+            except MemoryError as exc:
+                starved = exc
+            frameless(starved)
+            raise starved
+        finally:
+            starved = None
 
     def extract(self, connection: HTTPConnection) -> CookieCredential | None:
         """Return this verifier's cookie material and CSRF snapshot, or `None` if it is absent.
