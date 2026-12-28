@@ -69,8 +69,8 @@ each version are on the
 ### Security
 
 - **`SqlAlchemySessionStore` and `SyncStoreAdapter` could hand on `emailVerified` as true when the
-  database says false.** On SQLite, MySQL and SQL Server they answered `True` for every value the
-  database layer did not know, such as a MySQL `BIT(1)` that holds 0, or the text `'false'` on SQLite.
+  database says false.** On SQLite, MySQL and SQL Server they read every value that is neither empty nor
+  the number 0 as `True`, also a MySQL `BIT(1)` that holds 0, or the text `'false'` on SQLite.
   You are affected if your `emailVerified` column holds such values and your application decides
   something on `session.user.email_verified`. Better Auth's own migration makes neither column. The
   stores now read a `BIT(1)` as the boolean it is and hand on any other value as it is stored; see the
