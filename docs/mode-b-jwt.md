@@ -5,8 +5,8 @@ its key-set cache, and know what happens when the key set cannot be fetched.
 
 Mode B reads an `Authorization: Bearer <JWT>` header and checks the token offline, against the
 public keys your Better Auth server publishes. It makes no call to the auth server per request.
-The price is that it cannot see a sign-out or a ban until the token expires. See
-[Choosing a mode](choosing-a-mode.md) for the comparison.
+The price is that it cannot see a sign-out or a ban until the token expires (longer with Better
+Auth's `cookieCache`). See [Choosing a mode](choosing-a-mode.md) for the comparison.
 
 ## Quickstart
 
@@ -125,9 +125,11 @@ The key set is fetched [at start-up](#start-up), or on the first token without t
 - **No usable key set.** Until the first fetch succeeds, every token is refused in the same way. Here
   and past `max_stale`, one `WARNING` is logged per failed fetch: `jwks fetch failed for <uri>
   (<cause>) and no usable key set is on hand; every token is refused until a fetch succeeds`.
-- **Unknown `kid`.** The request triggers a fetch and waits for it. At most one fetch happens per
-  10-second window, however many new `kid` values arrive; inside the window, the token is refused
-  without a fetch. A `kid` the fetched set does not hold is remembered as unknown for 60 seconds.
+- **Unknown `kid`.** The request triggers a fetch and waits for it. Fetches never overlap, and one
+  that succeeds or fails holds off the next until 10 seconds after it started, however many new
+  `kid` values arrive; until then the token is refused without a fetch. A fetch whose own request
+  was cancelled does not count: the next request may start another at once. A `kid` the fetched set
+  does not hold is remembered as unknown for 60 seconds.
 - **One key will not load.** It is skipped, with a `WARNING` naming its `kid` each time the set is
   fetched. The rest of the set is still used. A set in which no key loads is refused.
 
@@ -157,6 +159,10 @@ issuer, the audience, the subject and the lifetime, not what a token was made fo
 server signs other tokens with the same keys, with `auth.api.signJWT` or the OAuth provider plugin,
 give them another `aud` than the one this verifier expects.
 
-What Mode B cannot do is see a ban or a sign-out: a JWT is verified offline and stays valid until
-it expires. Keep token lifetimes short, and use [Mode A](mode-a-cookie.md) or
-[Mode C](mode-c-remote.md) where revocation must be prompt.
+What Mode B cannot do is see a ban or a sign-out: a JWT is verified offline and stays valid until it
+expires. With Better Auth's `session.cookieCache` on, the delay can be longer: after a sign-out
+elsewhere, a browser that still holds the cached cookie can get new JWTs for as long as Better Auth
+accepts that cookie. Leave `cookieCache` off if a sign-out has to stop new JWTs. Before Better Auth
+1.7.22, an expired session could get one as well, so use 1.7.22 or newer. Keep token lifetimes
+short, and use [Mode A](mode-a-cookie.md) or [Mode C](mode-c-remote.md) where revocation must be
+prompt.

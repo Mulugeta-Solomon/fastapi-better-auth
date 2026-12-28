@@ -62,14 +62,14 @@ More lines at `WARNING`, and how often some of the lines named above are logged:
   not log them.
 - **Mode B key that will not load.** One line per skipped key each time the key set is fetched,
   naming its `kid`. The rest of the key set is still used. See [Mode B](mode-b-jwt.md#when-the-key-set-cannot-be-fetched).
-- **Mode B key-set fetch failed.** One line per failed fetch, naming the address and the cause. A new
-  fetch starts at most once per 10 seconds. While the set on hand is within `max_stale`, the line
-  says that it is still served. When there is no usable set, because the first fetch failed or the
-  set is older than `max_stale`, the line says that every token is refused until a fetch succeeds.
-  A cancelled fetch logs nothing. The fetch at start-up is logged the same way, also when its answer
-  stops the application. A key set with no keys in it gets the line there too. In Mode B and in Mode
-  C, one of this library's other errors raised by a `Transport` of your own, such as
-  `ConfigurationError`, leaves as it is and gets no such line.
+- **Mode B key-set fetch failed.** One line per failed fetch, naming the address and the cause. The
+  next fetch starts no sooner than 10 seconds after the start of the one that failed. While the set
+  on hand is within `max_stale`, the line says that it is still served. When there is no usable set,
+  because the first fetch failed or the set is older than `max_stale`, the line says that every
+  token is refused until a fetch succeeds. A cancelled fetch logs nothing. The fetch at start-up is
+  logged the same way, also when its answer stops the application. A key set with no keys in it gets
+  the line there too. In Mode B and in Mode C, one of this library's other errors raised by a
+  `Transport` of your own, such as `ConfigurationError`, leaves as it is and gets no such line.
 - **Mode A store lookups that passed `lookup_timeout`.** The kind is `LookupDeadlineExceeded`, with
   no SQLSTATE. It follows the once-per-kind rule above: one line, then nothing until a lookup
   completes. A lookup cancelled with its request logs nothing.
