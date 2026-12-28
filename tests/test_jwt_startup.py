@@ -169,7 +169,9 @@ async def test_a_wrong_answer_leaves_the_lifespan_as_itself() -> None:
             raise AssertionError("the application started")  # pragma: no cover
 
 
-async def test_a_set_without_a_key_for_the_configured_algorithms_stops_it() -> None:
+async def test_a_set_without_a_key_for_the_configured_algorithms_stops_it(
+    records: list[logging.LogRecord],
+) -> None:
     """Without this it is silent: the key is dropped without a word, and every token is a 401."""
     verifier, _ = deployment(json_reply({"keys": [ELSEWHERE.jwk]}), algorithms=("EdDSA", "RS256"))
 
@@ -178,6 +180,7 @@ async def test_a_set_without_a_key_for_the_configured_algorithms_stops_it() -> N
     assert f"jwks at {ADDRESS} holds no key this verifier can use" in message
     assert "it offers ES256, and algorithms= accepts EdDSA, RS256" in message
     assert "skipped" not in message
+    assert lines(records) == [], "no fetch failed: the error is all that says it"
 
 
 async def test_one_key_of_a_configured_algorithm_is_enough() -> None:
@@ -207,15 +210,15 @@ async def test_keys_that_are_all_skipped_stop_it_and_the_error_points_at_the_lin
 
 async def test_what_the_set_offers_is_written_as_labels_and_not_without_end() -> None:
     hostile = 'ES256"\n2026-01-01 CRITICAL forged log line'
-    entries = [{**ELSEWHERE.jwk, "kid": f"k{at}", "alg": f"alg-{at}"} for at in range(12)]
+    entries = [{**ELSEWHERE.jwk, "kid": f"k{at}", "alg": f"alg-{at // 2}"} for at in range(24)]
     verifier, _ = deployment(json_reply({"keys": [{**ELSEWHERE.jwk, "alg": hostile}, *entries]}))
 
     message = await refused(verifier)
 
     assert "forged" not in message
     assert "\n" not in message
-    assert "it offers <redacted>, alg-0," in message
-    assert "alg-11" not in message
+    eight = ", ".join(["<redacted>", *[f"alg-{at}" for at in range(7)]])
+    assert f"it offers {eight}, and algorithms= accepts" in message, "eight names, each once"
 
 
 async def test_an_empty_set_does_not_stop_it_and_is_said(
@@ -267,23 +270,60 @@ async def test_a_server_that_cannot_answer_now_does_not_stop_it(
     assert transport.calls == 2
 
 
-async def test_a_fault_of_a_transport_s_own_configuration_goes_through() -> None:
-    fault = ConfigurationError("a transport that was built without its certificate")
-    verifier, _ = deployment(fault)
+@pytest.mark.parametrize(
+    "fault",
+    [
+        ConfigurationError("a transport that was built without its certificate"),
+        InvalidCredential(reason="planted"),
+    ],
+    ids=lambda each: type(each).__name__,
+)
+async def test_an_error_of_ours_that_a_transport_raises_goes_through_and_is_said_again(
+    fault: Exception, clock: Clock, records: list[logging.LogRecord]
+) -> None:
+    """The second call is inside the window, so nothing is fetched, and no line was written: without
+    a word of its own it would let the application start."""
+    verifier, transport = deployment(fault, fault, GOOD)
 
-    with pytest.raises(ConfigurationError) as caught:
+    with pytest.raises(type(fault)) as caught:
         await verifier.prepare()
-
     assert caught.value is fault
+    again = await refused(verifier)
+
+    assert type(fault).__name__ in again
+    assert ADDRESS in again
+    assert "within 10 seconds" in again
+    assert "certificate" not in again
+    assert "planted" not in again
+    assert transport.calls == 1
+    clock.advance(WINDOW)
+    with pytest.raises(type(fault)) as caught:
+        await verifier.prepare()
+    assert caught.value is fault
+    clock.advance(WINDOW)
+    await verifier.prepare()
+    assert transport.calls == 3
+    assert lines(records) == []
+
+
+async def test_the_error_a_first_token_met_is_said_by_a_start_that_follows_it() -> None:
+    verifier, transport = deployment(ConfigurationError("planted"))
+
+    with pytest.raises(ConfigurationError, match="planted"):
+        await verified(verifier)
+
+    assert "raised ConfigurationError" in await refused(verifier)
+    assert transport.calls == 1
 
 
 # ---------------------------------------------------------------- called again, together, cut short
 
 
-async def test_a_second_call_fetches_nothing_while_the_set_is_fresh() -> None:
+async def test_a_second_call_fetches_nothing_while_the_set_is_fresh(clock: Clock) -> None:
     verifier, transport = deployment(GOOD)
 
     await verifier.prepare()
+    clock.advance(WINDOW + 1.0)  # the next fetch may start; none is needed
     await verifier.prepare()
 
     assert transport.calls == 1
@@ -367,6 +407,14 @@ async def test_a_wrong_answer_does_not_stop_one_that_still_has_a_key_set(clock: 
     assert await verified(verifier)
 
 
+async def test_a_wrong_answer_stops_one_whose_key_set_is_too_old_to_serve(clock: Clock) -> None:
+    verifier, _ = deployment(GOOD, Reply(b"", status=404), max_stale=600.0)
+    await verifier.prepare()
+    clock.advance(601.0)
+
+    assert "answered 404" in await refused(verifier)
+
+
 async def test_a_cancelled_call_leaves_the_lock_and_the_window_free(
     records: list[logging.LogRecord],
 ) -> None:
@@ -403,6 +451,39 @@ async def test_a_transport_that_never_answers_does_not_hold_the_start(
     assert await verified(verifier), "the first token starts a fetch of its own at once"
 
 
+async def test_the_start_gives_a_transport_thirty_seconds() -> None:
+    deadlines: list[float] = []
+
+    class Noting(ScriptedTransport):
+        async def get(self, url: str, **options: Any) -> TransportResponse:
+            deadlines.append(anyio.current_effective_deadline())
+            return await super().get(url, **options)
+
+    before = anyio.current_time()
+    await JwtVerifier(base_url=ORIGIN, transport=Noting(GOOD)).prepare()
+
+    (deadline,) = deadlines
+    assert before + 30.0 <= deadline <= anyio.current_time() + 30.0
+
+
+async def test_a_later_start_that_is_not_answered_says_that_the_set_on_hand_serves(
+    records: list[logging.LogRecord], monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    transport = ScriptedTransport(GOOD)
+    verifier = JwtVerifier(base_url=ORIGIN, transport=transport)
+    await verifier.prepare()
+    clock.advance(STALE)
+    monkeypatch.setattr(jwks, "START_UP_LIMIT", 0.02)
+    transport.gate = anyio.Event()
+
+    with anyio.fail_after(GUARD):
+        await verifier.prepare()
+
+    assert lines(records) == [
+        f"jwks refresh failed for {ADDRESS}; serving the key set on hand (TimeoutError)"
+    ]
+
+
 async def test_an_unknown_key_id_is_not_remembered_by_the_start() -> None:
     verifier, _ = deployment(GOOD)
 
@@ -428,13 +509,18 @@ def test_start_up_in_one_loop_serves_a_token_in_the_next(cancelled: bool) -> Non
         with anyio.move_on_after(0.02):
             await verifier.prepare()
 
+    async def then() -> str:
+        with anyio.fail_after(GUARD):
+            return await verified(verifier)
+
     held = json.dumps(KEY_SET)
     transport = OnceHeld(held, hold=cancelled)
     verifier = JwtVerifier(base_url=ORIGIN, transport=transport)
 
     asyncio.run(first())
+    assert transport.calls == 1, "the first loop asked"
 
-    assert asyncio.run(verified(verifier))
+    assert asyncio.run(then())
     assert transport.calls == (2 if cancelled else 1)
 
 

@@ -10,10 +10,12 @@ driver said: the token is made up, but the driver's text is not.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import logging
 import pathlib
 import re
+import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
 
@@ -116,8 +118,22 @@ async def test_it_asks_the_store_once_for_a_token_nobody_has() -> None:
     await built.prepare()
 
     assert MADE_UP.fullmatch(first)
-    assert store.session_calls[1:] != [first], "each start makes its own"
+    (_, second) = store.session_calls  # nothing is remembered: each start asks again
+    assert MADE_UP.fullmatch(second)
+    assert second != first
     assert store.user_calls == []
+
+
+async def test_an_overridden_dependency_does_not_keep_the_start_from_asking() -> None:
+    """The override replaces what a route asks. A test that must not reach the store leaves the
+    lifespan out, or stubs the store."""
+    store = FakeStore()
+    auth = BetterAuth(verifiers=[verifier(store)])
+    app = FastAPI(lifespan=auth.lifespan)
+    app.dependency_overrides[auth.current_session()] = lambda: None
+
+    async with app.router.lifespan_context(app):
+        assert len(store.session_calls) == 1
 
 
 class Answering(FakeStore):
@@ -226,6 +242,16 @@ async def test_a_fault_the_store_names_itself_goes_through_as_it_is(
         await verifier(FakeStore(session_error=fault)).prepare()
 
     assert caught.value is fault
+
+
+async def test_a_memory_failure_leaves_as_itself_and_not_as_advice_about_the_store() -> None:
+    failure = MemoryError()
+
+    with pytest.raises(MemoryError) as caught:
+        await verifier(FakeStore(session_error=failure)).prepare()
+
+    assert caught.value is failure
+    assert [function_of(f) for f in traceback_frames(failure) if is_library(f)] == ["prepare"]
 
 
 async def test_a_failed_start_counts_in_no_outage_and_leaves_the_line_to_the_first_request(
@@ -515,18 +541,44 @@ async def test_a_redis_that_refuses_either_key_stops_the_application(
         assert holding(left, needle, ignore=[client]) == []
 
 
-async def test_a_redis_store_with_a_lookup_of_its_own_is_asked_through_that_alone() -> None:
-    """It may not read the second key at all, and its user may rightly be refused it."""
+@pytest.mark.parametrize("where", ["a subclass", "the instance", "the class"])
+async def test_a_redis_store_with_a_lookup_of_its_own_is_asked_through_that_alone(
+    where: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It may not read the second key at all, and its user may rightly be refused it. A test that
+    puts a stub in the lookup's place has no server for the second key either."""
+    asked: list[str] = []
 
     class SessionsOnly(RedisSessionStore):
         async def fetch_session_by_token(self, token: str) -> StoredSession | None:
+            asked.append(token)
             return None
 
     client = Refusing(lambda name: True)
+    store = (SessionsOnly if where == "a subclass" else RedisSessionStore)(client=client)
+    if where == "the instance":
+        monkeypatch.setattr(store, "fetch_session_by_token", FakeStore().fetch_session_by_token)
+    if where == "the class":
+        own = SessionsOnly.fetch_session_by_token
+        monkeypatch.setattr(RedisSessionStore, "fetch_session_by_token", own)
 
-    await verifier(SessionsOnly(client=client)).prepare()
+    await verifier(store).prepare()
 
     assert client.calls == []
+    assert len(asked) == (0 if where == "the instance" else 1)
+
+
+async def test_a_store_that_lends_our_redis_lookup_is_asked_for_both_keys_where_they_are() -> None:
+    client = RecordingRedis()
+
+    class Lends(FakeStore):
+        def __init__(self) -> None:
+            super().__init__()
+            self.fetch_session_by_token = RedisSessionStore(client=client).fetch_session_by_token
+
+    await verifier(Lends()).prepare()
+
+    assert len(client.calls) == 2
 
 
 # ---------------------------------------------------------------- a store that never answers
@@ -542,6 +594,74 @@ async def test_a_store_that_never_answers_stops_the_application_at_the_limit(
             left = await refused(verifier(hung_store(), lookup_timeout=lookup_timeout))
         assert "(LookupDeadlineExceeded: no answer within 0.02 seconds)" in str(left)
     assert outage_lines(records) == []
+
+
+class Late(ScriptedStore):
+    """Ends after the limit: it swallows the cancellation, or blocks the loop so that none comes."""
+
+    def __init__(self, end: Any, *, blocks: bool) -> None:
+        super().__init__()
+        self._end = end
+        self._blocks = blocks
+
+    async def fetch_session_by_token(self, token: str) -> StoredSession | None:
+        self.session_calls += 1
+        if self._blocks:
+            time.sleep(0.04)  # noqa: ASYNC251 - what a driver does that is not asynchronous
+        else:
+            with contextlib.suppress(anyio.get_cancelled_exc_class()):
+                await anyio.sleep_forever()
+        if isinstance(self._end, Exception):
+            raise self._end
+        return self._end
+
+
+@pytest.mark.parametrize("blocks", [False, True], ids=["swallows", "blocks"])
+@pytest.mark.parametrize(
+    "end",
+    [None, stored_session("x"), SessionRevoked(reason="x"), GoneError()],
+    ids=["a miss", "a session", "a refusal", "an error"],
+)
+async def test_what_comes_after_the_limit_is_no_answer(
+    end: Any, blocks: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As for a request: whatever the store ends with, it did not answer in time."""
+    monkeypatch.setattr(store_proof, "START_UP_LIMIT", 0.02)
+
+    with anyio.fail_after(GUARD):
+        left = await refused(verifier(Late(end, blocks=blocks), lookup_timeout=None))
+
+    assert "could not look a session up in its Late during startup" in str(left)
+    assert "(LookupDeadlineExceeded: no answer within 0.02 seconds)" in str(left)
+
+
+async def test_a_fault_the_store_names_itself_goes_through_however_late(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(store_proof, "START_UP_LIMIT", 0.02)
+    fault = ConfigurationError("the table is not there")
+
+    with pytest.raises(ConfigurationError) as caught:
+        await verifier(Late(fault, blocks=True), lookup_timeout=None).prepare()
+
+    assert caught.value is fault
+
+
+async def test_a_second_key_that_comes_after_the_limit_is_named_as_that_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(store_proof, "START_UP_LIMIT", 0.02)
+
+    class SlowSecond(RecordingRedis):
+        async def get(self, name: str) -> bytes | None:
+            if WATERMARK in name:
+                time.sleep(0.04)  # noqa: ASYNC251
+            return await super().get(name)
+
+    left = await refused(verifier(RedisSessionStore(client=SlowSecond()), lookup_timeout=None))
+
+    assert "could not read a revocation time" in str(left)
+    assert "(LookupDeadlineExceeded: no answer within 0.02 seconds)" in str(left)
 
 
 async def test_the_limit_of_a_request_is_not_the_limit_of_the_start() -> None:
@@ -660,7 +780,7 @@ def test_start_up_in_one_loop_serves_a_request_in_the_next(
     """Of this library: no lock, limiter or task it keeps belongs to the first loop. What a driver
     keeps in its pool is the driver's: `docs/stores.md` says to start up where the server runs."""
     build = StoreFixture(tmp_path, flavour)
-    store, _ = build()
+    store, sent = build()
     auth = BetterAuth(verifiers=[verifier(store)])
 
     async def served() -> int:
@@ -670,5 +790,6 @@ def test_start_up_in_one_loop_serves_a_request_in_the_next(
             await build.aclose()
 
     asyncio.run(auth.startup())
+    assert any("JOIN" in line for line in sent.statements), "the first loop made the lookup"
 
     assert asyncio.run(served()) == 200
