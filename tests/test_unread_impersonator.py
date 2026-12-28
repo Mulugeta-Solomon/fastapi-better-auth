@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from fastapi_better_auth import RedisSessionStore, StoredSession
+from fastapi_better_auth._internal.stores import sqlalchemy_core
 from tests.emit_frames import library_frames, library_locals
 from tests.log_hygiene import LIBRARY_LOGGER, capturing, interrupted_log
 from tests.refusal_frames import RAISED, holding
@@ -282,6 +283,26 @@ async def test_an_interrupted_line_of_a_sql_store_leaves_nothing_in_a_library_fr
     await store.connect()
 
     with interrupted_log(), pytest.raises(KeyboardInterrupt) as caught:
+        await store.fetch_session_by_token(TOKEN)
+
+    assert "sqlalchemy_core.py:session_from" in library_frames(caught.value)
+    assert held_by_the_library(caught.value, []) == []
+
+
+@pytest.mark.anyio
+async def test_a_record_that_cannot_be_built_leaves_the_administrator_in_no_library_frame(
+    build: StoreFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The id that was read is in a local of its own by then."""
+
+    def broken(**_: object) -> None:
+        raise RuntimeError("a record that cannot be built")
+
+    store, _ = build(**sql_schema(ADMIN_ID))
+    await store.connect()
+    monkeypatch.setattr(sqlalchemy_core, "StoredSession", broken)
+
+    with pytest.raises(RuntimeError, match="cannot be built") as caught:
         await store.fetch_session_by_token(TOKEN)
 
     assert "sqlalchemy_core.py:session_from" in library_frames(caught.value)
