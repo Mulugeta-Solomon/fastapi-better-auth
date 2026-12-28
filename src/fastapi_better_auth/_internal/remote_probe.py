@@ -38,12 +38,11 @@ request time.
 
 **No new cookie is evidence only where one would have been seen.** A proxy can remove `set-cookie`,
 and the `customSession` plugin of Better Auth before 1.7.8 does not pass on what goes with a `null`.
-So on, and with a secret, a third request carries a cookie this library signs for a made-up token.
-Better Auth clears that in either posture, and if the answer does not set that name again the server
-is refused: its posture cannot be proven. The answer has to be `200` with `null` too. Without a secret
-there is no such control, and the pass is logged as one that nothing controlled. The limit: anything
-on the way that treats a request with `Authorization` differently from one with a cookie hides the
-posture, with `secret=` or without.
+So on, a third request carries a cookie this library signs for a made-up token, with the secret that
+`refuse_unsigned_bearer` needs. Better Auth clears that in either posture, and if the answer does not
+set that name again the server is refused: its posture cannot be proven. The answer has to be `200`
+with `null` too. The limit: anything on the way that treats a request with `Authorization` differently
+from one with a cookie hides the posture.
 
 The probe raises `ConfigurationError` for a contract failure (permanent: a redirect, a `4xx` other
 than the three below, a non-JSON or non-null body, a dead jar) and `AuthServiceUnavailable` for a
@@ -80,7 +79,7 @@ from typing import Any, cast
 
 from .best_effort import best_effort
 from .errors import AuthServiceUnavailable, BetterAuthError, ConfigurationError, SessionError
-from .once import Once, OnceByKey
+from .once import Once
 from .reasons import safe_label, status_label, status_number
 from .remote_outage import UpstreamOutage
 from .remote_response import JSON_MEDIA_TYPES, is_cacheable_null
@@ -113,8 +112,6 @@ SERVER_ERROR = "server error"
 SERVER_ERRORS = range(500, 600)
 
 _advised = Once()
-_uncontrolled = OnceByKey()
-"""By address: a pass is about one server, and a process can have a verifier for each of two."""
 
 
 async def run_probe(
@@ -138,7 +135,8 @@ async def run_probe(
             (`True`) or logs one advisory warning per process and serves (`False`, the default -
             the pre-gate behaviour, so an older caller of this internal entry point is unchanged).
         keyring: The secrets the verifier was given, for the control under
-            `refuse_unsigned_bearer`; with none, a pass is logged as not controlled.
+            `refuse_unsigned_bearer`. The verifier's constructor sees to it that there is one; with
+            none, no server would pass.
         cookie_name: The one cookie name the verifier reads, which the control is sent under.
         outage: The latch that decides whether a transient status is logged. The verifier passes
             one per instance, so an outage spanning many retry windows is one line; `None` (the
@@ -179,19 +177,16 @@ async def run_probe(
     )
     if not refuse_unsigned_bearer:
         return
-    if keyring:
-        await _prove_the_control(
-            transport,
-            uri=uri,
-            max_bytes=max_bytes,
-            bare=bare,
-            keyring=keyring,
-            cookie_name=cookie_name,
-            outage=outage,
-            unreachable=unreachable,
-        )
-    else:
-        _say_that_nothing_controlled_it(uri)
+    await _prove_the_control(
+        transport,
+        uri=uri,
+        max_bytes=max_bytes,
+        bare=bare,
+        keyring=keyring,
+        cookie_name=cookie_name,
+        outage=outage,
+        unreachable=unreachable,
+    )
 
 
 def transient_class(status: int) -> str | None:
@@ -391,20 +386,6 @@ async def _prove_the_control(
         raise ConfigurationError(_unproven_message(uri, cookie_name))
     finally:
         headers.clear()
-
-
-def _say_that_nothing_controlled_it(uri: str) -> None:
-    """Said where the probe passes, so a probe that is refused and tried again does not say it."""
-    if _uncontrolled.fire(uri):
-        with best_effort:
-            logger.warning(
-                "RemoteVerifier(refuse_unsigned_bearer=True) passed get-session at %s without a"
-                " control: a server that accepts an unsigned bearer token looks the same where its"
-                " set-cookie does not arrive, as behind a proxy that removes it or with the"
-                " customSession plugin of Better Auth before 1.7.8. Give RemoteVerifier the"
-                " server's secret= to have the probe tell them apart.",
-                uri,
-            )
 
 
 def _refuse_unjudged(answer: _Reading, uri: str, outage: Once | None, *, sent: str) -> None:

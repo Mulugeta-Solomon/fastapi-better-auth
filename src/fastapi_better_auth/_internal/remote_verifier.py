@@ -224,12 +224,11 @@ class RemoteVerifier:
             Off, that rung logs one advisory warning per process and serves. On, it is a contract
             failure: `prepare()` raises `ConfigurationError` naming
             `bearer({ requireSignature: true })`, and a lazily-probed verifier raises on every
-            request. With a `secret` or `secrets` as well, the probe signs a cookie of a session that
+            request. It needs `secret` or `secrets`: the probe also signs a cookie of a session that
             does not exist and refuses a server that does not set it again, because there it could
-            not have seen a permissive posture; without one, a server that passes is logged as not
-            controlled. Only `prepare()` finds a wrong secret this way: on a request the signature
-            check comes first, and refuses it. It reads the names of the cookies that come back,
-            never a value, and never replays a real credential.
+            not have seen a permissive posture. Only `prepare()` finds a wrong secret this way: on a
+            request the signature check comes first, and refuses it. It reads the names of the
+            cookies that come back, never a value, and never replays a real credential.
         clock: A monotonic clock, injected so the cache TTL, the backoff latch, the probe-retry
             window and the minute between two log lines about one cause are testable without
             sleeping. It never decides a refusal; `now` does.
@@ -250,7 +249,7 @@ class RemoteVerifier:
             not an origin, a `csrf` that is `None` or not a `CsrfPolicy`, a `transport` that is not
             one, both of `secret`/`secrets`, a non-`SharedSecret` entry, a blank or illegal
             `cookie_name`/`secure_prefix`, a non-bool `secure_cookies` or `refuse_unsigned_bearer`,
-            a malformed `base_path`, a
+            `refuse_unsigned_bearer` without `secret` or `secrets`, a malformed `base_path`, a
             `concurrency`/`queue_timeout`/`negative_ttl`/`max_remembered`/`max_bytes` out of range,
             a non-callable `clock`, or a `now` that is neither `None` nor callable.
     """
@@ -292,7 +291,9 @@ class RemoteVerifier:
         self._concurrency = validated_concurrency(concurrency)
         self._queue_timeout = validated_queue_timeout(queue_timeout)
         self._max_bytes = validated_cap(max_bytes)
-        self._refuse_unsigned_bearer = validated_refuse_unsigned_bearer(refuse_unsigned_bearer)
+        self._refuse_unsigned_bearer = validated_refuse_unsigned_bearer(
+            refuse_unsigned_bearer, self._secrets
+        )
         self._clock = validated_clock(clock)
         self._refusal_clock = RefusalClock(now, owner="RemoteVerifier")
         self._uri = f"{self._origin}{self._base_path}{GET_SESSION_PATH}{GET_SESSION_QUERY}"
@@ -424,7 +425,7 @@ class RemoteVerifier:
         retained cookie. A second request checks whether the bearer plugin is in the permissive
         `requireSignature: false` posture: with `refuse_unsigned_bearer=False` it logs one warning
         and never refuses, with `True` it refuses, and then a third request with a cookie signed by
-        the configured secret, if there is one, checks that a cookie the server sets arrives here.
+        the configured secret checks that a cookie the server sets arrives here.
 
         This is the raw one-shot probe. `prepare()` is the memoized, fail-closed version an
         operator wires into startup.

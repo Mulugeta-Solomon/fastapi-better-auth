@@ -11,7 +11,7 @@ way is whether the answer to one manufactured random token sets a cookie that th
 not — its name, never its value, never a real credential — which
 `test_conformance.py::TestBearerPosture` pins on the wire independently of this library.
 
-With `secret=` the pass is controlled by a signed cookie of no session, which the answer has to set
+The pass is controlled by a signed cookie of no session, which the answer has to set
 again; `test_unknown_session_live.py` pins that on the wire. `:3108` runs `customSession` over the
 permissive default. It passes on the cookie set again from one version on and not before, so the
 control refuses it on the versions where the bearer rung alone has nothing to see.
@@ -63,11 +63,10 @@ pytestmark = [pytest.mark.e2e, pytest.mark.anyio]
 
 CSRF_REASON = "the probe carries no request at all; the rung is unit-tested"
 UPSTREAM_FIX = "bearer({ requireSignature: true })"
-UNCONTROLLED = "without a control"
 UNPROVEN = "did not set it again"
 ANOTHER_SECRET = "a-secret-no-harness-server-was-given"
 CONTROLS = importlib.util.find_spec("fastapi_better_auth._internal.set_cookie") is not None
-"""Whether the build under test controls the gate with `secret=` and says when nothing did."""
+"""Whether the build under test controls the gate with `secret=`."""
 needs_the_control = build_predates_if(
     not CONTROLS, reason="this build of fastapi-better-auth-bridge does not control the bearer gate"
 )
@@ -78,19 +77,11 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
-@pytest.fixture(autouse=True)
-def nothing_said_yet(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The line about a pass that nothing controlled comes once for each address in a process."""
-    if CONTROLS:
-        from fastapi_better_auth._internal import remote_probe
-        from fastapi_better_auth._internal.once import OnceByKey
-
-        monkeypatch.setattr(remote_probe, "_uncontrolled", OnceByKey())
-
-
 def gated(base: str, transport: HttpxTransport, **options: Any) -> RemoteVerifier:
-    """The live verifier every leg uses, with the gate on."""
+    """The live verifier every leg uses, with the gate on and the harness's secret unless told."""
     options.setdefault("secure_cookies", False)
+    if "secrets" not in options:
+        options.setdefault("secret", SharedSecret(HARNESS_SECRET))
     return RemoteVerifier(
         base_url=base,
         csrf=CsrfDisabled(reason=CSRF_REASON),
@@ -131,28 +122,15 @@ async def test_the_gate_refuses_a_permissive_server_at_startup(
 async def test_the_gate_passes_a_strict_server(
     strict_harness: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """`:3102` is the same image with `requireSignature: true`: `prepare()` returns, and a build
-    that has the control says it had no secret for it. The anti-vacuum control for the leg above —
-    the refusal there is the posture and not the flag, because the flag alone refuses nothing
-    here."""
+    """`:3102` is the same image with `requireSignature: true`: `prepare()` returns and
+    says nothing. The anti-vacuum control for the leg above — the refusal there is the posture and
+    not the flag, because the flag refuses nothing here."""
     with caplog.at_level(logging.WARNING, logger="fastapi_better_auth"):
         async with HttpxTransport() as transport:
             verifier = gated(strict_harness, transport)
             await verifier.prepare()
 
     assert verifier.refuse_unsigned_bearer is True
-    said = [UNCONTROLLED in record.getMessage() for record in caplog.records]
-    assert said == ([True] if CONTROLS else [])
-
-
-@needs_the_control
-async def test_with_the_secret_a_strict_server_passes_and_nothing_is_said(
-    strict_harness: str, caplog: pytest.LogCaptureFixture
-) -> None:
-    with caplog.at_level(logging.WARNING, logger="fastapi_better_auth"):
-        refused = await refusal_of(strict_harness, secret=SharedSecret(HARNESS_SECRET))
-
-    assert refused is None
     assert not caplog.records
 
 
@@ -168,8 +146,8 @@ async def test_one_of_two_secrets_is_enough(strict_harness: str) -> None:
     "options",
     [
         {"secret": SharedSecret(ANOTHER_SECRET)},
-        {"secret": SharedSecret(HARNESS_SECRET), "cookie_name": "harness.session_token"},
-        {"secret": SharedSecret(HARNESS_SECRET), "secure_cookies": True},
+        {"cookie_name": "harness.session_token"},
+        {"secure_cookies": True},
     ],
     ids=["another-secret", "another-prefix", "the-secure-name"],
 )
@@ -180,16 +158,6 @@ async def test_a_strict_server_that_does_not_know_the_signed_cookie_is_refused(
 
     assert refused is not None
     assert UNPROVEN in refused
-
-
-@needs_the_control
-async def test_with_the_secret_a_permissive_server_is_refused_for_its_posture(
-    harness: str,
-) -> None:
-    refused = await refusal_of(harness, secret=SharedSecret(HARNESS_SECRET))
-
-    assert refused is not None
-    assert UPSTREAM_FIX in refused
 
 
 @needs_the_control
@@ -204,31 +172,12 @@ async def test_a_permissive_server_with_a_prefix_and_the_secure_name_is_refused(
 
 
 @needs_the_control
-async def test_the_custom_session_server_is_refused_on_every_version_with_the_secret(
+async def test_the_custom_session_server_is_refused_on_every_version(
     custom_session_harness: str,
 ) -> None:
     version = server_version(custom_session_harness)
 
-    refused = await refusal_of(custom_session_harness, secret=SharedSecret(HARNESS_SECRET))
+    refused = await refusal_of(custom_session_harness)
 
     assert refused is not None, version
     assert (UPSTREAM_FIX if version >= PASSED_ON_FROM else UNPROVEN) in refused, version
-
-
-@needs_the_control
-async def test_without_the_secret_the_custom_session_server_is_refused_or_said_to_be_unproven(
-    custom_session_harness: str, caplog: pytest.LogCaptureFixture
-) -> None:
-    version = server_version(custom_session_harness)
-
-    with caplog.at_level(logging.WARNING, logger="fastapi_better_auth"):
-        refused = await refusal_of(custom_session_harness)
-
-    said = [UNCONTROLLED in record.getMessage() for record in caplog.records]
-    if version >= PASSED_ON_FROM:
-        assert refused is not None, version
-        assert UPSTREAM_FIX in refused
-        assert said == []
-    else:
-        assert refused is None, version
-        assert said == [True]

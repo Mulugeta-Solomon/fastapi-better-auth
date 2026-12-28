@@ -313,17 +313,6 @@ COVERED_BY: Mapping[LogSite, str] = {
         module="remote_probe",
         level="warning",
         template=(
-            "RemoteVerifier(refuse_unsigned_bearer=True) passed get-session at %s without a control:"
-            " a server that accepts an unsigned bearer token looks the same where its set-cookie"
-            " does not arrive, as behind a proxy that removes it or with the customSession plugin"
-            " of Better Auth before 1.7.8. Give RemoteVerifier the server's secret= to have the"
-            " probe tell them apart."
-        ),
-    ): "test_a_pass_that_nothing_controlled_names_the_address_and_no_cookie",
-    LogSite(
-        module="remote_probe",
-        level="warning",
-        template=(
             "get-session readiness probe answered %d (%s), so the upstream could not answer now;"
             " every request is refused as AuthServiceUnavailable until a probe passes, and the"
             " probe is retried on its own window. Not repeated for this verifier."

@@ -581,6 +581,7 @@ def built(row: Answer, upstream: remote_fixtures.RecordingTransport) -> RemoteVe
         options["now"] = row.now()
     if row.bearer_rung and not row.advisory:
         options["refuse_unsigned_bearer"] = True
+        options["secret"] = remote_fixtures.SECRET
     if row.max_bytes is not None:
         options["max_bytes"] = row.max_bytes
     if row.probed:

@@ -6,9 +6,9 @@ answer that is no evidence passes only where nothing depends on it: with
 `refuse_unsigned_bearer=True` it is refused.
 
 No cookie at all is what a strict server answers, and also what is left of a permissive one's answer
-when something takes the cookie away. With the flag and `secret=`, a third request tells the two
-apart: a signed cookie of no session, which Better Auth clears whatever its posture. `CONTROLLED` is
-the table of its answers.
+when something takes the cookie away. With the flag, which needs `secret=` or `secrets=`, a third
+request tells the two apart: a signed cookie of no session, which Better Auth clears whatever its
+posture. `CONTROLLED` is the table of its answers.
 
 `tests/better_auth_stand_in.py` answers, behind a transport of one's own and behind both shipped
 adapters, and every case runs on asyncio and on trio.
@@ -35,7 +35,7 @@ from fastapi_better_auth import (
     User,
 )
 from fastapi_better_auth._internal import remote_probe
-from fastapi_better_auth._internal.once import Once, OnceByKey
+from fastapi_better_auth._internal.once import Once
 from tests.better_auth_stand_in import (
     BARE,
     BEARER,
@@ -89,16 +89,7 @@ class Case:
     """What the probe does without `refuse_unsigned_bearer`."""
     on: str
     """And with it."""
-    options: Mapping[str, Any] = field(default_factory=dict[str, Any])
 
-
-UNCONTROLLED = (
-    "RemoteVerifier(refuse_unsigned_bearer=True) passed get-session at %s without a control: a"
-    " server that accepts an unsigned bearer token looks the same where its set-cookie does not"
-    " arrive, as behind a proxy that removes it or with the customSession plugin of Better Auth"
-    " before 1.7.8. Give RemoteVerifier the server's secret= to have the probe tell them apart."
-)
-"""The one line of a pass that nothing controls."""
 
 NO_ANSWERS = (201, 204, 206, 301, 400, 401, 403, 404, 405, 418)
 TRANSIENT = (408, 425, 429, 500, 502, 503)
@@ -141,7 +132,7 @@ CASES: dict[str, Case] = {
             "adds": (f"{COOKIE_NAME}=", f"{COOKIE_NAME.replace('token', 'data')}="),
         },
         PASSES,
-        PASSES,
+        UNPROVEN,
     ),
     "a cookie with no name on every answer": Case({"adds": ("=1",)}, PASSES, NO_ANSWER),
     **{
@@ -189,7 +180,6 @@ CASES: dict[str, Case] = {
 @pytest.fixture(autouse=True)
 def advice_not_given_yet(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(remote_probe, "_advised", Once())
-    monkeypatch.setattr(remote_probe, "_uncontrolled", OnceByKey())
 
 
 @pytest.fixture
@@ -232,7 +222,7 @@ async def test_without_the_flag_nobody_is_refused(
     case = CASES[label]
     server = StandIn(**case.server)
 
-    assert await outcome(way, server, **case.options) == PASSES
+    assert await outcome(way, server) == PASSES
 
     said = [line for line in lines(records) if UPSTREAM_FIX in line]
     assert len(said) == (case.off == ADVISES)
@@ -248,18 +238,18 @@ async def test_with_the_flag_only_a_judged_answer_passes(
     case = CASES[label]
     server = StandIn(**case.server)
 
-    assert await outcome(way, server, refuse_unsigned_bearer=True, **case.options) == case.on
+    assert await outcome(way, server, refuse_unsigned_bearer=True, secret=SECRET) == case.on
 
-    said = [UNCONTROLLED % URI] if case.on == PASSES else []
-    assert lines(records) == said, "it says that a pass was not controlled, and nothing else"
-    assert server.asked == [BARE, BEARER]
+    assert lines(records) == [], "a pass says nothing, and a refusal raises"
+    control = [COOKIE] if case.on in (PASSES, UNPROVEN) else []
+    assert server.asked == [BARE, BEARER, *control], "judged by the answer to the token alone"
 
 
 @pytest.mark.parametrize("status", NO_ANSWERS)
 async def test_the_refusal_of_an_answer_that_shows_nothing_says_what_it_was(status: int) -> None:
     async with reached_by(WAYS[0], StandIn(instead={BEARER: status})) as transport:
         with pytest.raises(ConfigurationError) as caught:
-            await built(transport, refuse_unsigned_bearer=True).probe()
+            await built(transport, refuse_unsigned_bearer=True, secret=SECRET).probe()
 
     message = str(caught.value)
     assert message.startswith(f"get-session answered {status} at {URI} to a manufactured bearer")
@@ -299,7 +289,7 @@ async def test_a_set_cookie_nothing_can_be_read_from_is_what_the_refusal_tells_t
     """It is on every answer, so nothing treats a request with a credential differently."""
     odd = Odd({}, set_cookie=handed_over)
     with pytest.raises(ConfigurationError) as caught:
-        await built(odd, refuse_unsigned_bearer=True).probe()
+        await built(odd, refuse_unsigned_bearer=True, secret=SECRET).probe()
 
     message = str(caught.value)
     assert "200 with a set-cookie in which no cookie name can be read" in message
@@ -380,13 +370,13 @@ async def test_a_refusal_names_no_cookie_that_an_answer_set() -> None:
 
     async with reached_by(WAYS[0], server) as transport:
         with pytest.raises(ConfigurationError) as caught:
-            await built(transport, refuse_unsigned_bearer=True).probe()
+            await built(transport, refuse_unsigned_bearer=True, secret=SECRET).probe()
 
     named = planted in str(caught.value)
     assert not named
 
 
-# ---------------------------------------------------------------- the control, with `secret=`
+# ---------------------------------------------------------------- the control
 
 OTHER = SharedSecret(OTHER_VALUE)
 THIRD = SharedSecret("Hx5Rt9Vb2Nm7Kj4Lp8Qw3Ez6Ty1Ua0Sd")
@@ -476,7 +466,7 @@ CONTROLLED: dict[str, Controlled] = {
 
 @pytest.mark.parametrize("way", WAYS)
 @pytest.mark.parametrize("label", list(CONTROLLED))
-async def test_with_the_secret_a_pass_is_controlled(
+async def test_a_pass_with_the_flag_is_controlled(
     label: str, way: str, records: list[logging.LogRecord]
 ) -> None:
     case = CONTROLLED[label]
@@ -485,7 +475,7 @@ async def test_with_the_secret_a_pass_is_controlled(
     assert await outcome(way, server, refuse_unsigned_bearer=True, **case.options) == case.does
 
     assert tuple(server.asked) == case.asked
-    assert lines(records) == [], "a pass that was controlled says nothing, and a refusal raises"
+    assert lines(records) == [], "a pass says nothing, and a refusal raises"
 
 
 @pytest.mark.parametrize("entry", ["prepare", "a request"])
@@ -589,17 +579,16 @@ async def test_the_refusal_names_what_to_check_and_no_value() -> None:
     assert not leaked
 
 
-@pytest.mark.parametrize("entry", ["prepare", "probe"])
-async def test_a_pass_without_the_secret_is_said_once_for_each_server(
-    entry: str, records: list[logging.LogRecord]
-) -> None:
-    async with reached_by(WAYS[0], StandIn()) as transport:
-        for base_path in ("/api/auth", "/api/auth", "/other"):
-            verifier = built(transport, refuse_unsigned_bearer=True, base_path=base_path)
-            await getattr(verifier, entry)()
-
-    elsewhere = URI.replace("/api/auth", "/other")
-    assert lines(records) == [UNCONTROLLED % URI, UNCONTROLLED % elsewhere]
+async def test_the_flag_without_a_secret_passes_no_server_beneath_the_constructor_either() -> None:
+    """The constructor refuses it. Were it to reach the probe, there would be nothing to pass on."""
+    with pytest.raises(ConfigurationError, match="did not set it again"):
+        await remote_probe.run_probe(
+            OnesOwn(StandIn()),
+            uri=URI,
+            max_bytes=65536,
+            refuse_unsigned_bearer=True,
+            cookie_name=COOKIE_NAME,
+        )
 
 
 async def test_a_refusal_of_the_control_is_remembered_and_an_outage_of_it_is_not() -> None:

@@ -35,9 +35,10 @@ from fastapi_better_auth import (
     Verifier,
 )
 from fastapi_better_auth._internal import remote_probe
-from fastapi_better_auth._internal.once import Once, OnceByKey
+from fastapi_better_auth._internal.once import Once
 from tests.deadlines import until
 from tests.fakes import TestClient
+from tests.remote_fixtures import COOKIE_VALUE, SECRET, TOKEN, is_the_control
 from tests.transports import Reply, ScriptedTransport, json_reply
 
 UserModelT = TypeVar("UserModelT", bound=User)
@@ -60,8 +61,6 @@ pytestmark = pytest.mark.anyio
 
 ORIGIN = "https://auth.example.com"
 COOKIE_NAME = "better-auth.session_token"
-TOKEN = "SBYZ1bzGdkhXcLuqsW70JjhvmIY4PU3B"
-COOKIE_VALUE = f"{TOKEN}.c2lnbmF0dXJlLXRoYXQtaXMtNDQtY2hhcnMtbG9uZy1wYWRkZWQtb28"
 FAR_FUTURE = "2999-01-01T00:00:00.000Z"
 
 
@@ -86,7 +85,7 @@ class Clock:
 class SplitTransport:
     """Answers `null` to a cookieless request (the probe's bare and advisory GETs) and the given
     reply to a request carrying a cookie (the real fetch). A realistic double: a bare get-session
-    is null, a cookie'd one is the session.
+    is null, a cookie'd one is the session, and a signed cookie of no session is null and cleared.
     """
 
     def __init__(self, fetch: Reply, *, set_cookie_on_bearer: bool = False) -> None:
@@ -98,11 +97,11 @@ class SplitTransport:
     async def get(self, url: str, *, headers: Any = None, max_bytes: int) -> TransportResponse:
         self.calls += 1
         headers = headers or {}
-        if "cookie" in headers:
+        if "cookie" in headers and not is_the_control(headers):
             return self._fetch.response()
         self.bare += 1
         extra = {}
-        if self._set_cookie_on_bearer and "authorization" in headers:
+        if is_the_control(headers) or (self._set_cookie_on_bearer and "authorization" in headers):
             extra = {"set-cookie": "better-auth.session_token=CLEARED; Max-Age=0"}
         return TransportResponse(
             status_code=200, headers={"content-type": "application/json", **extra}, content=b"null"
@@ -131,9 +130,8 @@ async def run(v: RemoteVerifier) -> Session[User]:
 
 @pytest.fixture(autouse=True)
 def reset_advisory(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Both latches outlive a test; reset them so each backend run starts unfired."""
+    """The latch outlives a test; reset it so each backend run starts unfired."""
     monkeypatch.setattr(remote_probe, "_advised", Once())
-    monkeypatch.setattr(remote_probe, "_uncontrolled", OnceByKey())
 
 
 # ---------------------------------------------------------------- probe()
@@ -276,7 +274,7 @@ async def test_the_advisory_probe_is_silent_without_a_set_cookie(
 
 def gated(transport: Any, **kwargs: Any) -> RemoteVerifier:
     """A verifier with the Mode C bearer gate on: the advisory rung becomes a refusing one."""
-    return verifier(transport, refuse_unsigned_bearer=True, **kwargs)
+    return verifier(transport, refuse_unsigned_bearer=True, secret=SECRET, **kwargs)
 
 
 def test_the_gate_is_off_by_default_and_reads_back_what_was_set() -> None:
@@ -290,6 +288,35 @@ def test_a_non_bool_gate_is_refused_at_construction(given: Any) -> None:
         verifier(ScriptedTransport(Reply(b"null")), refuse_unsigned_bearer=given)
 
     assert "refuse_unsigned_bearer" in str(caught.value)
+
+
+def test_the_gate_without_a_secret_is_refused_at_construction() -> None:
+    """Nothing can show then that a server's cookie would have been seen here. It needs no request
+    and no start-up, so it covers an application that runs neither `startup()` nor the lifespan."""
+    transport = ScriptedTransport(Reply(b"null"))
+
+    with pytest.raises(ConfigurationError) as caught:
+        verifier(transport, refuse_unsigned_bearer=True)
+
+    message = str(caught.value)
+    assert message.startswith(
+        "RemoteVerifier(refuse_unsigned_bearer=True) needs secret= or secrets="
+    )
+    assert "leave refuse_unsigned_bearer off" in message
+    assert transport.calls == 0
+
+
+def test_the_gate_with_an_empty_list_of_secrets_is_refused_at_construction() -> None:
+    with pytest.raises(ConfigurationError, match="secrets=.* is empty"):
+        verifier(ScriptedTransport(Reply(b"null")), refuse_unsigned_bearer=True, secrets=[])
+
+
+@pytest.mark.parametrize("keys", [{"secret": SECRET}, {"secrets": [SECRET]}], ids=["one", "a list"])
+def test_the_gate_with_a_secret_is_built(keys: dict[str, Any]) -> None:
+    v = verifier(ScriptedTransport(Reply(b"null")), refuse_unsigned_bearer=True, **keys)
+
+    assert v.refuse_unsigned_bearer is True
+    assert v.secrets == (SECRET,)
 
 
 async def test_the_gate_refuses_a_permissive_posture_and_names_the_upstream_fix() -> None:
@@ -338,10 +365,10 @@ async def test_prepare_remembers_the_gate_refusal_permanently() -> None:
     assert transport.calls == calls, "a remembered contract failure makes no further outbound call"
 
 
-async def test_the_gate_passes_a_strict_posture_and_says_that_nothing_controlled_it(
+async def test_the_gate_passes_a_strict_posture_and_says_nothing(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """With `secret=` it says nothing: `test_remote_bearer_rung.py` has every answer to that."""
+    """`test_remote_bearer_rung.py` has every other answer."""
     transport = SplitTransport(json_reply(document()))
     v = gated(transport)
 
@@ -350,9 +377,7 @@ async def test_the_gate_passes_a_strict_posture_and_says_that_nothing_controlled
         session = await run(v)
 
     assert session.user.id == "u1"
-    [line] = [record.getMessage() for record in caplog.records]
-    assert "without a control" in line
-    assert "secret=" in line
+    assert not caplog.records
 
 
 async def test_the_gate_maps_its_own_reachability_failure_to_service_unavailable() -> None:

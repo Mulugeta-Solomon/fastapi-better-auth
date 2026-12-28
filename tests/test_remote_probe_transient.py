@@ -34,17 +34,16 @@ from fastapi_better_auth import (
     User,
 )
 from fastapi_better_auth._internal import remote_probe
-from fastapi_better_auth._internal.once import Once, OnceByKey
+from fastapi_better_auth._internal.once import Once
 from fastapi_better_auth._internal.remote_verifier import PROBE_RETRY_INTERVAL
 from tests.deadlines import until
+from tests.remote_fixtures import COOKIE_VALUE, SECRET, TOKEN, is_the_control
 from tests.transports import json_reply
 
 pytestmark = pytest.mark.anyio
 
 ORIGIN = "https://auth.example.com"
 COOKIE_NAME = "better-auth.session_token"
-TOKEN = "SBYZ1bzGdkhXcLuqsW70JjhvmIY4PU3B"
-COOKIE_VALUE = f"{TOKEN}.c2lnbmF0dXJlLXRoYXQtaXMtNDQtY2hhcnMtbG9uZy1wYWRkZWQtb28"
 FAR_FUTURE = "2999-01-01T00:00:00.000Z"
 BODY_SENTINEL = b"UPSTREAM-BODY-SENTINEL-7f3a"
 """What every non-200 bare answer carries as its body, so a test can prove no line echoes it."""
@@ -79,7 +78,8 @@ class StatusScript:
     `BODY_SENTINEL` as its body. The advisory bearer GET answers per `bearer` (healthy by default),
     with a `set-cookie` header when `bearer_sets_cookie` (the permissive posture's tell), and a
     cookie'd request - the real fetch - answers the session document. Each kind is counted
-    on its own, so a test can tell "no probe ran" from "no request was verified".
+    on its own, so a test can tell "no probe ran" from "no request was verified". The probe's signed
+    cookie of no session is always answered as Better Auth does, and is not counted.
     """
 
     def __init__(
@@ -100,6 +100,8 @@ class StatusScript:
 
     async def get(self, url: str, *, headers: Any = None, max_bytes: int) -> TransportResponse:
         headers = dict(headers or {})
+        if is_the_control(headers):
+            return _answer(HEALTHY, set_cookie=True)
         if "cookie" in headers:
             self.fetches += 1
             return json_reply(document()).response()
@@ -168,9 +170,8 @@ async def run(v: RemoteVerifier) -> Session[User]:
 
 @pytest.fixture(autouse=True)
 def reset_advisory(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Both latches outlive a test; reset them so each backend run starts unfired."""
+    """The latch outlives a test; reset it so each backend run starts unfired."""
     monkeypatch.setattr(remote_probe, "_advised", Once())
-    monkeypatch.setattr(remote_probe, "_uncontrolled", OnceByKey())
 
 
 # ---------------------------------------------------------------- the reproduction
@@ -291,7 +292,7 @@ async def test_the_bearer_rung_under_the_gate_treats_a_transient_status_as_an_ou
     contract never opens the door), and it must not be remembered either."""
     clock = Clock()
     transport = StatusScript(HEALTHY, bearer=503)
-    v = verifier(transport, clock=clock, refuse_unsigned_bearer=True)
+    v = verifier(transport, clock=clock, refuse_unsigned_bearer=True, secret=SECRET)
 
     with pytest.raises(AuthServiceUnavailable) as caught:
         await run(v)
@@ -315,7 +316,7 @@ async def test_under_the_gate_a_set_cookie_outranks_a_transient_status(status: i
     clock = Clock()
     transport = StatusScript(HEALTHY, bearer=status)
     transport.bearer_sets_cookie = True
-    v = verifier(transport, clock=clock, refuse_unsigned_bearer=True)
+    v = verifier(transport, clock=clock, refuse_unsigned_bearer=True, secret=SECRET)
 
     with pytest.raises(ConfigurationError) as caught:
         await run(v)
@@ -340,7 +341,7 @@ async def test_under_the_gate_a_set_cookie_outranks_a_transient_status(status: i
 async def test_under_the_gate_a_transient_status_without_set_cookie_recovers(status: int) -> None:
     clock = Clock()
     transport = StatusScript(HEALTHY, bearer=status)
-    v = verifier(transport, clock=clock, refuse_unsigned_bearer=True)
+    v = verifier(transport, clock=clock, refuse_unsigned_bearer=True, secret=SECRET)
 
     with pytest.raises(AuthServiceUnavailable):
         await run(v)

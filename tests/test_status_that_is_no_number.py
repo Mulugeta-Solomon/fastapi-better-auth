@@ -25,7 +25,7 @@ from tests import remote_fixtures, test_jwks_outage_line
 from tests.jwks_fixtures import wind_jwks_clock
 from tests.jwt_fixtures import KEY_SET
 from tests.log_hygiene import capturing, rendered, src_files
-from tests.remote_fixtures import URI
+from tests.remote_fixtures import SECRET, URI
 from tests.remote_outage import LINE, NULL, SESSION, Deployment, Upstream, lines
 from tests.tokens import Clock
 from tests.transports import Reply, ScriptedTransport, json_reply
@@ -257,7 +257,9 @@ async def test_the_bearer_rung_answered_without_a_number_does_not_pass(
     upstream = Upstream()
     upstream.bearer = answering(NULL, NO_NUMBER[label]())
 
-    assert await failed_probes(upstream, refuse_unsigned_bearer=True) == [POSTURE] * 3
+    assert (
+        await failed_probes(upstream, refuse_unsigned_bearer=True, secret=SECRET) == [POSTURE] * 3
+    )
     assert upstream.calls == 0
     assert lines(records) == []
 

@@ -36,7 +36,7 @@ def built(transport: Any, **options: Any) -> RemoteVerifier:
 
 ATTEMPTS: Mapping[str, tuple[str, Mapping[str, Any], int]] = {
     "the bare request": (BARE, {}, 1),
-    "the made-up token": (BEARER, {"refuse_unsigned_bearer": True}, 2),
+    "the made-up token": (BEARER, {"refuse_unsigned_bearer": True, "secret": SECRET}, 2),
     "the signed cookie": (COOKIE, {"refuse_unsigned_bearer": True, "secret": SECRET}, 3),
 }
 """The request that gets no answer, the options that send it, and how many that attempt sends."""

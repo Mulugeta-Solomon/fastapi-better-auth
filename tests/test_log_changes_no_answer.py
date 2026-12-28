@@ -25,7 +25,7 @@ from typing import Any
 import pytest
 
 from fastapi_better_auth._internal import remote_probe
-from fastapi_better_auth._internal.once import Once, OnceByKey
+from fastapi_better_auth._internal.once import Once
 from tests import cookies
 from tests.deadlines import verifier as cookie_verifier
 from tests.log_calls import LogCall, log_calls
@@ -148,11 +148,10 @@ async def sql(case: str, tmp_path: pathlib.Path) -> AsyncIterator[StoreFixture]:
 
 @pytest.fixture(autouse=True)
 def advice_not_given_yet(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
-    """Both lines of the unsigned-bearer rung have a latch that outlives a run, so each gets its own."""
+    """The unsigned-bearer advice has a latch that outlives a run, so each gets its own."""
 
     def reset() -> None:
         monkeypatch.setattr(remote_probe, "_advised", Once())
-        monkeypatch.setattr(remote_probe, "_uncontrolled", OnceByKey())
 
     reset()
     return reset

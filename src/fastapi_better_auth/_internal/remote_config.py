@@ -131,13 +131,23 @@ def validated_secure_cookies(secure_cookies: object) -> bool:
     return secure_cookies
 
 
-def validated_refuse_unsigned_bearer(refuse_unsigned_bearer: object) -> bool:
+def validated_refuse_unsigned_bearer(
+    refuse_unsigned_bearer: object, keyring: tuple[SharedSecret, ...]
+) -> bool:
     if not isinstance(refuse_unsigned_bearer, bool):
         raise ConfigurationError(
             "RemoteVerifier(refuse_unsigned_bearer=...) must be a bool: True to make the boot"
             " probe's advisory bearer check refuse a server whose bearer plugin is at its default"
             " requireSignature: false, False to log one advisory warning and serve; got"
             f" {type(refuse_unsigned_bearer).__name__}."
+        )
+    if refuse_unsigned_bearer and not keyring:
+        raise ConfigurationError(
+            "RemoteVerifier(refuse_unsigned_bearer=True) needs secret= or secrets=. The probe knows a"
+            " server that accepts an unsigned bearer token by a cookie in its answer, and only a"
+            " cookie signed with the server's own secret shows whether such a cookie arrives here."
+            " Pass the secret your Better Auth server signs with, or leave refuse_unsigned_bearer off"
+            " to keep the advisory warning."
         )
     return refuse_unsigned_bearer
 
