@@ -85,10 +85,10 @@ each version are on the
   Better Auth's own migration makes neither column. The stores now read a `BIT(1)` as the boolean
   it is and hand on any other value as it is stored; see the upgrade note above. Upgrade, and look
   again at what was allowed to users whose column does not say true.
-- **`CookieVerifier` did not check that the user it got from a store is the session's.** A session
-  store of your own that answers a session with another user signed the request in as that user. You
-  are affected only with a store of your own that can do that. The verifier now compares the two ids
-  for every store; see the upgrade note above.
+- **`CookieVerifier` did not compare `StoredUser.id` with the session's `user_id`.** With a session
+  store of your own that answers a session with the record of another user, the request was signed in
+  as that user. You are affected only with a store of your own that can do that. The verifier now
+  compares the two ids for every store; see the upgrade note above.
 - **`SqlAlchemySessionStore` and `SyncStoreAdapter` could answer a session with another user.** They
   left it to the database to find the user of a session. Where its collation ignores case or accents,
   as MySQL's default does, or spaces at the end, a session whose own user no longer exists could be

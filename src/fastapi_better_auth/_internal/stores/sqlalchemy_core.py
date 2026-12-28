@@ -579,9 +579,9 @@ def cannot_hold_a_nul(engine: Engine | AsyncEngine) -> bool:
     """Whether no text in this engine's database can have a NUL, so that nothing is asked for one.
 
     True of PostgreSQL, whose drivers and server each refuse one in a way of their own. SQLite and
-    MySQL can hold it. Known by the dialect's own name alone: a dialect of another name that speaks
-    Postgres's protocol, such as CockroachDB's, is asked, because this library does not know what
-    that database's text can hold.
+    MySQL can hold it. Known by the dialect's own name alone: a database behind a dialect of another
+    name is asked, also where it speaks Postgres's protocol, because this library does not know what
+    its text can hold.
     """
     return engine.dialect.name == POSTGRES
 
